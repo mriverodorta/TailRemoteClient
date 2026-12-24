@@ -18,6 +18,15 @@ struct DisplayBarrier {
     private var first: ContinuousClock.Instant?
     private var warned = false
 
+    // Earlier Swift compilers make the synthesized initializer private
+    // because the timing state is private.
+    #if compiler(<6.4)
+    init(count: Int, display: Host.Display?) {
+        self.count = count
+        self.display = display
+    }
+    #endif
+
     mutating func ready(count: Int, size: CGSize, now: ContinuousClock.Instant) -> Bool {
         guard count > self.count,
               display?.pixelWidth.map({ $0 == Int(size.width) }) != false,
