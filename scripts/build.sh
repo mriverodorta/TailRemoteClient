@@ -1,0 +1,70 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+signer=$(scripts/local-signing.sh)
+keychain="$HOME/Library/Keychains/login.keychain-db"
+work=$(mktemp -d /private/tmp/TailRemoteClient-build.XXXXXXXX)
+trap 'rm -rf "$work"' EXIT
+archive="$work/WebRTC.zip"
+if [[ -n "${WEBRTC_ARCHIVE:-}" ]]; then
+    archive="$WEBRTC_ARCHIVE"
+else
+    curl -fLsS --retry 2 -o "$archive" https://github.com/stasel/WebRTC/releases/download/158.0.0/WebRTC-M158.xcframework.zip
+fi
+expected=dd26ba28fb9c8dbc82f4be3085e8d112a4e2a4e654e1786a9977a748c24c4912
+actual=$(shasum -a 256 "$archive" | cut -d' ' -f1)
+[[ "$actual" == "$expected" ]] || { echo "WebRTC checksum mismatch" >&2; exit 1; }
+unzip -q "$archive" 'WebRTC.xcframework/macos-*/WebRTC.framework/*' -d "$work"
+fw="$work/WebRTC.xcframework/macos-x86_64_arm64"
+common=(-swift-version 5 -target arm64-apple-macosx14.0 -module-cache-path "${VIEWER_MODULE_CACHE:-$work/modules}")
+rtc=(-F "$fw" -framework WebRTC -Xlinker -rpath -Xlinker "$fw")
+swiftc "${common[@]}" Sources/Protocol.swift Tests/Checks.swift -o "$work/checks"
+"$work/checks"
+swiftc "${common[@]}" Sources/{Protocol,LocalNetwork,LANPasscodes}.swift Tests/PasscodeTests.swift -o "$work/passcodes"
+"$work/passcodes" save "$work/pairings"
+"$work/passcodes" verify "$work/pairings"
+swiftc "${common[@]}" "${rtc[@]}" Sources/{Protocol,Receiver,Signaling,DisplayMatcher,LocalNetwork,LANPasscodes,Computer,Discovery,WindowPlacement,HostWindows,Clipboard,Desktop,FullScreen,SessionToolbar,KeyboardCapture,Keys,AudioLink,Playback,Session}.swift Tests/{DiscoveryTests,DisplayTests,Loopback}.swift -o "$work/loop"
+"$work/loop" "$@" 2>"$work/rtc.log"
+app="$work/TailRemoteClient.app"
+mkdir -p "$app/Contents/"{Frameworks,MacOS,Resources} "$work/AppIcon.iconset"
+cp Info.plist "$app/Contents/"
+swiftc "${common[@]}" Sources/Artwork.swift scripts/Icon.swift -o "$work/icon"
+"$work/icon" "$work/AppIcon.iconset"
+iconutil -c icns "$work/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"
+swiftc "${common[@]}" -Osize -whole-module-optimization -Xlinker -dead_strip -F "$fw" -framework WebRTC \
+    -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' Sources/*.swift -o "$app/Contents/MacOS/TailRemoteClient"
+embedded="$app/Contents/Frameworks/WebRTC.framework"
+ditto "$fw/WebRTC.framework" "$embedded"
+# ditto can preserve both slices when copying a versioned framework.
+rtc_binary="$embedded/Versions/A/WebRTC"
+lipo "$rtc_binary" -thin arm64 -output "$work/WebRTC-arm64"
+mv "$work/WebRTC-arm64" "$rtc_binary"
+strip -x "$app/Contents/MacOS/TailRemoteClient"
+for binary in "$rtc_binary" "$app/Contents/MacOS/TailRemoteClient"; do
+    [[ "$(lipo -archs "$binary")" == arm64 ]] || { echo "Expected arm64 only" >&2; exit 1; }
+done
+rm -rf "$embedded/Versions/A/Headers" "$embedded/Versions/A/Modules" "$embedded/Headers" "$embedded/Modules"
+# Sign from the inside out. Never replace the viewer with an ad hoc build.
+for item in "$embedded" "$app"; do
+    /usr/bin/codesign --force --timestamp=none --keychain "$keychain" --sign "$signer" "$item"
+done
+requirement="identifier \"local.tailremoteclient.viewer\" and certificate leaf = H\"$signer\""
+/usr/bin/codesign --verify --strict --deep -R="$requirement" "$app"
+if ! /usr/bin/codesign -d -r- "$app" 2>&1 | grep -Fxiq "designated => $requirement"; then
+    echo "Unexpected signing requirement. Keeping the installed viewer." >&2
+    exit 1
+fi
+installed=.build/TailRemoteClient.app
+if [[ -d "$installed" ]]; then
+    old=$(/usr/bin/codesign -d -r- "$installed" 2>&1 | sed -n 's/^designated => //p')
+    if [[ -n "$old" ]] && ! /usr/bin/codesign --verify -R="$old" "$app" 2>/dev/null; then
+        echo "The installed viewer has a different signing identity. Keeping that build." >&2
+        echo "For an intentional identity change, move the old app aside first." >&2
+        exit 1
+    fi
+fi
+mkdir -p .build
+rm -rf .build/TailRemoteClient.app
+mv "$app" .build/
+echo "Built .build/TailRemoteClient.app"
+swift -module-cache-path "${VIEWER_MODULE_CACHE:-$work/modules}" scripts/Install.swift "$installed" "$requirement"

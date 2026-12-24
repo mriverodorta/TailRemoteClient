@@ -1,0 +1,702 @@
+import AppKit
+import AVFoundation
+import CoreVideo
+import SwiftUI
+import WebRTC
+
+final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate {
+    private let lock = NSLock()
+    private var packets = [Data]()
+    private var channel: RTCDataChannel?
+    var received: [Data] { lock.withLock { packets } }
+    func peerConnection(_ peerConnection: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {
+        guard dataChannel.label == "input" else { return }
+        lock.withLock { channel = dataChannel }
+        dataChannel.delegate = self
+    }
+    func send(_ data: Data) throws {
+        let input = lock.withLock { channel }
+        guard input?.sendData(RTCDataBuffer(data: data, isBinary: true)) == true else {
+            throw ViewerError("Cannot send test clipboard notification")
+        }
+    }
+    func dataChannel(_ dataChannel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
+        lock.withLock { packets.append(buffer.data) }
+    }
+    func dataChannelDidChangeState(_ dataChannel: RTCDataChannel) {}
+    func peerConnection(_ pc: RTCPeerConnection, didChange state: RTCSignalingState) {}
+    func peerConnection(_ pc: RTCPeerConnection, didAdd stream: RTCMediaStream) {}
+    func peerConnection(_ pc: RTCPeerConnection, didRemove stream: RTCMediaStream) {}
+    func peerConnectionShouldNegotiate(_ pc: RTCPeerConnection) {}
+    func peerConnection(_ pc: RTCPeerConnection, didChange state: RTCIceConnectionState) {}
+    func peerConnection(_ pc: RTCPeerConnection, didChange state: RTCIceGatheringState) {}
+    func peerConnection(_ pc: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {}
+    func peerConnection(_ pc: RTCPeerConnection, didRemove candidates: [RTCIceCandidate]) {}
+}
+
+@MainActor private final class TestClipboard {
+    let board = NSPasteboard.withUniqueName()
+    let large = String(repeating: "ü", count: 40000)
+    var uploads = [String]()
+    var fail = false
+    lazy var sync = ClipboardSync(board: board, read: { [unowned self] in
+        try await Task.sleep(for: .milliseconds(30))
+        return self.large
+    }, write: { [unowned self] text in
+        try await Task.sleep(for: .milliseconds(40))
+        if self.fail { throw ViewerError("Simulated upload failure") }
+        self.uploads.append(text)
+    })
+
+    func check(viewer: Receiver, server: TestHost) async throws {
+        let desktop = DesktopView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        desktop.attach(viewer)
+        defer { desktop.detach() }
+        func command(_ code: UInt16) {
+            desktop.sendKey(.init(code: 55, down: true, mods: 8))
+            desktop.sendKey(.init(code: code, down: true, mods: 8))
+            desktop.sendKey(.init(code: code, down: false, mods: 8))
+            desktop.sendKey(.init(code: 55, down: false, mods: 0))
+        }
+        func set(_ text: String, type: NSPasteboard.PasteboardType = .string) {
+            board.clearContents()
+            board.setString(text, forType: type)
+        }
+        let remote = "Hello 🌎\nhttps://example.org/á"
+        let frame = Data([18, 0, UInt8(remote.utf8.count), 0, 0, 0] + Array(remote.utf8))
+        set("original")
+        try server.send(frame)
+        try await Task.sleep(for: .milliseconds(80))
+        guard board.string(forType: .string) == "original" else { throw ViewerError("Unsolicited clipboard write") }
+        command(8)
+        try server.send(Data([18, 0, 255, 0, 0, 0, 65]))
+        try server.send(frame)
+        for _ in 0..<100 where board.string(forType: .string) != remote {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard board.string(forType: .string) == remote else { throw ViewerError("Remote Unicode copy failed") }
+        command(9)
+        try await Task.sleep(for: .milliseconds(100))
+        guard uploads.isEmpty else { throw ViewerError("Remote copy echoed back to host") }
+        command(8)
+        try server.send(Data([18, 1, 0, 0, 0, 0]))
+        for _ in 0..<100 where board.string(forType: .string) != large {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard board.string(forType: .string) == large else { throw ViewerError("Large text copy failed") }
+        let link = "https://example.org/test?x=1&y=2"
+        command(8)
+        sync.receive(Data([18, 1, 0, 0, 0, 0]))
+        set(link, type: .URL)
+        try await Task.sleep(for: .milliseconds(100))
+        guard board.string(forType: .URL) == link else { throw ViewerError("Late fetch replaced local copy") }
+
+        let first = server.received.count
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: 0, context: nil, characters: "v", charactersIgnoringModifiers: "v",
+            isARepeat: false, keyCode: 9)!
+        desktop.sendCommand(event)
+        desktop.sendKey(.init(code: 0, down: true, mods: 0))
+        desktop.sendKey(.init(code: 0, down: false, mods: 0))
+        let paste = Wire.key("KeyV", down: true, mods: 8)
+        let expected = [Wire.key("MetaLeft", down: true, mods: 8), paste,
+                        Wire.key("KeyV", down: false, mods: 8), Wire.key("MetaLeft", down: false, mods: 0),
+                        Wire.key("KeyA", down: true, mods: 0), Wire.key("KeyA", down: false, mods: 0)]
+        for _ in 0..<100 where server.received.count < first + expected.count {
+            if uploads.isEmpty && server.received.dropFirst(first).contains(paste) {
+                throw ViewerError("Host pasted before the clipboard write finished")
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard uploads == [link], Array(server.received.dropFirst(first)) == expected else {
+            throw ViewerError("Local link paste or keyboard ordering failed")
+        }
+        set(remote)
+        command(9)
+        try await Task.sleep(for: .milliseconds(150))
+        guard uploads == [link, remote] else { throw ViewerError("Local text upload failed") }
+        let last = server.received.count
+        set("protected")
+        board.setString("yes", forType: .init("org.nspasteboard.ConcealedType"))
+        command(9)
+        try await Task.sleep(for: .milliseconds(80))
+        set("failure")
+        fail = true
+        command(9)
+        try await Task.sleep(for: .milliseconds(100))
+        fail = false
+        set("cancel")
+        command(9)
+        desktop.releaseInput()
+        try await Task.sleep(for: .milliseconds(100))
+        guard uploads.count == 2, !server.received.dropFirst(last).contains(paste) else {
+            throw ViewerError("Unexpected upload or stale paste after protection, failure or cancellation")
+        }
+        print("Two-way clipboard, links, Unicode, large text, ordering, privacy and cancellation passed")
+    }
+}
+
+// Record requests without activating the test runner or displaying a window.
+@MainActor private final class FocusWindow: NSWindow {
+    var onFront: (() -> Void)?
+    override func makeKeyAndOrderFront(_ sender: Any?) { onFront?() }
+}
+
+@main struct Loopback {
+    @MainActor static func main() async {
+        do {
+            try await check()
+        } catch {
+            print("Test failed", error.localizedDescription)
+            exit(1)
+        }
+    }
+    @MainActor static func checkOptionalAudio(_ viewer: Receiver, peer: RTCPeerConnection) async throws {
+        let old = Data(#"{"grab":false,"muted":true,"volume":0.02}"#.utf8)
+        var preference = try JSONDecoder().decode(AudioPreference.self, from: old)
+        guard preference.muted else { throw ViewerError("Unexpected autoplay") }
+        preference.toggleSpeaker()
+        guard !preference.muted, !preference.grab else { throw ViewerError("Speaker grabbed remote output") }
+        preference.setGrab(true)
+        guard preference.grab && !preference.muted else { throw ViewerError("Silent handoff") }
+        preference.toggleSpeaker()
+        guard preference.grab && preference.muted else { throw ViewerError("Mute released the remote") }
+        preference.setGrab(false)
+        guard !preference.grab && preference.muted else { throw ViewerError("Failed release while muted") }
+        preference.setGrab(true)
+        preference.setGrab(false)
+        let encoded = try JSONEncoder().encode(preference)
+        guard preference == AudioPreference(), !String(decoding: encoded, as: UTF8.self).contains("volume")
+            else { throw ViewerError("Legacy playback volume survived") }
+        var keyboard = CapturedKeyboard()
+        for code: UInt16 in [72, 73, 74] {
+            guard keyboard.route(.keyDown, code: code, flags: []) == .pass,
+                  keyboard.route(.keyUp, code: code, flags: []) == .pass,
+                  Keyboard.route(code, flags: [], capture: true) == .standard else {
+                throw ViewerError("Captured system volume key")
+            }
+        }
+        let control = Playback()
+        control.setGrab(true)
+        guard !control.settings.grab else { throw ViewerError("Accepted unverified Grab Audio") }
+        let request = AudioLease(sessionID: "sample", grab: true, probe: true)
+        var host = Host(platform: "macos", sessions: [.init(id: "sample")], sameDevice: true,
+                        screenRecording: nil, accessibility: nil, displays: [])
+        guard request.matches(host), !AudioLease(sessionID: "other", grab: true).matches(host)
+            else { throw ViewerError("Session check failed") }
+        host = Host(platform: "macos", sessions: [.init(id: "sample"), .init(id: "other")], sameDevice: true,
+                    screenRecording: nil, accessibility: nil, displays: [])
+        guard !request.matches(host) else { throw ViewerError("Accepted ambiguous speaker session") }
+        var attempted = false
+        do {
+            try await viewer.negotiateAudio(true) { sdp in
+                attempted = sdp.contains("m=audio ") && sdp.contains("stereo=1")
+                throw ViewerError("Simulated server with no audio")
+            }
+        } catch {
+            guard attempted, viewer.ready, !viewer.receivingAudio, viewer.peer.signalingState == .stable
+                else { throw ViewerError("Audio rejection affected desktop session") }
+            // Exercise an inactive offer with no audio source on the test peer.
+            // A server may have processed the earlier offer even if its reply was lost.
+            var inactive = false
+            try await viewer.negotiateAudio(false) { sdp in
+                let section = sdp.components(separatedBy: "m=audio ").last?
+                    .components(separatedBy: "\nm=").first
+                inactive = sdp.contains("m=audio ") && section?.contains("a=inactive") == true
+                try await peer.setRemoteDescription(RTCSessionDescription(type: .offer, sdp: sdp))
+                let answer = try await peer.answer(for: Receiver.constraints)
+                return try await Receiver.localSDP(answer, on: peer)
+            }
+            guard inactive, !viewer.receivingAudio, viewer.ready, viewer.peer.signalingState == .stable
+                else { throw ViewerError("Audio stop did not preserve the session") }
+            print("Optional audio, session validation, rollback and inactive audio negotiation passed")
+            return
+        }
+        throw ViewerError("Unexpected audio acceptance")
+    }
+
+    @MainActor static func checkTitleBar(fullSize: Bool) throws {
+        var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
+        if fullSize { style.insert(.fullSizeContentView) }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                              styleMask: style, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        guard let button = window.standardWindowButton(.zoomButton) else {
+            throw ViewerError("Missing green window button")
+        }
+        let target = button.target
+        let action = button.action
+        let originalVisibility = window.titleVisibility
+        let originalAspect = window.contentAspectRatio
+        let size = CGSize(width: 3456, height: 2234)
+        let readout = VideoReadout()
+        let stage = StageView { capture in
+            AnyView(SessionToolbar(name: "Studio", dimensions: size, kind: .physical,
+                                   fullScreen: capture != nil, capture: capture ?? .off,
+                                   readout: readout, playback: Playback(), shortcuts: {}, toggle: {}, disconnect: {}))
+        }
+        stage.desktop.videoSize = size
+        for _ in 0..<2 {
+            window.contentView = stage
+            window.contentView?.superview?.layoutSubtreeIfNeeded()
+            NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: window)
+            guard window.titleVisibility == .hidden, window.titlebarAccessoryViewControllers.count == 1,
+                  let item = window.titlebarAccessoryViewControllers.first, item.layoutAttribute == .left,
+                  item.view.frame.width > 510, item.view.frame.width + 90 + 29 <= 800,
+                  abs(window.contentLayoutRect.height - window.contentLayoutRect.width * size.height / size.width) <= 1
+            else { throw ViewerError("Title bar or windowed video fit failed: \(window.contentLayoutRect)") }
+            guard button.target === stage, button.action == #selector(StageView.toggleDisplay) else {
+                throw ViewerError("Green button does not use the viewer's full-screen action")
+            }
+            let regularWidth = item.view.frame.width
+            let originalFrame = window.frame
+            window.setContentSize(NSSize(width: SessionTitleBar.minimumWidth, height: 362))
+            NotificationCenter.default.post(name: NSWindow.didResizeNotification, object: window)
+            let narrowWidth = item.view.frame.width
+            // Reserve traffic-light space and room for the optional Grab Audio button.
+            guard narrowWidth < regularWidth, narrowWidth + 90 + 29 <= SessionTitleBar.minimumWidth else {
+                throw ViewerError("Video readings overflowed a narrow title bar (\(narrowWidth) points)")
+            }
+            window.setFrame(originalFrame, display: false)
+            NotificationCenter.default.post(name: NSWindow.didResizeNotification, object: window)
+            guard item.view.frame.width == regularWidth else { throw ViewerError("Title bar did not expand") }
+            if fullSize {
+                var taller = window.frame
+                taller.size.height += 45
+                let expected = window.contentLayoutRect.height + 45
+                window.setFrame(taller, display: false)
+                NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: window)
+                guard abs(window.contentLayoutRect.height - expected) <= 1,
+                      abs(window.contentLayoutRect.width - expected * size.width / size.height) <= 1 else {
+                    throw ViewerError("Vertical resize did not preserve the video proportions")
+                }
+            }
+            window.contentView = nil
+            guard window.titleVisibility == originalVisibility, window.titlebarAccessoryViewControllers.isEmpty,
+                  window.contentAspectRatio == originalAspect else {
+                throw ViewerError("Session controls or window constraints survived disconnect")
+            }
+            guard button.target === target, button.action == action else {
+                throw ViewerError("Green button was not restored after disconnect")
+            }
+        }
+        print("Native title bar, windowed video fit, green button and disconnect restoration passed")
+    }
+
+    @MainActor static func checkFocusHandoff() throws {
+        let frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        let viewer = FocusWindow(contentRect: frame, styleMask: [.titled, .closable, .resizable],
+                                 backing: .buffered, defer: false)
+        viewer.isReleasedWhenClosed = false
+        defer { viewer.close() }
+        let stage = StageView { _ in AnyView(EmptyView()) }
+        viewer.contentView = stage
+        for userExit in [true, false] {
+            let child = DisplayWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+            child.isReleasedWhenClosed = false
+            viewer.addChildWindow(child, ordered: .above)
+            stage.desktop.removeFromSuperview()
+            child.contentView?.addSubview(stage.desktop)
+            var events = [String]()
+            var ready = false
+            viewer.onFront = {
+                events.append("focus")
+                ready = child.parent == nil && stage.desktop.window === viewer && viewer.firstResponder === stage.desktop
+            }
+            let token = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
+                                                               object: child, queue: nil) { _ in
+                MainActor.assumeIsolated { events.append("close") }
+            }
+            stage.returnDesktop(from: child, restoringFocus: userExit)
+            NotificationCenter.default.removeObserver(token)
+            viewer.onFront = nil
+            guard stage.desktop.superview === stage, stage.desktop.frame == stage.bounds,
+                  ready == userExit,
+                  events == (userExit ? ["focus", "close"] : ["close"]) else {
+                throw ViewerError("Full-screen focus handoff failed: \(events), ready: \(ready)")
+            }
+        }
+        print("Viewer focus and keyboard handoff before close, and passive teardown passed")
+    }
+
+    @MainActor static func checkOverlay(_ canvas: DesktopView, video: NSView) async throws {
+        let original = video.frame
+        guard SessionToolbar.Route.lan.rawValue == "LAN", SessionToolbar.Route.tailscale.rawValue == "Tail",
+              SessionToolbar.Route.tailscale.description == "Tailscale" else {
+            throw ViewerError("Incorrect connection label")
+        }
+        let readout = VideoReadout()
+        func toolbar(_ kind: DisplayKind, _ name: String, _ capture: CaptureMode.State) -> AnyView {
+            AnyView(SessionToolbar(name: name, dimensions: CGSize(width: 3456, height: 2234),
+                                   kind: kind, fullScreen: true, capture: capture,
+                                   route: kind == .physical ? .lan : .tailscale,
+                                   readout: readout, playback: Playback(), shortcuts: {}, toggle: {}, disconnect: {}))
+        }
+        for (size, limit) in [(ControlSize.mini, 640), (.small, 740), (.regular, 890)] {
+            let wide = toolbar(.physical, String(repeating: "Wide", count: 20), .active)
+            let host = NSHostingView(rootView: wide.controlSize(size))
+            guard host.fittingSize.width + 33 <= CGFloat(limit) else {
+                throw ViewerError("Full-screen performance readings overflowed at \(limit) points")
+            }
+        }
+        let bar = NSHostingView(rootView: toolbar(.physical, "Studio", .off))
+        bar.sizingOptions = [.intrinsicContentSize]
+        let surface = OverlaySurface(frame: canvas.frame, bar: bar)
+        surface.resize(to: canvas.frame.size, menuHeight: 33)
+        surface.addSubview(canvas, positioned: .below, relativeTo: surface.barRegion)
+        defer { canvas.removeFromSuperview() }
+        let edge = NSPoint(x: surface.bounds.midX, y: surface.bounds.maxY)
+        let row = NSPoint(x: surface.bounds.midX, y: edge.y - 55)
+        guard bar.isHidden else { throw ViewerError("Controls initially visible") }
+        surface.trackPointer(at: row, dragging: false)
+        surface.trackPointer(at: edge, dragging: true)
+        guard bar.isHidden, !surface.revealed else { throw ViewerError("Unexpected toolbar during drag") }
+        surface.trackPointer(at: edge, dragging: false)
+        guard surface.revealed, !bar.isHidden, !surface.barRegion.isHidden else {
+            throw ViewerError("Top edge did not reveal controls immediately")
+        }
+        surface.trackPointer(at: row, dragging: false)
+        try await Task.sleep(for: .milliseconds(350))
+        // SwiftUI installs its button hit regions only inside a window.
+        let window = NSWindow(contentRect: canvas.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = surface
+        surface.layoutSubtreeIfNeeded()
+        let menu = NSPoint(x: surface.bounds.midX, y: edge.y - 16)
+        let outside = NSPoint(x: 15, y: row.y)
+        let corner = NSPoint(x: surface.barRegion.frame.minX + 9, y: surface.barRegion.frame.minY + 9)
+        guard surface.revealed, bar.frame == surface.barRegion.bounds,
+              abs(surface.barRegion.frame.midX - surface.bounds.midX) <= 0.5,
+              (650...835).contains(bar.frame.width),
+              surface.hitTest(outside) === canvas, surface.hitTest(corner) === canvas,
+              surface.barRegion.frame.maxY == surface.bounds.maxY - 33,
+              surface.hitTest(menu) === canvas, surface.hitTest(row)?.isDescendant(of: surface.barRegion) == true,
+              canvas.frame == surface.bounds, video.frame == original else {
+            throw ViewerError("Overlay changed desktop layout")
+        }
+        surface.centerToolbar()
+        let originalBar = surface.barRegion.frame
+        readout.value = VideoPerformance(decodeMS: 12.4, fps: 120, rttMS: 123, mbps: 123.4)
+        try await Task.sleep(for: .milliseconds(50))
+        surface.centerToolbar()
+        guard surface.barRegion.frame == originalBar else { throw ViewerError("Metrics moved toolbar controls: \(originalBar) to \(surface.barRegion.frame)") }
+        // From the trailing edge, skip the padding, disconnect and full-screen buttons.
+        let keyboard = NSPoint(x: surface.barRegion.frame.maxX - SessionToolbar.inset - 6 - 2 * 33 - 15,
+                               y: surface.barRegion.frame.midY)
+        surface.pointerDown(at: keyboard)
+        guard surface.revealed, surface.hitTest(keyboard)?.isDescendant(of: bar) == true else {
+            throw ViewerError("Keyboard button click missed the hosted toolbar")
+        }
+        bar.rootView = toolbar(.virtual, String(repeating: "Wide", count: 20), .active)
+        surface.centerToolbar()
+        guard (650...835).contains(bar.frame.width), bar.fittingSize.height == OverlaySurface.barHeight,
+              abs(surface.barRegion.frame.midX - surface.bounds.midX) <= 0.5 else {
+            throw ViewerError("Toolbar failed to fit long computer names: \(bar.fittingSize)")
+        }
+        surface.pointerDown(at: row)
+        guard surface.revealed else { throw ViewerError("Toolbar click lost") }
+        surface.pointerDown(at: menu)
+        guard bar.isHidden, surface.hitTest(row) === canvas else { throw ViewerError("Remote menu obstructed") }
+        surface.trackPointer(at: edge, dragging: false)
+        guard surface.revealed else { throw ViewerError("Controls did not return after menu click") }
+        surface.trackPointer(at: .zero, dragging: false)
+        try await Task.sleep(for: .milliseconds(350))
+        guard bar.isHidden, video.frame == original else { throw ViewerError("Controls did not retract") }
+        print("Centered glass toolbar, corner and side clicks, instant full-screen controls, drag suppression, hover, retraction and fixed video geometry passed")
+    }
+
+    @MainActor static func checkResume(_ window: DisplayWindow, desktop: DesktopView) async throws {
+        desktop.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        desktop.videoSize = CGSize(width: 1600, height: 900)
+        desktop.layout()
+        func click(_ y: CGFloat) -> NSEvent {
+            NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 400, y: y),
+                modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        let center = click(300)
+        let mode = window.capture
+        var starts = 0
+        func simulateClick(ready: @escaping () -> Bool) {
+            mode.resume(while: { true }, focus: {}, when: ready) { starts += 1; mode.started() }
+        }
+        guard window.contentView?.trackingAreas.contains(where: {
+            $0.options.contains([.activeAlways, .mouseEnteredAndExited, .inVisibleRect])
+        }) == true else { throw ViewerError("Viewer cannot detect re-entry while inactive") }
+        var focusRequests = 0
+        var overViewer = true
+        var focused = false
+        func simulateEntry() {
+            mode.resume(while: { overViewer }, focus: { focusRequests += 1 }, when: { focused }) {
+                starts += 1
+                mode.started()
+            }
+        }
+        window.restorePresentation()
+        simulateEntry()
+        simulateClick { true }
+        guard focusRequests == 0, starts == 0, !desktop.acceptsFirstMouse(for: center) else {
+            throw ViewerError("Pointer armed capture without a manual start")
+        }
+        // Simulate a successful start without installing a system keyboard filter.
+        mode.started()
+        window.restorePresentation()
+        window.restorePresentation()
+        window.updatePresentation()
+        desktop.mouseMoved(with: center)
+        guard mode.state == .paused, desktop.acceptsFirstMouse(for: center),
+              !desktop.acceptsFirstMouse(for: click(10)) else {
+            throw ViewerError("Incorrect capture state or first-click region after focus loss")
+        }
+        overViewer = false
+        simulateEntry()
+        guard focusRequests == 0 else { throw ViewerError("Ineligible entry requested focus") }
+        overViewer = true
+        simulateEntry()
+        guard focusRequests == 1, starts == 0 else { throw ViewerError("Incorrect entry before focus") }
+        overViewer = false
+        focused = true
+        try await Task.sleep(for: .milliseconds(80))
+        guard starts == 0 else { throw ViewerError("Pointer left before activation but capture resumed") }
+        focused = false
+        overViewer = true
+        simulateEntry()
+        focused = true
+        try await Task.sleep(for: .milliseconds(100))
+        simulateEntry()
+        simulateClick { true }
+        guard focusRequests == 2, starts == 1, window.capturesShortcuts else {
+            throw ViewerError("Pointer re-entry failed or captured twice")
+        }
+        window.pauseCapture()
+        simulateEntry()
+        guard starts == 2, window.capturesShortcuts else { throw ViewerError("Second resume failed") }
+        window.pauseCapture()
+        focused = false
+        simulateClick { focused }
+        window.restorePresentation()
+        focused = true
+        try await Task.sleep(for: .milliseconds(80))
+        guard starts == 2, mode.state == .paused else { throw ViewerError("Stale click survived focus loss") }
+        focused = false
+        simulateEntry()
+        window.toggleShortcuts()
+        focused = true
+        simulateEntry()
+        simulateClick { true }
+        try await Task.sleep(for: .milliseconds(80))
+        guard focusRequests == 4, starts == 2, mode.state == .off, !desktop.acceptsFirstMouse(for: center) else {
+            throw ViewerError("Manual release did not cancel automatic resume")
+        }
+        window.capture.started()
+        window.pauseCapture()
+        simulateClick { true }
+        guard starts == 3, window.capturesShortcuts else { throw ViewerError("Click fallback failed") }
+        window.toggleShortcuts()
+        simulateEntry()
+        guard mode.state == .off, starts == 3 else {
+            throw ViewerError("Toggling active capture did not disable automatic resume")
+        }
+        print("Opt-in, pointer re-entry, delayed focus, rapid exit, manual release and click fallback passed")
+    }
+
+    @MainActor static func checkCapture(viewer: Receiver, server: TestHost) async throws {
+        // Feed only this test's AppKit objects. Nothing enters the system event queue.
+        let stage = StageView { _ in AnyView(EmptyView()) }
+        let frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        let window = DisplayWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.stage = stage
+        let surface = OverlaySurface(frame: frame, bar: NSView())
+        window.contentView = surface
+        let desktop = stage.desktop
+        surface.addSubview(desktop)
+        desktop.attach(viewer)
+        defer { desktop.detach(); window.close() }
+        try await checkResume(window, desktop: desktop)
+
+        func event(_ type: NSEvent.EventType, _ code: UInt16, _ flags: NSEvent.ModifierFlags) -> NSEvent {
+            NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: 0,
+                             windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                             isARepeat: false, keyCode: code)!
+        }
+        guard Keyboard.route(5, flags: [.option, .control], capture: false) == .standard,
+              Keyboard.route(5, flags: [.option, .control], capture: true) == .remote,
+              Keyboard.route(5, flags: [.option, .control, .shift], capture: false) == .toggle,
+              Keyboard.route(5, flags: [.option, .control, .shift, .capsLock], capture: true) == .toggle,
+              Keyboard.route(5, flags: [.option, .control, .shift, .command], capture: false) == .standard,
+              Keyboard.route(3, flags: [.command, .control], capture: false) == .exit,
+              Keyboard.route(3, flags: [.command, .control], capture: true) == .remote,
+              Keyboard.route(48, flags: .command, capture: false) == .standard,
+              Keyboard.route(48, flags: .command, capture: true) == .remote,
+              Keyboard.route(12, flags: .command, capture: true) == .remote,
+              Keyboard.route(13, flags: .command, capture: true) == .remote,
+              !window.capturesShortcuts else { throw ViewerError("Unexpected shortcut routing") }
+        let start = server.received.count
+        let letter = [Wire.key("KeyA", down: true, mods: 0), Wire.key("KeyA", down: false, mods: 0)]
+        func typeLetter() {
+            desktop.keyDown(with: event(.keyDown, 0, []))
+            desktop.keyUp(with: event(.keyUp, 0, []))
+        }
+        // This offscreen window must never install a real event tap.
+        typeLetter()
+        window.toggleShortcuts()
+        guard !window.capturesShortcuts else { throw ViewerError("Unfocused capture started") }
+        var keyboard = CapturedKeyboard()
+        func send(_ type: CGEventType, _ code: UInt16, _ flags: NSEvent.ModifierFlags) throws {
+            guard case let .send(strokes) = keyboard.route(type, code: code, flags: flags)
+            else { throw ViewerError("Unexpected shortcut passthrough") }
+            for stroke in strokes { desktop.sendKey(stroke) }
+        }
+        try send(.flagsChanged, 55, .command)
+        try send(.keyDown, 48, .command)
+        try send(.keyUp, 48, .command)
+        try send(.keyDown, 48, [.command, .shift])
+        try send(.keyUp, 48, [.command, .shift])
+        try send(.flagsChanged, 55, [])
+        var expected = letter
+        expected += [Wire.key("MetaLeft", down: true, mods: 8),
+                     Wire.key("Tab", down: true, mods: 8), Wire.key("Tab", down: false, mods: 8),
+                     Wire.key("Tab", down: true, mods: 9), Wire.key("Tab", down: false, mods: 9),
+                     Wire.key("MetaLeft", down: false, mods: 0)]
+        try send(.keyDown, 90, [])
+        try send(.keyDown, 0, [])
+        try send(.keyUp, 0, [])
+        try send(.keyUp, 90, [])
+        expected += [Wire.key("ControlLeft", down: true, mods: 2), Wire.key("AltLeft", down: true, mods: 6),
+                     Wire.key("ShiftLeft", down: true, mods: 7), Wire.key("MetaLeft", down: true, mods: 15),
+                     Wire.key("KeyA", down: true, mods: 15), Wire.key("KeyA", down: false, mods: 15),
+                     Wire.key("MetaLeft", down: false, mods: 7), Wire.key("ShiftLeft", down: false, mods: 6),
+                     Wire.key("AltLeft", down: false, mods: 2), Wire.key("ControlLeft", down: false, mods: 0)]
+        guard keyboard.route(.keyDown, code: 5, flags: [.control, .option, .shift]) == .release,
+              keyboard.route(.keyDown, code: 53, flags: [.command, .option]) == .pass,
+              keyboard.route(.keyUp, code: 5, flags: []) == .pass else {
+            throw ViewerError("Local release or emergency shortcut intercepted")
+        }
+        try send(.flagsChanged, 54, .command)
+        window.restorePresentation()
+        expected += [Wire.key("MetaRight", down: true, mods: 8), Wire.key("MetaRight", down: false, mods: 0)]
+        typeLetter()
+        expected += letter
+        for _ in 0..<100 {
+            if server.received.count >= start + expected.count { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard Array(server.received.dropFirst(start)) == expected else {
+            throw ViewerError("Unexpected input during app switching, release or resume")
+        }
+        print("Held Command, forward/reverse Tab, Hyper, focus loss, release and normal typing passed")
+    }
+
+    @MainActor static func check() async throws {
+        if CommandLine.arguments.contains("--check-host") {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/Applications/TailRemote.app/Contents/MacOS/TailRemote")
+            process.arguments = ["url"]
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            try process.run()
+            process.waitUntilExit()
+            let endpoint = try Endpoint(String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self))
+            let host = try await Signaling(endpoint: endpoint).status()
+            guard host.sameDevice == true, !host.displays.isEmpty else { throw ViewerError("Unexpected host metadata") }
+            print("Local host HTTPS and same-device detection passed")
+        }
+        let first = VideoSample(stream: "test", timestamp: 10, frames: 150, decodeSeconds: 1.0,
+                                path: "a", receivedBytes: 250_000, sentBytes: 500)
+        let next = VideoSample(stream: "test", timestamp: 11.5, frames: 240, decodeSeconds: 1.225,
+                               path: "a", roundTripSeconds: 0.012, receivedBytes: 2_000_000, sentBytes: 125_500)
+        let idle = VideoSample(stream: "test", timestamp: 12.5, frames: 240, decodeSeconds: 1.225)
+        let measure = next.performance(since: first)
+        var moved = next
+        moved.path = "b"
+        var reset = next
+        reset.sentBytes = 0
+        guard measure.latencyLabel == "12 ms", measure.bandwidthLabel == "10.0 Mbps",
+              moved.performance(since: first).mbps == nil, reset.performance(since: first).mbps == nil,
+              idle.performance(since: next).latencyLabel == "— ms",
+              idle.performance(since: next).bandwidthLabel == "— Mbps",
+              measure.decodeLabel == "2.5 ms", measure.fpsLabel == "60 FPS",
+              idle.performance(since: next).decodeLabel == "— ms",
+              idle.performance(since: next).fpsLabel == "0 FPS",
+              first.performance(since: nil) == VideoPerformance(),
+              first.performance(since: next) == VideoPerformance(),
+              VideoSample(stream: "other", timestamp: 13, frames: 300, decodeSeconds: 2)
+                .performance(since: next) == VideoPerformance()
+        else { throw ViewerError("Unexpected video readout for variable sample intervals or idle video") }
+        _ = NSApplication.shared
+        let clipboard = TestClipboard()
+        defer { clipboard.board.releaseGlobally() }
+        let viewer = try Receiver(clipboard: clipboard.sync)
+        try await checkDiscovery()
+        try checkTitleBar(fullSize: false)
+        try checkTitleBar(fullSize: true)
+        try checkFocusHandoff()
+        try await checkDisplays()
+        let canvas = DesktopView(frame: CGRect(x: 0, y: 0, width: 960, height: 720))
+        canvas.videoSize = CGSize(width: 320, height: 180)
+        canvas.attach(viewer)
+        canvas.layoutSubtreeIfNeeded()
+        guard let video = canvas.subviews.first, let display = video.layer as? AVSampleBufferDisplayLayer,
+              video.frame == CGRect(x: 0, y: 90, width: 960, height: 540) else {
+            throw ViewerError("Native video view did not fit the remote display")
+        }
+        try await checkOverlay(canvas, video: video)
+        // Non-native input must switch renderers exactly once, even if a
+        // second frame arrives before the main queue replaces the view.
+        let rotated = RTCVideoFrame(buffer: RTCI420Buffer(width: 320, height: 180),
+                                    rotation: ._90, timeStampNs: 0)
+        var fallbacks = 0
+        let incompatible = DesktopRenderer(output: display.sampleBufferRenderer) { _ in fallbacks += 1 }
+        incompatible.renderFrame(rotated)
+        incompatible.renderFrame(rotated)
+        guard fallbacks == 1 else { throw ViewerError("Metal fallback did not trigger exactly once") }
+        let server = TestHost()
+        let peer = try Receiver.makePeer(delegate: server)
+        defer { canvas.detach(); viewer.close(); peer.close() }
+        let source = Receiver.factory.videoSource()
+        let track = Receiver.factory.videoTrack(with: source, trackId: "display")
+        let capturer = RTCVideoCapturer(delegate: source)
+        peer.add(track, streamIds: ["screen"])
+        let sdp = try await viewer.offer()
+        try await peer.setRemoteDescription(RTCSessionDescription(type: .offer, sdp: sdp))
+        let reply = try await peer.answer(for: Receiver.constraints)
+        let answer = try await Receiver.localSDP(reply, on: peer)
+        guard answer.contains("H264/90000") else { throw ViewerError("Expected H264 answer") }
+        try await viewer.accept(answer)
+        let key = Wire.key("KeyA", down: true, mods: 0)
+        var sent = false
+        for n in 0..<240 {
+            var image: CVPixelBuffer?
+            CVPixelBufferCreate(nil, 320, 180, kCVPixelFormatType_32BGRA, nil, &image)
+            guard let image else { throw ViewerError("Cannot create test frame") }
+            CVPixelBufferLockBaseAddress(image, [])
+            memset(CVPixelBufferGetBaseAddress(image), Int32(n), CVPixelBufferGetDataSize(image))
+            CVPixelBufferUnlockBaseAddress(image, [])
+            let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: image), rotation: ._0,
+                                      timeStampNs: Int64(DispatchTime.now().uptimeNanoseconds))
+            source.capturer(capturer, didCapture: frame)
+            if viewer.ready && !sent { sent = viewer.send(key) }
+            if server.received.last == key && viewer.meter.snapshot.count >= 3 {
+                guard let sample = await viewer.videoSample(), sample.frames > 0,
+                      sample.decodeSeconds != nil, sample.timestamp > 0,
+                      sample.path != nil, (sample.receivedBytes ?? 0) > 0, (sample.sentBytes ?? 0) > 0,
+                      sample.roundTripSeconds != nil else {
+                    throw ViewerError("Missing WebRTC decoder or network statistics")
+                }
+                guard display.sampleBufferRenderer.status == .rendering, canvas.subviews.first === video else {
+                    throw ViewerError("Native H.264 presentation failed: \(display.sampleBufferRenderer.status.rawValue)")
+                }
+                print("Native H.264 presentation, decoding time, FPS, selected path RTT, bidirectional bytes and binary input verified")
+                try await checkOptionalAudio(viewer, peer: peer)
+                try await checkCapture(viewer: viewer, server: server)
+                try await clipboard.check(viewer: viewer, server: server)
+                return
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        throw ViewerError("Timed out. Peer \(peer.connectionState.rawValue), frames \(viewer.meter.snapshot.count), input \(sent)")
+    }
+}

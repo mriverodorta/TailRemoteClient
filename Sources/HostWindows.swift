@@ -1,0 +1,158 @@
+import AppKit
+import ServiceManagement
+
+@MainActor final class HostWindows: ObservableObject {
+    static let shared = HostWindows()
+    @Published private(set) var enabled = UserDefaults.standard.bool(forKey: "manageHostWindows")
+    @Published private(set) var login = SMAppService.mainApp.status == .enabled
+    @Published private(set) var status = "Off"
+    @Published private(set) var trusted = AXIsProcessTrusted()
+    @Published var loginError: String?
+    @Published private(set) var audioPeer = UserDefaults.standard.string(forKey: "allowedAudioViewer") ?? ""
+    private let speakers = SpeakerHost()
+    private let placement = WindowPlacement()
+    private var monitor: Task<Void, Never>?
+    private var endpoint: Endpoint?
+    private var active: WindowScreen?
+    private var failures = 0
+
+    var running: Bool { enabled || !audioPeer.isEmpty }
+
+    private init() {
+        if let peer = try? Endpoint(audioPeer) { speakers.start(peer) }
+        if enabled { start() }
+    }
+
+    func allowAudio(from peer: String) {
+        speakers.stop()
+        audioPeer = peer
+        UserDefaults.standard.set(peer, forKey: "allowedAudioViewer")
+        if let endpoint = try? Endpoint(peer) { speakers.start(endpoint) }
+    }
+
+    func setEnabled(_ value: Bool) {
+        guard value != enabled else { return }
+        enabled = value
+        UserDefaults.standard.set(value, forKey: "manageHostWindows")
+        if value {
+            start()
+            if !trusted { requestAccess() }
+        } else {
+            monitor?.cancel()
+            monitor = nil
+            Task { await restore(); await placement.forget() }
+            status = "Off"
+        }
+    }
+
+    func requestAccess() {
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
+        trusted = AXIsProcessTrustedWithOptions(options as CFDictionary)
+    }
+
+    func setLogin(_ value: Bool) {
+        loginError = nil
+        do {
+            if value { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+        } catch { loginError = error.localizedDescription }
+        login = SMAppService.mainApp.status == .enabled
+        if SMAppService.mainApp.status == .requiresApproval {
+            loginError = "Allow TailRemote Client in System Settings → General → Login Items."
+        }
+    }
+
+    private func start() {
+        monitor?.cancel()
+        monitor = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.check()
+                do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+            }
+        }
+    }
+
+    private func show(_ text: String) {
+        if status != text { status = text }
+    }
+
+    // Ask the installed host for its own URL only while its virtual display
+    // exists. The status request is read-only and must identify this Mac.
+    private nonisolated static func localEndpoint() async throws -> Endpoint {
+        let process = Process(), pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/Applications/TailRemote.app/Contents/MacOS/TailRemote")
+        process.arguments = ["url"]
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { throw ViewerError("No TailRemote host") }
+        return try Endpoint(String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self))
+    }
+
+    private var windowProcesses: [pid_t] {
+        NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        }.map(\.processIdentifier)
+    }
+
+    private func check() async {
+        let access = AXIsProcessTrusted()
+        if trusted != access { trusted = access }
+        guard access else {
+            await placement.forget()
+            show("Waiting for Accessibility access")
+            return
+        }
+        let screens = WindowScreen.current()
+        guard let target = screens.first(where: { $0.virtual }) else {
+            if active != nil {
+                // Wait for macOS to finish relocating windows off the removed screen.
+                do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+                guard !WindowScreen.current().contains(where: { $0.virtual }) else { return }
+                await restore()
+            }
+            endpoint = nil
+            await placement.remember(screens: screens, processes: windowProcesses)
+            guard !Task.isCancelled else { return }
+            show("Ready for a virtual display")
+            return
+        }
+        do {
+            if endpoint == nil { endpoint = try await Self.localEndpoint() }
+            guard let endpoint, !Task.isCancelled else { return }
+            let host = try await Signaling(endpoint: endpoint).status()
+            guard !Task.isCancelled, WindowScreen.current().contains(target) else { return }
+            failures = 0
+            guard host.streamingVirtualDisplay else {
+                await restore()
+                show("Waiting for a virtual display session")
+                return
+            }
+            if active != target {
+                active = target
+                let count = await placement.move(to: target, screens: screens, processes: windowProcesses)
+                if !Task.isCancelled { show(count == 1 ? "Managing 1 window" : "Managing \(count) windows") }
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            endpoint = nil
+            failures += 1
+            if failures >= 3 { await restore() }
+            show("Waiting for TailRemote on this Mac")
+        }
+    }
+
+    private func restore() async {
+        guard active != nil else { return }
+        active = nil
+        await placement.restore(screens: WindowScreen.current())
+    }
+
+    func stop() async {
+        speakers.stop()
+        monitor?.cancel()
+        monitor = nil
+        await placement.restore(screens: WindowScreen.current())
+    }
+}

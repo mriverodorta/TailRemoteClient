@@ -1,0 +1,129 @@
+# TailRemote Client
+
+Independent native SwiftUI viewer for Apple Silicon Macs running macOS 14 or later. The viewer supports Tailscale HTTPS and trusted LAN connections, WebRTC for H.264 video and input, and AVFoundation for rendering with a Metal fallback. It opens no browser and contains no WebView. The viewer does not serve a desktop. First-party app code uses Swift with SwiftUI, AppKit and system frameworks. The embedded native WebRTC library includes Objective-C and C++. The release build checks that both Mach-O binaries contain only arm64 code.
+
+## Connect
+
+1. Start TailRemote on the computer you want to control. Allow Local Network access on the viewer when macOS asks.
+2. Open **Discover**. The viewer checks available hosts from the local TailRemote peer list and nearby TailRemote Bonjour announcements. Only responding TailRemote services appear. Saved computers remain available separately in the sidebar. The viewer merges matching Tailscale HTTPS addresses, skips this Mac, and keeps unrelated computers with the same name separate.
+3. Double-click a computer in **Discover** or click its **Connect** button. For manual entry, **Quick Connect** accepts a Tailscale HTTPS link or a bare machine name such as `desk.example.ts.net` on port 7443. **Save Computer** stores a name, Tailscale address and optional LAN address in local preferences. The app encrypts LAN passcodes locally on this Mac.
+4. Use the diagonal arrows for full screen and the red power button to disconnect. Hover over any control for its tooltip. By default, Command-Tab, Command-Q, Command-W and Control-Command-F stay local.
+
+In **Discover**, open a computer’s **…** menu and choose **Save as Computer…**. Review the name and address, then click **Save**. The viewer selects the saved entry and learns its LAN address when the Tailscale host reports a matching listener. LAN-only discoveries keep their direct address. Saving an existing destination with the same name selects its existing entry. Use a different name to save a separate entry.
+
+In **Saved Computers**, a green dot means TailRemote responds over **LAN**, **Tail** (Tailscale), or **LAN + Tail**. A gray dot shows **Checking…** during the initial check and **Offline** if neither route responds. Availability indicates that the service responds. You might still need to pair or sign in. While the sidebar is visible, the viewer checks each saved computer about every 25 seconds, when the app becomes active, and when you refresh Discover. These checks never read a passcode or start a session.
+
+In **Saved Computers**, click once to view details or double-click to connect immediately. Both the floating toolbar and window title bar show **LAN** or **Tail** beside the computer name. The badge identifies the connection the viewer used for session setup. Hover over the name for the full connection label.
+
+In a window, the session controls, computer name, display type and resolution share the native title bar with the three Mac window buttons. The viewer fits the window to the video's aspect ratio when you connect or finish resizing. If screen or minimum window dimensions prevent an exact fit, the viewer preserves the whole desktop with margins.
+
+During a remote session, click the green window button, use the viewer's full-screen button, or press Control-Command-F. All three open a borderless window on the current desktop. The viewer hides the local menu bar and Dock while it has focus. Exiting full screen returns the viewer to the front with keyboard focus on the remote desktop. The green button retains its standard macOS behavior on the connection screen.
+
+### Local network preference
+
+The Discover list refreshes every 25 seconds and updates as Bonjour services appear or disappear. Each refresh checks the advertised port using a fresh request to `/api/device`. The host must identify itself as TailRemote, or return a passcode challenge for a LAN-only TailRemote service. Discovery sends no passcodes. The LAN badge indicates local discovery. Hover over the connected computer name to check the active route. Direct Network must be enabled on the host for direct connections. No subnet or port scans run.
+
+Select a saved computer to see both addresses. The viewer learns the local address from the host over Tailscale HTTPS when you first select an older entry or connect. **Edit Computer** accepts a private IPv4 address and an optional port (default 7444). Leave the field blank to track address changes automatically. A manual address must match a local interface and active Direct Network listener reported by the same Tailscale host. The viewer never sends a saved passcode to an unverified edit.
+
+**Connect** prefers an existing pairing on the current network. Choose **Options → Pair with LAN…** to set up or replace a pairing. If a saved computer has no pairing on this network, the viewer uses Tailscale automatically when available. A LAN-only entry prompts for pairing on first connection. **Options → Use Tailscale Only** skips LAN for one connection. Discover uses the same preferences for matching saved computers. Quick Connect and unsaved computers can prompt for pairing during setup. LAN-only computers can advertise their direct service through Bonjour.
+
+On a trusted LAN, a saved computer can connect without contacting Tailscale first. The viewer checks the current subnet, gateway-scoped local pairing, TailRemote listener and local neighbor table. The network interface and a fingerprint of the host hardware address must match the saved destination. If those checks fail, the viewer checks the current addresses over Tailscale HTTPS. The viewer updates automatically learned addresses when the host changes IP. These checks help prevent reuse after a DHCP address change. They do not protect against a hostile network.
+
+**Only pair on a trusted LAN.** TailRemote Direct Network uses plain HTTP for the passcode, session setup and clipboard. Anyone monitoring that traffic could read them. Choose **Use Tailscale** on the pairing screen or **Use Tailscale Only** in connection options for encrypted signaling. Enter the host's Direct Network passcode directly in the secure field. Without a recognizable gateway, the passcode lasts for one session. A gateway fingerprint helps prevent accidental reuse, but cannot authenticate a hostile LAN.
+
+### Local LAN passcodes
+
+After upgrading from Keychain storage, select the saved computer and choose **Options → Pair with LAN…** once on each trusted network. Enter the other Mac’s TailRemote Direct Network passcode. The viewer does not request the macOS login password. It never reads, imports, or deletes the old **TailRemote LAN** Keychain items. The build tool still uses the existing code-signing identity.
+
+After successful authentication the viewer encrypts each pairing using CryptoKit HPKE (P-256, SHA-256, AES-256-GCM). The computer address and gateway/subnet fingerprint bind the encrypted record to its destination and network. The viewer stores the ciphertext, encapsulated key and device-wrapped Secure Enclave key in `~/Library/Application Support/local.tailremoteclient.viewer/LAN Pairings/`. The directory has mode 0700 and each file has mode 0600. No raw private key or plaintext passcode goes into the app bundle, preferences, or pairing files. A different Mac requires pairing again. If secure storage fails, the viewer reports the error and never falls back to plaintext.
+
+The viewer can use a pairing without a confirmation while this Mac is unlocked. This protects stored data against copying to another Mac. It does not isolate the files from software running as your user on this Mac. Choose **Options → Forget LAN Pairings…** to clear all locally encrypted pairings for the same destination, including aliases. Removing a sidebar entry alone preserves the pairings.
+
+The viewer tries the paired LAN connection first. When setup fails, it retries over Tailscale if available. A rejected saved passcode is discarded. The viewer never silently reconnects after a live connection ends.
+
+### Full-screen display matching
+
+Windowed sessions use the remote Mac's original display. In full screen, the client compares that display with the local screen containing the viewer, including Retina scaling. If they match, the client keeps the original display. Otherwise it switches the live session to a matching TailRemote virtual display. This extends the remote desktop. By default, windows stay on the original display.
+
+On exit, the client switches back to the original display. It removes the virtual display it created or restores the previous virtual resolution on the host. It also attempts cleanup on disconnect and normal quit. The client avoids resizing physical displays or changing a virtual display shared with other sessions. If matching fails, the viewer keeps the original view and shows a notice. If the connection fails during cleanup, the remote Mac can retain a virtual display. You can remove it from the TailRemote host's display controls.
+
+Both the title bar and the floating full-screen toolbar show **Physical** or **Virtual** beside the incoming video resolution. Narrow windows use the display icon. At the smallest sizes, hover over the route and resolution to see the computer name and display type. The indicator follows the display selected by the host, even when both displays have the same pixel dimensions. On macOS 26 and later the floating toolbar uses Liquid Glass. Earlier versions use a translucent material. Reduce Transparency gives the toolbar a solid background.
+
+In full screen, move the pointer to the top edge. The toolbar slides in immediately below the remote menu bar without resizing the video. Click outside the toolbar or move below it to hide it. The remote desktop receives clicks beside the toolbar.
+
+### Video performance
+
+Both toolbars update the following readings approximately once per second. For example, **3456 × 2234 | 3.7 ms | 60 FPS | 6 ms RTT | 11.2 Mbps**.
+
+- **ms** shows average decoding time per frame on the viewing Mac. It excludes network delay.
+- **FPS** counts frames decoded per second. The viewer requests 60 FPS. The host may send fewer frames, especially for a still desktop.
+- **ms RTT** shows the latest round-trip time on the selected WebRTC media path. The same measurement can appear across several updates.
+- **Mbps** shows the combined receive and send rate on that path, including active audio and control traffic. This measures actual WebRTC traffic, excluding link overhead and separate HTTP requests. It does not measure network capacity.
+
+A dash means a measurement is unavailable. The viewer resets the bandwidth interval when the network path changes. An interval without decoded frames shows **— ms | 0 FPS**.
+
+The viewer passes native VideoToolbox pixel buffers directly to AVFoundation for presentation. This avoids converting each frame to planar I420. WebRTC's Metal renderer handles unsupported buffers or presentation errors.
+
+### Audio and optional remote features
+
+TailRemote Server alone provides the desktop, input, clipboard, supported display changes and WebRTC audio. No remote viewer is required. The **speaker** on both toolbars mutes or unmutes this stream on the viewing Mac. It never changes the remote speakers. Use the normal macOS volume keys or Control Center for playback volume. Keyboard capture leaves those keys on the viewing Mac. The viewer has no separate volume slider. Playback starts muted for new computers. On a server-only connection, the speaker starts and stops transmission without changing the remote speakers. Audio negotiation requests a receive-only Opus track and never sends microphone input.
+
+**Grab Audio** appears only when a compatible TailRemote Client on the remote Mac confirms access to a supported output. On that Mac, open **Window Management → Allow Grab Audio from** and select the authorized viewer. Moving windows and controlling audio have independent settings. Choose **Nobody** to disable audio control. Both Macs currently need their local TailRemote address and Tailscale for this option, even during LAN streaming.
+
+When Grab Audio is available, the speaker stays disabled until you click the **headphones** on either toolbar. The blue background means this Mac has control. The speaker button can silence local playback without releasing control. Click the headphones again to stop local playback and restore the remote output, even if you muted playback here. Release negotiates an inactive WebRTC audio track with the existing server. The viewer checks for further incoming audio packets and warns if it cannot confirm the stop. Grabbing again reuses the same session. Muting while grabbed keeps the audio stream available for immediate unmute. The remote volume level never changes. The viewer remembers your playback choice per computer. A session that ended with Grab Audio muted starts on the remote Mac to avoid silently muting both Macs. Audio control affects everyone using that output. The remote client listens on UDP 37446 on its Tailscale IPv4 interface only. It accepts control from the selected peer during a single matching live session. Audio stays on WebRTC. The client restores output on release, normal quit or after four seconds without renewal. If the remote app crashes or is forcibly stopped while holding mute, you may need to unmute that Mac manually.
+
+### Window management on the remote Mac
+
+Install the same TailRemote Client app in Applications on the remote Mac alongside the TailRemote host. Choose **Window Management** on the connection screen. Enable **Move windows on this Mac** and grant the client Accessibility access. Select **Open TailRemote Client at login** to keep it available after login. The menu bar icon shows its status. You can close the viewer window while it runs. Quitting stops window management.
+
+While window management is enabled, the client periodically keeps the latest physical window positions and sizes in memory. This includes windows macOS automatically moves when a previously used display reconnects. While a TailRemote virtual display exists, the client checks the local host's own Tailscale status URL. It looks for a single stream with a resolution unique to the virtual display. It moves movable app windows from the physical screens, keeping their original frames in memory. Maximized windows expand or shrink to fill the virtual desktop below its menu bar. The client restores the saved sizes and positions when the stream switches back, the virtual display disappears, or window management stops. Window management alone does not open a network listener. It does not read window titles or save a list of windows to disk.
+
+macOS and individual apps can restrict movement of minimized windows, native full-screen windows, dialogs and windows on other Spaces. Windows opened after the switch use macOS's normal placement rules. A forced quit loses the in-memory positions.
+
+Regular typing and mouse input always go to the remote desktop. In full screen, click the **keyboard icon** in the floating toolbar or press **Control-Option-Shift-G** to send shortcuts to the remote Mac too. The keyboard icon turns blue while capture is active. Command-Tab switches remote apps, Command-Q quits the remote app, and Control-Command-F toggles the remote app's full screen. Hold Command while pressing Tab to keep the remote switcher open.
+
+### Copy and paste
+
+Use **Command-C** and **Command-V** to copy plain text and links between Macs in either direction. This works in a window and in full screen, with or without shortcut capture. To paste locally, switch to a local app first. Allow a moment for the remote host to report the copy. A newer local copy takes priority over a delayed remote update.
+
+The viewer accepts remote text after Command-C or Command-X. It reads and sends local text only on a remote Command-V. Copying and pasting within the remote Mac keeps the original remote clipboard formats. The cross-Mac limit is 2 MiB of UTF-8 text. Files, images and pasteboard items marked concealed or transient are excluded.
+
+### Shortcut capture
+
+Shortcut capture requires permission for **TailRemote Client** under **Privacy & Security → Device Control and Data Access** (called **Accessibility** on older macOS versions) on the viewing Mac. This permission is separate from the TailRemote host's permissions. If macOS requests permission, grant it and try again.
+
+When migrating from ad hoc signing or replacing the signing identity, grant access once for the new identity. If the switch is already on but the client still asks for permission, select the viewer and remove that entry with **−**. Leave **TailRemote** alone. Click **+**, press Command-Shift-G and select `/Applications/TailRemote Client.app`. Adding the app without first removing the old entry can leave the old approval in place.
+
+The client installs a temporary keyboard event filter only during opt-in capture in the focused full-screen viewer. It forwards key presses and releases without recording text. In this setup, Raycast maps Caps Lock to F20. During capture, F20 acts as Control-Option-Shift-Command for remote Hyper shortcuts. A physical F20 key has the same behavior. The “Limited capture” message means macOS only allowed filtering after hardware-level shortcuts. macOS, Secure Input and utilities that handle keys earlier may reserve some combinations.
+
+After you enable capture, moving the pointer to another display or switching away pauses it. Move the pointer back into the visible full-screen viewer to focus it and resume capture automatically. The viewer skips automatic focus during a drag or when another window covers the pointer. Clicking the remote desktop also resumes capture if macOS keeps focus elsewhere.
+
+Press **Control-Option-Shift-G** again or click the highlighted keyboard icon in the toolbar to turn off capture and automatic resume. Then Control-Command-F exits the viewer's full screen. You can always exit with the toolbar. Leaving full screen or disconnecting also clears automatic resume.
+
+TailRemote refuses connections from a computer to itself. For a connection error, check that the remote host is awake, its address is current, and its screen and input permissions are enabled.
+
+## Build locally
+
+Use a current Swift toolchain and macOS SDK. This build was tested with Swift 6.4 and the Command Line Tools on macOS 27. Quit a previous build before replacing it.
+
+Run `scripts/local-signing.sh --setup` once per Mac. This creates a dedicated self-signed code-signing identity in your login Keychain. The private key is non-exportable after import. Only Apple's codesign tool receives preauthorized key access. Keychain may request confirmation the first time it signs. The setup does not install a trusted root or change system trust settings. Keep the identity in the Keychain. Losing or replacing it requires a fresh approval. For a deliberate identity change, move the previous app aside before building.
+
+For every subsequent build, run:
+
+```sh
+scripts/build.sh
+```
+
+Every successful build keeps `.build/TailRemoteClient.app` and installs a verified copy at `/Applications/TailRemote Client.app`. Search for **TailRemote Client** in Raycast to launch the viewer. **TailRemote** is the separate host. The installer registers the new copy with macOS without launching it. If the viewer is open, quit and reopen it to use the update.
+
+The build verifies the pinned [WebRTC M158 archive](https://github.com/stasel/WebRTC/releases/tag/158.0.0), runs protocol checks and a synthetic two-peer video and input test, generates the icon and signs the app locally. The build removes temporary archives and compiler modules on exit. Supply `WEBRTC_ARCHIVE` with a local archive path to build offline. The optional `scripts/build.sh --check-host` also checks the local TailRemote host's HTTPS status and same-device detection.
+
+The build signs WebRTC and the viewer with the same Keychain identity. Before installing, it checks the bundle identifier, certificate and previous app's designated requirement. A missing or ambiguous signing identity stops the build. This keeps the viewer's macOS privacy identity stable across ordinary rebuilds. The local signature is for this Mac only. The app has no Developer ID signature or notarization.
+
+## Scope and verification
+
+The client supports the primary display, full-screen virtual display matching, optional window management, text clipboard sync, keyboard, pointer, drag, and scrolling. The H.264 stream requests 60 fps. The client supports receive-only audio. File transfer and HEVC are outside this build.
+
+Live Mac-to-Mac verification included 3456 × 2234 video, opening a menu with the pointer, dismissing it with Escape, toggling full screen and disconnecting. The tests do not cover every keyboard layout or network condition.
+
+Protocol references for TailRemote 2.4.0 include the [session exchange](https://github.com/LewisOrton/tailremote/blob/v2.4.0/web/session.js), [input messages](https://github.com/LewisOrton/tailremote/blob/v2.4.0/web/input-sender.js) and [native receiver tests](https://github.com/LewisOrton/tailremote/tree/v2.4.0/macos/Tests/MediaTransportTests). The client depends on these version-specific interfaces. Host upgrades can change them.

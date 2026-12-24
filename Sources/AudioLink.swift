@@ -1,0 +1,245 @@
+import Foundation
+import CryptoKit
+import Darwin
+import CoreAudio
+
+// The control link carries no audio or passcodes. Bind to the Tailscale IPv4
+// address and interface, with a single explicitly selected peer. Never open a
+// wildcard socket or use the plain LAN for speaker commands.
+struct AudioLease: Codable {
+    let session: String
+    let request: UUID
+    let grab: Bool
+    let probe: Bool
+    let timestamp: TimeInterval
+
+    init(sessionID: String, grab: Bool, probe: Bool = false) {
+        self.probe = probe
+        session = Self.tag(sessionID)
+        request = UUID()
+        self.grab = grab
+        timestamp = Date().timeIntervalSince1970
+    }
+
+    static func tag(_ id: String) -> String {
+        Data(SHA256.hash(data: Data(("audio-v1|" + id).utf8))).base64EncodedString()
+    }
+
+    func matches(_ host: Host) -> Bool {
+        guard host.sameDevice == true, let sessions = host.sessions, sessions.count == 1 else { return false }
+        return Self.tag(sessions[0].id) == session
+    }
+}
+
+final class AudioLink: @unchecked Sendable {
+    private static let port: UInt16 = 37446
+    private let fd: Int32
+    private let peer: in_addr
+    let own: Endpoint
+
+    private init(fd: Int32, peer: in_addr, own: Endpoint) {
+        self.fd = fd
+        self.peer = peer
+        self.own = own
+    }
+
+    deinit { Darwin.close(fd) }
+
+    private static func tailIP(_ endpoint: Endpoint) throws -> in_addr {
+        var hints = addrinfo()
+        hints.ai_family = AF_INET
+        hints.ai_socktype = SOCK_DGRAM
+        var list: UnsafeMutablePointer<addrinfo>?
+        guard let host = endpoint.url.host, getaddrinfo(host, nil, &hints, &list) == 0, let list else {
+            throw ViewerError("Grab Audio needs Tailscale on both Macs.")
+        }
+        defer { freeaddrinfo(list) }
+        let ip = list.pointee.ai_addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+        guard UInt32(bigEndian: ip.s_addr) >> 22 == 0x191 else {
+            throw ViewerError("Grab Audio requires a Tailscale address.")
+        }
+        return ip
+    }
+
+    private static func interface(_ address: in_addr) -> UInt32? {
+        var first: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&first) == 0 else { return nil }
+        defer { freeifaddrs(first) }
+        var cursor = first
+        while let item = cursor {
+            cursor = item.pointee.ifa_next
+            guard let ip = item.pointee.ifa_addr, ip.pointee.sa_family == AF_INET,
+                  String(cString: item.pointee.ifa_name).hasPrefix("utun") else { continue }
+            let value = ip.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+            if value.s_addr == address.s_addr { return if_nametoindex(item.pointee.ifa_name) }
+        }
+        return nil
+    }
+
+    static func make(peer endpoint: Endpoint, listening: Bool) async throws -> AudioLink {
+        guard let text = LocalCommand.output("/Applications/TailRemote.app/Contents/MacOS/TailRemote", ["url"]),
+              let own = try? Endpoint(text) else { throw ViewerError("Check the local TailRemote address.") }
+        let ip = try tailIP(own), destination = try tailIP(endpoint)
+        guard ip.s_addr != destination.s_addr, var index = interface(ip), index != 0 else {
+            throw ViewerError("Cannot find the Tailscale network interface.")
+        }
+        let fd = Darwin.socket(AF_INET, SOCK_DGRAM, 0)
+        guard fd >= 0 else { throw ViewerError("Could not create the audio control link.") }
+        let link = AudioLink(fd: fd, peer: destination, own: own)
+        var local = sockaddr_in()
+        local.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        local.sin_family = sa_family_t(AF_INET)
+        local.sin_addr = ip
+        local.sin_port = (listening ? port : 0).bigEndian
+        guard setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &index, socklen_t(MemoryLayout<UInt32>.size)) == 0,
+              fcntl(fd, F_SETFL, O_NONBLOCK) == 0,
+              withUnsafePointer(to: &local, { p in
+                  p.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+              }) == 0 else { throw ViewerError("Could not bind Grab Audio to Tailscale.") }
+        return link
+    }
+
+    func send(_ packet: AudioLease, port: UInt16? = nil) {
+        guard let data = try? JSONEncoder().encode(packet) else { return }
+        var dest = sockaddr_in()
+        dest.sin_family = sa_family_t(AF_INET)
+        dest.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        dest.sin_addr = peer
+        dest.sin_port = (port ?? Self.port).bigEndian
+        _ = withUnsafePointer(to: &dest) { p in
+            p.withMemoryRebound(to: sockaddr.self, capacity: 1) { target in
+                data.withUnsafeBytes { sendto(fd, $0.baseAddress, $0.count, 0, target, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+            }
+        }
+    }
+
+    func receive() -> (AudioLease, UInt16)? {
+        var source = sockaddr_in()
+        var size = socklen_t(MemoryLayout<sockaddr_in>.size)
+        var bytes = [UInt8](repeating: 0, count: 513)
+        let count = withUnsafeMutablePointer(to: &source) { p in
+            p.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                recvfrom(fd, &bytes, 513, 0, $0, &size)
+            }
+        }
+        guard count > 0, count <= 512, source.sin_addr.s_addr == peer.s_addr,
+              let packet = try? JSONDecoder().decode(AudioLease.self, from: Data(bytes.prefix(count))),
+              abs(Date().timeIntervalSince1970 - packet.timestamp) < 5 else { return nil }
+        return (packet, UInt16(bigEndian: source.sin_port))
+    }
+
+    func claim(_ session: String, probe: Bool = false) async -> Bool {
+        let request = AudioLease(sessionID: session, grab: true, probe: probe)
+        for n in 0..<24 {
+            if Task.isCancelled { return false }
+            if n % 8 == 0 { send(request) }
+            do { try await Task.sleep(for: .milliseconds(80)) } catch { return false }
+            if let (reply, port) = receive(), port == Self.port, reply.request == request.request,
+               reply.session == request.session, reply.grab, reply.probe == probe { return true }
+        }
+        return false
+    }
+}
+
+// Only change the output mute bit. Do not modify volume, input or device routing.
+struct OutputMute {
+    private var owned: AudioDeviceID?
+    private var property = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute,
+        mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+
+    private func read(_ object: AudioObjectID, _ property: AudioObjectPropertyAddress) -> UInt32? {
+        var key = property, value: UInt32 = 0, size: UInt32 = 4
+        guard AudioObjectGetPropertyData(object, &key, 0, nil, &size, &value) == noErr else { return nil }
+        return value
+    }
+
+    private func set(_ device: AudioDeviceID, _ muted: Bool) -> Bool {
+        var key = property, value: UInt32 = muted ? 1 : 0
+        return AudioObjectSetPropertyData(device, &key, 0, nil, 4, &value) == noErr
+    }
+
+    private var current: AudioDeviceID? {
+        let key = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        return read(AudioObjectID(kAudioObjectSystemObject), key)
+    }
+
+    var supported: Bool {
+        var key = property, settable: DarwinBoolean = false
+        guard let device = current, device != 0, read(device, property) != nil else { return false }
+        return AudioObjectIsPropertySettable(device, &key, &settable) == noErr && settable.boolValue
+    }
+
+    mutating func silence() -> Bool {
+        guard let device = current, device != 0 else { return false }
+        if let owned, owned != device { restore() }
+        guard let muted = read(device, property) else { return false }
+        if muted != 0 { return true }
+        guard set(device, true) else { return false }
+        owned = device
+        return true
+    }
+
+    mutating func restore() {
+        if let owned, read(owned, property) == 1 { _ = set(owned, false) }
+        owned = nil
+    }
+}
+
+@MainActor final class SpeakerHost {
+    private var task: Task<Void, Never>?
+    private var output = OutputMute()
+    private var expiry: Task<Void, Never>?
+    private var active: String?
+
+    func stop() {
+        task?.cancel()
+        task = nil
+        release()
+    }
+
+    private func release() {
+        expiry?.cancel()
+        expiry = nil
+        active = nil
+        output.restore()
+    }
+
+    func start(_ peer: Endpoint) {
+        stop()
+        task = Task {
+            while !Task.isCancelled {
+                guard let link = try? await AudioLink.make(peer: peer, listening: true) else {
+                    try? await Task.sleep(for: .seconds(8))
+                    continue
+                }
+                var latest = -Double.infinity
+                while !Task.isCancelled {
+                    guard let (request, port) = link.receive(), request.timestamp > latest else {
+                        try? await Task.sleep(for: .milliseconds(120))
+                        continue
+                    }
+                    latest = request.timestamp
+                    if !request.grab {
+                        if request.session == active { release() }
+                        continue
+                    }
+                    guard let host = await Signaling.discoveryStatus(link.own), request.matches(host),
+                          !Task.isCancelled else { continue }
+                    if request.probe {
+                        if output.supported { link.send(request, port: port) }
+                        continue
+                    }
+                    guard output.silence() else { release(); continue }
+                    active = request.session
+                    expiry?.cancel()
+                    expiry = Task {
+                        do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                        release()
+                    }
+                    link.send(request, port: port)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,240 @@
+import SwiftUI
+import CryptoKit
+
+struct AudioPreference: Codable, Equatable {
+    var grab = false
+    var muted = true
+
+    mutating func toggleSpeaker() { muted.toggle() }
+
+    mutating func setGrab(_ enabled: Bool) {
+        grab = enabled
+        // A handoff starts audible. A release always stops local playback,
+        // even when the user muted the stream before releasing it.
+        muted = !enabled
+    }
+
+    static func key(_ device: FoundComputer) -> String {
+        let digest = SHA256.hash(data: Data(device.id.utf8))
+        return "viewer.audio." + Data(digest).base64EncodedString()
+    }
+}
+
+@MainActor final class Playback: ObservableObject {
+    @Published private(set) var settings = AudioPreference()
+    @Published private(set) var ready = false
+    @Published private(set) var supportsGrab = false
+    @Published private(set) var status = ""
+    @Published private(set) var checking = false
+    var canToggle: Bool { !checking && (!supportsGrab || settings.grab) }
+    private var negotiation: Task<Void, Error>?
+    private var verification: Task<Void, Never>?
+    private var probe: Task<Void, Never>?
+    private weak var rtc: Receiver?
+    private var api: Signaling?
+    private var session = ""
+    private var endpoint: Endpoint?
+    private var key = ""
+    private var link: AudioLink?
+    private var task: Task<Void, Never>?
+    var notice: ((String) -> Void)?
+
+    func start(_ device: FoundComputer, api: Signaling, session: String, receiver: Receiver) {
+        stop()
+        self.rtc = receiver
+        self.api = api
+        self.session = session
+        endpoint = device.tail
+        key = AudioPreference.key(device)
+        let saved = UserDefaults.standard.data(forKey: key).flatMap {
+            try? JSONDecoder().decode(AudioPreference.self, from: $0)
+        } ?? AudioPreference()
+        settings = AudioPreference()
+        guard let endpoint else {
+            if !saved.grab { settings = saved; apply() }
+            return
+        }
+        // Do not start a remembered server-only stream before checking
+        // whether this computer now supports explicit audio handoff.
+        checking = true
+        probe = Task { [weak self] in
+            var first = true
+            while !Task.isCancelled {
+                if self?.settings.grab == false {
+                    let channel = try? await AudioLink.make(peer: endpoint, listening: false)
+                    let available = await channel?.claim(session, probe: true) ?? false
+                    guard !Task.isCancelled, let self else { return }
+                    if supportsGrab != available {
+                        supportsGrab = available
+                        if available && !settings.muted {
+                            settings.setGrab(false)
+                            release()
+                            store()
+                        }
+                    }
+                    if first {
+                        first = false
+                        checking = false
+                        if available && saved.grab && !saved.muted { setGrab(true) }
+                        if !available && !saved.grab && !saved.muted { toggle() }
+                    }
+                }
+                do { try await Task.sleep(for: .seconds(12)) } catch { return }
+            }
+        }
+    }
+
+    func stop() {
+        probe?.cancel()
+        probe = nil
+        supportsGrab = false
+        checking = false
+        release(stopStream: false)
+        negotiation?.cancel()
+        negotiation = nil
+        rtc = nil
+        api = nil
+        notice = nil
+    }
+
+    // A start already posted to the server must finish before a stop offer.
+    // Cancelling the UI task must not discard the pending SDP answer.
+    private func enqueue(_ enabled: Bool, rtc: Receiver, api: Signaling) -> Task<Void, Error> {
+        let operation = Task { [previous = negotiation, session] in
+            _ = await previous?.result
+            try Task.checkCancellation()
+            try await rtc.negotiateAudio(enabled) { offer in
+                try await api.negotiateAudio(session: session, offer: offer)
+            }
+        }
+        negotiation = operation
+        return operation
+    }
+
+    private func stopTransmission(_ rtc: Receiver, api: Signaling) {
+        let stop = enqueue(false, rtc: rtc, api: api)
+        status = "Stopping audio stream"
+        verification = Task { [weak self] in
+            do {
+                do { try await stop.value }
+                catch {
+                    try Task.checkCancellation()
+                    guard let self else { return }
+                    try await self.enqueue(false, rtc: rtc, api: api).value
+                }
+                // Allow in-flight packets to drain. Read actual receiver
+                // counters even after the negotiated direction is inactive.
+                try await Task.sleep(for: .milliseconds(300))
+                let before = await rtc.audioStats()
+                try await Task.sleep(for: .seconds(1))
+                let after = await rtc.audioStats()
+                try Task.checkCancellation()
+                guard after.packets <= before.packets else {
+                    throw ViewerError("Audio packets still arriving")
+                }
+                self?.status = "Audio stream stopped"
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.status = "Audio transmission unconfirmed"
+                self?.notice?("Couldn’t confirm audio stopped. Reconnect to stop the stream.")
+            }
+        }
+    }
+
+    private func release(stopStream: Bool = true) {
+        let started = task != nil
+        verification?.cancel()
+        verification = nil
+        task?.cancel()
+        task = nil
+        rtc?.playAudio(false)
+        if let link {
+            // Same timestamp for each copy. A delayed release cannot cancel
+            // a newer grab. The remote lease also expires after four seconds.
+            let packet = AudioLease(sessionID: session, grab: false)
+            for _ in 0..<3 { link.send(packet) }
+        }
+        link = nil
+        ready = false
+        status = ""
+        if started, stopStream, let rtc, let api { stopTransmission(rtc, api: api) }
+    }
+
+    private func store() {
+        guard !key.isEmpty else { return }
+        UserDefaults.standard.set(try? JSONEncoder().encode(settings), forKey: key)
+    }
+
+    func toggle() {
+        guard canToggle else { return }
+        settings.toggleSpeaker()
+        store()
+        apply()
+    }
+
+    func setGrab(_ enabled: Bool) {
+        guard supportsGrab, settings.grab != enabled else { return }
+        settings.setGrab(enabled)
+        if !enabled {
+            store()
+            notice?("Released audio to the remote Mac")
+        }
+        apply()
+    }
+
+    private func apply() {
+        guard let rtc, let api else { return }
+        guard settings.grab || !settings.muted else { release(); return }
+        if ready { rtc.playAudio(!settings.muted); return }
+        guard task == nil else { return }
+        verification?.cancel()
+        verification = nil
+        let start = enqueue(true, rtc: rtc, api: api)
+        status = "Connecting audio"
+        task = Task { [weak self, session, endpoint] in
+            guard let self else { return }
+            do {
+                try await start.value
+                try Task.checkCancellation()
+                if settings.grab {
+                    guard let endpoint else { throw ViewerError("Grab Audio requires Tailscale.") }
+                    let channel = try await AudioLink.make(peer: endpoint, listening: false)
+                    try Task.checkCancellation()
+                    link = channel
+                    guard await channel.claim(session) else { throw ViewerError("Grab Audio is unavailable.") }
+                    try Task.checkCancellation()
+                }
+                ready = true
+                rtc.playAudio(!settings.muted)
+                store()
+                if settings.grab { notice?("Audio on this Mac · Use system volume keys") }
+                var previous = Receiver.AudioStats()
+                var stalls = 0
+                while !Task.isCancelled {
+                    try await Task.sleep(for: .seconds(1))
+                    let stats = await rtc.audioStats()
+                    try Task.checkCancellation()
+                    let playing = stats.duration > previous.duration
+                    let signal = stats.energy > previous.energy
+                    stalls = playing || stats.packets > previous.packets ? 0 : stalls + 1
+                    let detail = settings.muted ? "Muted here" : signal ? "Receiving sound" :
+                        playing ? "Receiving silence" : "Waiting for sound"
+                    if status != detail { status = detail }
+                    previous = stats
+                    if stalls >= 5 {
+                        throw ViewerError("No audio received. Check the remote audio source.")
+                    }
+                    if let link, !(await link.claim(session)) {
+                        throw ViewerError("Lost Grab Audio control. Returning sound to the remote Mac.")
+                    }
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                release()
+                settings.setGrab(false)
+                store()
+                notice?((error as? ViewerError)?.message ?? "Couldn’t start remote audio.")
+            }
+        }
+    }
+}

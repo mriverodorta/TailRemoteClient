@@ -1,0 +1,161 @@
+import CoreGraphics
+import Foundation
+
+struct ViewerError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+struct Endpoint: Equatable {
+    let url: URL
+
+    init(_ input: String) throws {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let address = text.contains("://") ? text : "https://" + text
+        guard var parts = URLComponents(string: address),
+              parts.scheme?.lowercased() == "https", let name = parts.host?.lowercased(),
+              name.range(of: #"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net$"#, options: .regularExpression) != nil,
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              parts.path.isEmpty || parts.path == "/", (1...65535).contains(parts.port ?? 7443)
+        else { throw ViewerError("Enter a Tailscale HTTPS link or a computer name ending in .ts.net.") }
+        parts.scheme = "https"
+        parts.host = name
+        parts.port = parts.port ?? 7443
+        parts.path = ""
+        guard let url = parts.url else { throw ViewerError("Check the computer address.") }
+        self.url = url
+    }
+}
+
+enum DisplayKind: String {
+    case physical = "Physical"
+    case virtual = "Virtual"
+}
+
+struct Host: Decodable {
+    struct LAN: Decodable { let ip: String; var mac: String? }
+    struct Direct: Decodable {
+        struct Address: Decodable { let address: String }
+        let enabled, listening: Bool
+        let port: Int
+        let addresses: [Address]
+    }
+    var lan: [LAN]?
+    var direct: Direct?
+    var url: String?
+    struct Display: Decodable {
+        let id: String
+        let primary, isVirtual, canRestore: Bool?
+        var kind: DisplayKind { isVirtual == true || id == "virtual" ? .virtual : .physical }
+        let width, height, pixelWidth, pixelHeight: Int?
+    }
+    struct Connection: Decodable {
+        let id: String
+        var width, height: Int?
+    }
+    let platform: String?
+    let sessions: [Connection]?
+    let sameDevice, screenRecording, accessibility: Bool?
+    let displays: [Display]
+
+    var streamingVirtualDisplay: Bool {
+        guard sameDevice == true, let sessions, sessions.count == 1,
+              let width = sessions[0].width, let height = sessions[0].height,
+              width > 0, height > 0 else { return false }
+        let matching = displays.filter { $0.pixelWidth == width && $0.pixelHeight == height }
+        return matching.count == 1 && matching[0].isVirtual == true
+    }
+
+    func selectedDisplay() throws -> String {
+        if sameDevice == true { throw ViewerError("This is your own Mac. Enter the TailRemote address of a different computer.") }
+        if screenRecording == false { throw ViewerError("Allow Screen Recording on the remote Mac.") }
+        if accessibility == false { throw ViewerError("Allow Accessibility on the remote Mac to control it.") }
+        guard let display = displays.first(where: { $0.primary == true }) ?? displays.first else {
+            throw ViewerError("The remote computer has no available display.")
+        }
+        return display.id
+    }
+}
+
+struct ScreenMode: Encodable, Equatable {
+    let width, height: Int
+    let hiDPI: Bool
+
+    init(size: CGSize, scale: CGFloat) throws {
+        let limit: CGFloat = scale == 2 ? 4096 : 8192
+        guard scale == 1 || scale == 2,
+              (640...limit).contains(size.width), (600...limit).contains(size.height) else {
+            throw ViewerError("TailRemote cannot match this screen size.")
+        }
+        width = Int(size.width.rounded())
+        height = Int(size.height.rounded())
+        hiDPI = scale == 2
+    }
+
+    func matches(_ display: Host.Display) -> Bool {
+        let scale = hiDPI ? 2 : 1
+        return display.width == width && display.height == height &&
+            display.pixelWidth == width * scale && display.pixelHeight == height * scale
+    }
+}
+
+struct Offer: Encodable {
+    let sdp, displayID, clientId: String
+    let fps = 60
+    let audio = false
+    let showCursor = false
+    let codec = "H264"
+}
+struct Answer: Decodable { let sessionID, sdp: String }
+
+struct Point: Equatable {
+    let x, y: UInt16
+}
+
+enum Geometry {
+    static func fit(_ size: CGSize, in bounds: CGRect) -> CGRect {
+        guard size.width > 0, size.height > 0 else { return .zero }
+        let scale = min(bounds.width / size.width, bounds.height / size.height)
+        let w = scale * size.width, h = scale * size.height
+        return CGRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h)
+    }
+
+    // The AppKit input surface uses a top-left origin, like the host.
+    static func point(_ p: CGPoint, _ rect: CGRect, clamp: Bool = false) -> Point? {
+        guard rect.width > 0, rect.height > 0, clamp || rect.contains(p) else { return nil }
+        func unit(_ value: CGFloat) -> UInt16 { UInt16((min(1, max(0, value)) * 65535).rounded()) }
+        return Point(x: unit((p.x - rect.minX) / rect.width), y: unit((p.y - rect.minY) / rect.height))
+    }
+}
+
+private extension Data {
+    mutating func little<T: FixedWidthInteger>(_ n: T) {
+        Swift.withUnsafeBytes(of: n.littleEndian) { append(contentsOf: $0) }
+    }
+}
+
+enum Wire {
+    static func key(_ code: String, down: Bool, mods: UInt8, repeated: Bool = false) -> Data {
+        let bytes = code.utf8.prefix(255)
+        return Data([down ? 5 : 6, mods, repeated ? 1 : 0, UInt8(bytes.count)]) + Data(bytes)
+    }
+
+    static func pointer(_ p: Point, button: UInt8? = nil, down: Bool = false, mods: UInt8, sequence: UInt32) -> Data {
+        var data = Data([button == nil ? 1 : (down ? 2 : 3), mods])
+        if let button { data.append(button) }
+        data.little(p.x)
+        data.little(p.y)
+        data.little(sequence)
+        return data
+    }
+
+    static func wheel(_ p: Point, dx: Float, dy: Float, mods: UInt8, pixel: Bool) -> Data {
+        var data = Data([4, mods, pixel ? 3 : 2])
+        data.little(p.x)
+        data.little(p.y)
+        data.little(dx.bitPattern)
+        data.little(dy.bitPattern)
+        return data
+    }
+}
