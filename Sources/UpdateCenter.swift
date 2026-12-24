@@ -12,6 +12,7 @@ import SwiftUI
     private var reopen = false
     private let defaults = UserDefaults.standard
     private let lastCheck = "lastViewerReleaseCheck"
+    private let checkedVersion = "lastCheckedViewerVersion"
     private let failure = "viewerInstallFailure"
 
     var pending: Bool { staged != nil }
@@ -28,9 +29,10 @@ import SwiftUI
     }
 
     func checkIfDue() {
-        let elapsed = Date().timeIntervalSince1970 - defaults.double(forKey: lastCheck)
-        guard defaults.bool(forKey: Self.automaticKey), elapsed < 0 || elapsed >= 86400,
-              !available, panel == nil else { return }
+        guard defaults.bool(forKey: Self.automaticKey), !pending, panel == nil,
+              defaults.string(forKey: failure) == nil,
+              ReleaseSchedule.due(current: GitHubRelease.installed, checked: defaults.string(forKey: checkedVersion),
+                                  last: defaults.double(forKey: lastCheck), now: Date().timeIntervalSince1970) else { return }
         check()
     }
 
@@ -38,11 +40,12 @@ import SwiftUI
         guard !busy, !pending else { return }
         busy = true
         message = "Checking GitHub…"
-        defaults.set(Date().timeIntervalSince1970, forKey: lastCheck)
         Task {
             defer { busy = false }
             do {
                 offer = try await GitHubRelease.check()
+                defaults.set(Date().timeIntervalSince1970, forKey: lastCheck)
+                defaults.set(GitHubRelease.installed, forKey: checkedVersion)
                 message = offer == nil ? "You have the latest version." : ""
             } catch { message = error.localizedDescription }
         }
@@ -102,6 +105,8 @@ import SwiftUI
                 if now { restart() }
             } catch {
                 busy = false
+                // A withdrawn release must not trap the user in a download retry loop.
+                self.offer = nil
                 message = error.localizedDescription
             }
         }

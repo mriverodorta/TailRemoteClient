@@ -24,6 +24,12 @@ struct ReleaseVersion: Comparable, Sendable {
     }
 }
 
+enum ReleaseSchedule {
+    static func due(current: String, checked: String?, last: TimeInterval, now: TimeInterval) -> Bool {
+        current != checked || now < last || now - last >= 86_400
+    }
+}
+
 struct GitHubRelease: Sendable {
     static let repository = "mriverodorta/TailRemoteClient"
     static let latest = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
@@ -97,12 +103,12 @@ struct GitHubRelease: Sendable {
                     size: asset.size, digest: String(digest.dropFirst(7)).lowercased())
     }
 
-    static func check() async throws -> Self? {
-        let testing = ReleaseVersion(installed)?.candidate != nil
+    static func check(current: String = installed) async throws -> Self? {
+        let testing = ReleaseVersion(current)?.candidate != nil
         let (data, status) = try await ReleaseRequest.fetch(testing ? candidates : latest, limit: 2 * 1024 * 1024)
         if status == 404 { throw ViewerError("No public release is available on GitHub yet.") }
         guard status == 200 else { throw ViewerError("GitHub could not check for updates (HTTP \(status)). Try again later.") }
-        return try parse(data, current: installed)
+        return try parse(data, current: current)
     }
 
     func validate(_ data: Data) throws {

@@ -61,7 +61,7 @@ final class ReleaseImage: Sendable {
         return staged
     }
 
-    private static func version(at url: URL) throws -> String {
+    static func version(at url: URL) throws -> String {
         let data = try Data(contentsOf: url.appendingPathComponent("Contents/Info.plist"))
         let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
         let value = info?["ViewerReleaseVersion"] as? String ?? info?["CFBundleShortVersionString"] as? String ?? ""

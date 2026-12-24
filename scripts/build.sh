@@ -44,6 +44,8 @@ swiftc "${common[@]}" "${rtc[@]}" -whole-module-optimization -D VIEWER_TESTS ${f
 if $test_only; then
     swiftc "${common[@]}" -swift-version 6 -warnings-as-errors -F "$fw" -whole-module-optimization -emit-sil Sources/*.swift -o /dev/null
     swiftc "${common[@]}" -D PUBLIC_RELEASE -swift-version 6 -warnings-as-errors -F "$fw" -whole-module-optimization -emit-sil Sources/*.swift -o /dev/null
+    swiftc "${common[@]}" -D PUBLIC_RELEASE -swift-version 6 -warnings-as-errors \
+        Sources/{Protocol,ViewerUpdate,GitHubRelease,ReleaseImage}.swift Tests/HostedUpdate.swift -o "$work/hosted"
     exit 0
 fi
 app="$work/TailRemoteClient.app"

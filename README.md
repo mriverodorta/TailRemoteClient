@@ -157,7 +157,7 @@ The build signs WebRTC and the viewer with the same Keychain identity. Before in
 
 ### Software updates
 
-**TailRemote Client → Check for Updates…** checks the [latest stable GitHub release](https://github.com/mriverodorta/TailRemoteClient/releases/latest). The viewer also checks once a day while running. Turn off **Settings → General → Check GitHub for updates daily** to use manual checks only. These requests contact GitHub with a generic app user agent, without credentials, saved computer names, addresses, passcodes or clipboard data. GitHub can see the public IP address of the request. The viewer downloads an image only after you choose an install option.
+**TailRemote Client → Check for Updates…** checks the [latest stable GitHub release](https://github.com/mriverodorta/TailRemoteClient/releases/latest). With automatic checks enabled, the viewer checks after a version change and refreshes offers daily. If GitHub is unreachable, the viewer retries on its next hourly check. Staged updates stay in place until you cancel or quit. Turn off **Settings → General → Check GitHub for updates daily** to use manual checks only. These requests contact GitHub with a generic app user agent, without credentials, saved computer names, addresses, passcodes or clipboard data. GitHub can see the public IP address of the request. The viewer downloads an image only after you choose an install option.
 
 A new eligible release adds **Update** to the sidebar. The dialog shows both versions, the release notes and the download size.
 
@@ -177,6 +177,8 @@ scripts/release-image.sh --release 1.0.0-rc.1
 ```
 
 Both scripts require the same version. They use `.build/releases/<version>/` and leave the development installation alone. The packaging script verifies the disk image, includes license notices, checks tamper rejection and installs into a disposable test copy. It produces the DMG and checksum. Neither script creates a tag or publishes files. Include the matching source tag and mark each candidate as a prerelease. Attach only the intended DMG and its checksum. The original `scripts/release-image.sh` command without arguments still tests a local development build.
+
+After both candidates are public, run `scripts/test-hosted-upgrade.sh 1.0.0-rc.1 1.0.0-rc.2` on the signing Mac. It downloads the first image, verifies the release signature and uses the viewer’s GitHub updater to install and launch the expected next version in a temporary directory. The test leaves installed viewers alone. Run this while the second candidate is the newest eligible offer.
 
 ### Private updates
 

@@ -189,6 +189,9 @@ struct ViewerSettings: View {
             }
             Section("Software Update") {
                 LabeledContent("Version", value: "\(GitHubRelease.installed) (\(ViewerUpdate.build))").monospacedDigit()
+                if ReleaseVersion(GitHubRelease.installed)?.candidate != nil {
+                    LabeledContent("Update channel", value: "Release candidate")
+                }
                 Toggle("Check GitHub for updates daily", isOn: $automaticUpdates)
                     .onChange(of: automaticUpdates) { _, enabled in if enabled { updates.checkIfDue() } }
                 HStack {

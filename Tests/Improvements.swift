@@ -253,6 +253,11 @@ private func checkReleaseFeed() throws {
           try GitHubRelease.parse(final, current: "1.0.0-rc.10")?.version == "1.0.0",
           ReleaseVersion("1.0.0-rc.0") == nil, ReleaseVersion("1.0.0-rc.01") == nil,
           ReleaseVersion("1.0.0-rc.1-rc.2") == nil else { throw ViewerError("Candidate update selection failed") }
-    print("Candidate ordering, separate channels and transition to stable passed")
+    func due(_ now: TimeInterval, checked: String? = "1.0.0-rc.2") -> Bool {
+        ReleaseSchedule.due(current: "1.0.0-rc.2", checked: checked, last: 100, now: now)
+    }
+    guard due(100, checked: nil), due(101, checked: "1.0.0-rc.1"), due(99),
+          !due(100), !due(86_499), due(86_500) else { throw ViewerError("Release schedule failed") }
+    print("Candidate ordering, separate channels, transition to stable and release check schedule passed")
     print("Stable release ordering, draft exclusion, asset origin, size and checksum checks passed")
 }
