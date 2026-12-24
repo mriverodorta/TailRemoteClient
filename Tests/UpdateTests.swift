@@ -32,7 +32,7 @@ import Security
         }
         let build = try ViewerUpdate.verify(copy, using: expected)
         guard ViewerUpdate.checkLaunch(copy, build) else { throw ViewerError("Launch check failed") }
-        if CommandLine.arguments.count == 4 {
+        if CommandLine.arguments.count >= 4 {
             let previous = URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true)
             let sandbox = folder.appendingPathComponent("Fixture.app", isDirectory: true)
             try files.copyItem(at: previous, to: sandbox)
@@ -54,6 +54,27 @@ import Security
             guard try ViewerUpdate.verify(backup.appendingPathComponent(sandbox.lastPathComponent), using: expected) == baseline,
                   try ViewerUpdate.verify(sandbox, using: expected) == build else {
                 throw ViewerError("Recovery bundle missing")
+            }
+            if CommandLine.arguments.count == 5 {
+                // Confirm a second consecutive install without launching the intermediate app.
+                let first = URL(fileURLWithPath: CommandLine.arguments[4], isDirectory: true)
+                let chain = folder.appendingPathComponent("Chain", isDirectory: true)
+                try files.createDirectory(at: chain, withIntermediateDirectories: false)
+                let target = chain.appendingPathComponent("Fixture.app")
+                try files.copyItem(at: first, to: target)
+                try ViewerUpdate.replace(previous, at: target, using: expected, launch: ViewerUpdate.checkLaunch)
+                try ViewerUpdate.replace(copy, at: target, using: expected, launch: ViewerUpdate.checkLaunch)
+                let prior = ViewerUpdate.recovery(target, build: baseline)
+                let latest = ViewerUpdate.recovery(target, build: build)
+                let unrelated = prior.appendingPathComponent("unrelated")
+                try Data([1]).write(to: unrelated)
+                try ViewerUpdate.confirm(target, build: build, using: expected)
+                guard !files.fileExists(atPath: prior.appendingPathComponent("Fixture.app").path),
+                      files.fileExists(atPath: unrelated.path), !files.fileExists(atPath: latest.path),
+                      try ViewerUpdate.verify(target, using: expected) == build else {
+                    throw ViewerError("Consecutive update cleanup failed")
+                }
+                print("Consecutive private updates and unrelated file preservation passed")
             }
             try ViewerUpdate.confirm(sandbox, build: build, using: expected)
             guard !files.fileExists(atPath: backup.path) else { throw ViewerError("Recovery bundle left behind") }

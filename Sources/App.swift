@@ -25,7 +25,10 @@ typealias ViewState<Value> = SwiftUI.State<Value>
     }
 }
 
-@main enum ClientEntry {
+#if !VIEWER_TESTS
+@main
+#endif
+enum ClientEntry {
     @MainActor static func main() {
         let args = CommandLine.arguments
         if args.dropFirst().first == ViewerUpdate.checkArgument {
@@ -127,6 +130,9 @@ struct ViewerWindow: View {
             case .idle:
                 HStack(spacing: 0) {
                     sidebar.frame(width: 222)
+                        .onReceive(NotificationCenter.default.publisher(for: DiscoveryChecks.pathChange)) { _ in
+                            availabilityRefresh &+= 1
+                        }
                         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                             availabilityRefresh += 1
                         }
@@ -452,7 +458,7 @@ struct ViewerWindow: View {
     }
 
     private var editor: some View {
-        Editor(name: name, address: address, local: original?.lanAddress ?? "", editing: original != nil) { label, link, local in
+        Editor(profile: original, draftName: name, draftAddress: address) { label, link, local in
             try saveComputer(label, link, local, original: original)
             edit = false
         }

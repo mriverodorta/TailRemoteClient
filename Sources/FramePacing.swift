@@ -16,7 +16,10 @@ struct FramePacing {
         case .smooth: target = min(0.100, max(0.033, jitter * 2.5))
         }
         var due = now + target
-        if previousMode == mode, let lastSource, let lastDue, source > lastSource,
+        // Grow a longer buffer gradually even across a mode boundary.
+        // A discontinuity starts a new timeline instead of stretching old video.
+        if let lastSource, let lastDue, source > lastSource,
+           previousMode == mode || due > lastDue + (source - lastSource),
            source - lastSource < 0.2, lastDue > now - 0.2, target > 0 {
             let ideal = lastDue + (source - lastSource)
             let adjustment = min(0.001, max(-0.001, due - ideal))
@@ -25,7 +28,8 @@ struct FramePacing {
         // Only drain when switching to a shorter buffer. Do not accumulate
         // presentation delay from bursty network delivery in Interactive.
         if previousMode != mode {
-            drainingUntil = (lastDue ?? now) > due ? now + 0.6 : nil
+            let interval = min(0.05, max(0, source - (lastSource ?? source)))
+            drainingUntil = (lastDue ?? now) + interval * 0.8 > due ? now + 0.6 : nil
         }
         if let deadline = drainingUntil, now < deadline, let lastDue, let lastSource {
             let interval = source - lastSource

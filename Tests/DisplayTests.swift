@@ -12,7 +12,7 @@ import Foundation
     var calls = [String]()
 
     func status() async throws -> Host {
-        Host(platform: "macos", sessions: [.init(id: shared ? "someone-else" : "viewer")],
+        Host(platform: "macos", sessions: shared ? [.init(id: "viewer"), .init(id: "other")] : [.init(id: "viewer")],
              sameDevice: false, screenRecording: true, accessibility: true,
              displays: [primary, virtual].compactMap { $0 })
     }
@@ -119,8 +119,24 @@ import Foundation
     guard matcher.manual == nil else { throw ViewerError("Unavailable display selected") }
     host.virtual = nil
     try await update(external, ["create", "virtual"])
+    host.shared = true
+    try await update(nil, ["panel"])
+    guard matcher.deferred, host.virtual != nil else { throw ViewerError("Shared display cleanup lost") }
+    host.shared = false
     await matcher.finish()
     guard host.virtual == nil else { throw ViewerError("Disconnect left a virtual display") }
+    let changed = DisplayMatcher(api: host, session: "viewer", original: "panel")
+    changed.update(external)
+    await changed.waitForChanges()
+    host.shared = true
+    changed.update(nil)
+    await changed.waitForChanges()
+    host.shared = false
+    _ = try await host.configureVirtual(standard, create: false)
+    await changed.finish()
+    guard let remaining = host.virtual, standard.matches(remaining) else {
+        throw ViewerError("Removed an externally changed display")
+    }
     print("Display matching, Retina, rapid exit, sharing, rollback and restoration passed")
 }
 

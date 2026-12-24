@@ -22,7 +22,7 @@ struct StreamHealth {
     private var misses = 0
     private var encoded: Int?
     mutating func check(_ host: Host?, session: String) -> Bool {
-        guard let host else { misses += 1; return misses >= 2 }
+        guard let host else { return false } // A status timeout cannot prove session loss.
         guard let sessions = host.sessions else { misses = 0; return false }
         guard let stream = sessions.first(where: { $0.id == session }) else {
             misses += 1
@@ -34,6 +34,23 @@ struct StreamHealth {
         // both stand still distinguishes a broken media path from idle.
         guard let encoded, let current = stream.framesEncoded else { return false }
         return current > encoded
+    }
+}
+
+// A visible, actively decoding stream must also make progress at the
+// presentation layer. Ignore unsupported counters, hidden windows and idle video.
+struct PresentationHealth {
+    enum Action { case wait, recovered, flush, reconnect }
+    private var flat = 0
+    mutating func check(_ sample: VideoSample?, since previous: VideoSample?, visible: Bool) -> Action {
+        guard visible, let sample, let previous, sample.stream == previous.stream,
+              !sample.metal, let now = sample.displayed, let before = previous.displayed,
+              now >= before else { flat = 0; return .wait }
+        if now > before { flat = 0; return .recovered }
+        guard sample.frames > previous.frames else { flat = 0; return .wait }
+        flat += 1
+        if flat == 3 { return .flush }
+        return flat >= 6 ? .reconnect : .wait
     }
 }
 
@@ -106,6 +123,7 @@ struct VideoSample {
 }
 
 struct VideoPerformance: Equatable {
+    var sampledAt: TimeInterval = 0
     var decodeMS: Double?
     var fps: Double?
     var rttMS: Double?

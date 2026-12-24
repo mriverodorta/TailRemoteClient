@@ -75,14 +75,26 @@ enum ViewerUpdate {
 
     // Remove only the previous verified bundle. Never delete unrelated files.
     static func confirm(_ installed: URL, build: Int, using rule: SecRequirement) throws {
-        let folder = recovery(installed, build: build)
-        let backup = folder.appendingPathComponent(installed.lastPathComponent)
-        guard FileManager.default.fileExists(atPath: backup.path),
-              try folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false,
-              try verify(installed, using: rule) == build,
-              try verify(backup, using: rule) < build else { return }
-        try FileManager.default.removeItem(at: backup)
-        _ = rmdir(folder.path)
+        guard try verify(installed, using: rule) == build else { return }
+        // Follow only the signed, strictly descending predecessor chain.
+        // Remove the oldest first so a failed cleanup can resume next launch.
+        var next = build
+        var chain = [(URL, URL, Int)]()
+        while next > 0 {
+            let folder = recovery(installed, build: next)
+            let backup = folder.appendingPathComponent(installed.lastPathComponent)
+            guard FileManager.default.fileExists(atPath: backup.path),
+                  try folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false,
+                  let prior = try? verify(backup, using: rule), prior > 0, prior < next else { break }
+            chain.append((folder, backup, prior))
+            next = prior
+        }
+        for (folder, backup, prior) in chain.reversed() {
+            guard try folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false,
+                  try verify(backup, using: rule) == prior else { return }
+            try FileManager.default.removeItem(at: backup)
+            _ = rmdir(folder.path)
+        }
     }
 
     static func didLaunch() {

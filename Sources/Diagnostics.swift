@@ -8,6 +8,9 @@ private typealias DiagnosticState<Value> = SwiftUI.State<Value>
     @Published var mode = PlaybackMode.balanced
     @Published var serverFPS: Double?
     @Published var stalled = false
+    @Published var switching = false
+    @Published var rendererBlocked = false
+    var inputBlocked: Bool { stalled || switching || rendererBlocked }
     @Published var displays = [Host.Display]()
     @Published var manual: String?
     var chooseDisplay: ((String?) -> Void)?
@@ -15,7 +18,9 @@ private typealias DiagnosticState<Value> = SwiftUI.State<Value>
     var refreshHost: (() async -> Void)?
     var diagnosticsVisible = false
 
-    func record(_ next: VideoPerformance) {
+    func record(_ sample: VideoPerformance, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        var next = sample
+        next.sampledAt = now
         value = next
         if history.count >= 60 { history.removeFirst() }
         history.append(next)
@@ -26,6 +31,8 @@ private typealias DiagnosticState<Value> = SwiftUI.State<Value>
         history.removeAll()
         serverFPS = nil
         stalled = false
+        switching = false
+        rendererBlocked = false
         manual = nil
         displays = []
         chooseDisplay = nil
@@ -42,10 +49,11 @@ struct Diagnostics: View {
     @DiagnosticState private var chart = 0
 
     private var data: VideoPerformance { readout.value }
-    private var history: [(index: Int, value: Double)] {
-        readout.history.enumerated().compactMap { i, sample in
+    private var history: [(time: Double, value: Double)] {
+        let end = readout.history.last?.sampledAt ?? 0
+        return readout.history.compactMap { sample in
             let v = [sample.rttMS, sample.fps, sample.mbps][chart]
-            return v.map { (i, $0) }
+            return v.map { (sample.sampledAt - end, $0) }
         }
     }
 
@@ -61,20 +69,20 @@ struct Diagnostics: View {
                 Text("FPS").tag(1)
                 Text("Mbps").tag(2)
             }.labelsHidden().pickerStyle(.segmented)
-            Chart(history, id: \.index) { point in
-                LineMark(x: .value("Sample", point.index), y: .value("Reading", point.value))
+            Chart(history, id: \.time) { point in
+                LineMark(x: .value("Seconds from latest", point.time), y: .value("Reading", point.value))
                     .foregroundStyle(Color.accentColor)
-                AreaMark(x: .value("Sample", point.index), y: .value("Reading", point.value))
+                AreaMark(x: .value("Seconds from latest", point.time), y: .value("Reading", point.value))
                     .foregroundStyle(LinearGradient(colors: [.accentColor.opacity(0.24), .clear],
                                                     startPoint: .top, endPoint: .bottom))
             }
-            .chartXAxis(.hidden).chartXScale(domain: 0...59).frame(height: 86)
+            .chartXAxis(.hidden).chartXScale(domain: min(-59.0, history.first?.time ?? 0)...0.0).frame(height: 86)
             VStack(spacing: 6) {
                 row("Session setup", setup)
                 row("Media route", data.mediaRoute)
                 row("Video codec", data.codec)
                 row("Renderer", data.metal ? "Metal fallback" : "AVFoundation")
-                row("Decoded gap · p95 / max", data.p95Gap.flatMap { p95 in
+                row("Delivery gap · p95 / max", data.p95Gap.flatMap { p95 in
                     data.maxGap.map { String(format: "%.1f / %.1f ms", p95, $0) }
                 })
                 row("Host average", readout.serverFPS.map { String(format: "%.1f FPS", $0) })

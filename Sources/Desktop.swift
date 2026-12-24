@@ -31,7 +31,7 @@ final class DesktopView: NSView {
     private var video = NSView(frame: .zero)
     private var renderer: RTCVideoRenderer?
     private var receiver: Receiver?
-    var inputReady: Bool { receiver?.ready == true && stage?.session?.readout.stalled != true }
+    var inputReady: Bool { receiver?.ready == true && stage?.session?.readout.inputBlocked != true }
     func suspendInput() {
         (window as? DisplayWindow)?.stopCapture()
         releaseInput()
@@ -53,6 +53,15 @@ final class DesktopView: NSView {
     }
 
     var usesMetal: Bool { renderer is RTCMTLNSVideoView }
+
+    var visibleForPlayback: Bool {
+        guard let window else { return false }
+        return window.occlusionState.contains(.visible) && !window.isMiniaturized && !isHiddenOrHasHiddenAncestor
+    }
+
+    func resetPresentation() {
+        (video.layer as? AVSampleBufferDisplayLayer)?.sampleBufferRenderer.flush()
+    }
 
     func presentationCounts() async -> (displayed: Int, dropped: Int)? {
         if #available(macOS 14.4, *), let display = video.layer as? AVSampleBufferDisplayLayer,
@@ -153,7 +162,7 @@ final class DesktopView: NSView {
     }
 
     func sendKey(_ stroke: CapturedKeyboard.Stroke) {
-        guard stage?.session?.readout.stalled != true else { return }
+        guard stage?.session?.readout.inputBlocked != true else { return }
         if paste != nil {
             deferredKeys.append(stroke)
             return
@@ -265,7 +274,7 @@ final class DesktopView: NSView {
     }
 
     private func pointer(_ event: NSEvent, down: Bool? = nil) {
-        if down != nil && !inputReady { return }
+        guard inputReady else { return }
         if buttons.isEmpty, (superview as? OverlaySurface)?.covers(event.locationInWindow) == true { return }
         let location = convert(event.locationInWindow, from: nil)
         guard let p = Geometry.point(location, video.frame, clamp: !buttons.isEmpty) else { return }

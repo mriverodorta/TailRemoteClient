@@ -9,6 +9,33 @@ private extension Host.Display {
     }
 }
 
+// WebRTC frames have no display ID. Require a fresh delivery after the
+// switch acknowledgement, a matching raster and time for the presentation queue.
+struct DisplayBarrier {
+    let count: Int
+    let display: Host.Display?
+    private let started = ContinuousClock.now
+    private var first: ContinuousClock.Instant?
+    private var warned = false
+
+    mutating func ready(count: Int, size: CGSize, now: ContinuousClock.Instant) -> Bool {
+        guard count > self.count,
+              display?.pixelWidth.map({ $0 == Int(size.width) }) != false,
+              display?.pixelHeight.map({ $0 == Int(size.height) }) != false else {
+            first = nil
+            return false
+        }
+        if first == nil { first = now }
+        return first.map { now - $0 >= .milliseconds(120) } ?? false
+    }
+
+    mutating func shouldWarn(_ now: ContinuousClock.Instant) -> Bool {
+        guard !warned, now - started > .seconds(5) else { return false }
+        warned = true
+        return true
+    }
+}
+
 @MainActor protocol DisplayAPI {
     func status() async throws -> Host
     func configureVirtual(_ mode: ScreenMode, create: Bool) async throws -> Host.Display
@@ -31,6 +58,34 @@ private extension Host.Display {
     private var work: Task<Void, Never>?
     // Only report a switch after the host accepts it. The resolution alone
     // cannot identify a display, and creation can succeed before selection fails.
+    enum Transition {
+        case begin, confirmed(Host.Display?), unchanged, failed
+    }
+    var onTransition: ((Transition) -> Void)?
+    var onDisplays: (([Host.Display]) -> Void)?
+    private var displays = [Host.Display]()
+    private var changing = false
+    private var accepted: String?
+    private(set) var deferred = false
+
+    private func status() async throws -> Host {
+        let host = try await api.status()
+        displays = host.displays
+        onDisplays?(displays)
+        return host
+    }
+
+    private func begin() {
+        if !changing { changing = true; onTransition?(.begin) }
+    }
+
+    private func select(_ id: String) async throws {
+        begin()
+        try await api.selectDisplay(id, session: session)
+        accepted = id
+        onSelection?(id)
+    }
+
     var onSelection: ((String) -> Void)?
     var onError: ((String) -> Void)?
 
@@ -59,26 +114,37 @@ private extension Host.Display {
         let choice = manual
         revision += 1
         let token = revision
+        if choice != nil || switched { begin() }
         let previous = work
         work = Task { [self] in
             await previous?.value
             guard revision == token else { return }
+            var failed = false
+            defer {
+                if revision == token && changing {
+                    changing = false
+                    if failed { onTransition?(.failed) }
+                    else if let accepted {
+                        onTransition?(.confirmed(displays.first { $0.id == accepted }))
+                    } else { onTransition?(.unchanged) }
+                    accepted = nil
+                }
+            }
             do {
                 if choice != nil || (switched && change == nil) {
                     try await restore()
                     guard revision == token else { return }
                 }
                 if let choice {
-                    let host = try await api.status()
+                    let host = try await status()
                     guard revision == token else { return }
                     guard host.displays.contains(where: { $0.id == choice }) else {
                         throw ViewerError("This display is no longer available.")
                     }
                     if choice != original {
                         switched = true
-                        try await api.selectDisplay(choice, session: session)
-                    }
-                    onSelection?(choice)
+                        try await select(choice)
+                    } else { onSelection?(choice) }
                 } else if let mode {
                     try await match(mode, token: token)
                 } else {
@@ -92,6 +158,7 @@ private extension Host.Display {
                     try await restore()
                     onError?(error.localizedDescription)
                 } catch {
+                    failed = true
                     onError?("Could not restore the remote display. Reconnect to the host.")
                 }
             }
@@ -106,13 +173,16 @@ private extension Host.Display {
         await waitForChanges()
         // The stream is closing, so no need to switch its capture source.
         for attempt in 0..<2 {
-            do { try await undoChange(); return }
-            catch { if attempt == 0 { try? await Task.sleep(for: .milliseconds(250)) } }
+            do {
+                try await undoChange()
+                if !deferred { return }
+            } catch { deferred = true }
+            if attempt == 0 { try? await Task.sleep(for: .milliseconds(350)) }
         }
     }
 
     private func match(_ mode: ScreenMode, token: Int) async throws {
-        let host = try await api.status()
+        let host = try await status()
         guard revision == token else { return }
         guard let base = host.displays.first(where: { $0.id == original }) else {
             throw ViewerError("The original remote display is unavailable.")
@@ -135,40 +205,60 @@ private extension Host.Display {
             } else if virtual?.canRestore == true {
                 throw ViewerError("The remote virtual display already has a temporary resolution.")
             }
+            begin()
             let row = try await api.configureVirtual(mode, create: virtual == nil)
             guard row.id == "virtual", row.isVirtual == true else {
                 throw ViewerError("The host did not return a virtual display.")
             }
+            displays.removeAll { $0.id == row.id }
+            displays.append(row)
+            onDisplays?(displays)
+            if switched || original == "virtual" { accepted = row.id }
             // Record the actual mode even if the host rounded the requested size.
             change = (row, change?.created ?? (virtual == nil))
             guard mode.matches(row) else { throw ViewerError("The host could not match this resolution.") }
         }
         guard revision == token, !switched, original != "virtual" else { return }
         switched = true
-        try await api.selectDisplay("virtual", session: session)
-        onSelection?("virtual")
+        try await select("virtual")
     }
 
     private func restore() async throws {
         if switched {
-            try await api.selectDisplay(original, session: session)
+            try await select(original)
             switched = false
-            onSelection?(original)
         }
         try await undoChange()
     }
 
     private func exclusive(_ host: Host) -> Bool {
-        host.sessions?.allSatisfy { $0.id == session } == true
+        host.sessions?.count == 1 && host.sessions?.first?.id == session
     }
 
     private func undoChange() async throws {
         guard let change else { return }
-        let host = try await api.status()
-        if exclusive(host), let row = host.displays.first(where: { $0.id == "virtual" && $0.isVirtual == true }),
-           change.applied.sameMode(as: row) {
-            try await api.resetVirtual(remove: change.created)
+        let host = try await status()
+        guard let row = host.displays.first(where: { $0.id == "virtual" && $0.isVirtual == true }),
+              change.applied.sameMode(as: row) else {
+            // An external change permanently invalidates our claim.
+            self.change = nil
+            deferred = false
+            return
         }
+        guard exclusive(host) else {
+            deferred = true
+            if !closing { onError?("Shared display left in place. Cleanup will retry on disconnect.") }
+            return
+        }
+        try await api.resetVirtual(remove: change.created)
+        if change.created {
+            displays.removeAll { $0.id == "virtual" }
+            onDisplays?(displays)
+        } else if let fresh = try? await api.status() {
+            displays = fresh.displays
+            onDisplays?(displays)
+        }
+        deferred = false
         self.change = nil
     }
 }

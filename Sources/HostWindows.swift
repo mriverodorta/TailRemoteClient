@@ -105,15 +105,11 @@ import ServiceManagement
     // Ask the installed host for its own URL only while its virtual display
     // exists. The status request is read-only and must identify this Mac.
     private nonisolated static func localEndpoint() async throws -> Endpoint {
-        let process = Process(), pipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/Applications/TailRemote.app/Contents/MacOS/TailRemote")
-        process.arguments = ["url"]
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw ViewerError("No TailRemote host") }
-        return try Endpoint(String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self))
+        try Task.checkCancellation()
+        guard let text = LocalCommand.output("/Applications/TailRemote.app/Contents/MacOS/TailRemote", ["url"])
+        else { throw ViewerError("No TailRemote host") }
+        try Task.checkCancellation()
+        return try Endpoint(text)
     }
 
     private var windowProcesses: [pid_t] {

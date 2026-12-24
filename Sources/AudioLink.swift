@@ -174,6 +174,7 @@ final class AudioLink: @unchecked Sendable {
         }
     }
 
+    var usable: Bool { interfaceIndex() != nil }
     private func interfaceIndex() -> UInt32? {
         var local = sockaddr_in()
         var size = socklen_t(MemoryLayout<sockaddr_in>.size)

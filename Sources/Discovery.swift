@@ -10,17 +10,42 @@ actor DiscoveryChecks {
     deinit { monitor?.cancel() }
     private var started = false
     private var receivedInitialPath = false
+    static let pathChange = Notification.Name("ViewerNetworkChanged")
+    private var debounce: Task<Void, Never>?
+    private var generation = 0
+    private var active = 0
+    private var queued = [CheckedContinuation<Void, Never>]()
+
+    private func limited(_ load: @Sendable () async -> Result) async -> Result {
+        if active >= 6 { await withCheckedContinuation { queued.append($0) } }
+        else { active += 1 }
+        defer {
+            if queued.isEmpty { active -= 1 }
+            else { queued.removeFirst().resume() }
+        }
+        guard !Task.isCancelled else { return .invalidated }
+        return await load()
+    }
+
     private func pathUpdated() {
-        if receivedInitialPath { invalidate() }
+        if receivedInitialPath {
+            invalidate()
+            debounce?.cancel()
+            debounce = Task { @MainActor in
+                do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+                NotificationCenter.default.post(name: DiscoveryChecks.pathChange, object: nil)
+            }
+        }
         receivedInitialPath = true
     }
     private var networks = [LocalSubnet]()
     private var results = [String: (ContinuousClock.Instant, Task<Result, Never>)]()
     enum Result: Sendable {
-        case status(Host?), service(Signaling.Service), directory(NetworkPeers)
+        case status(Host?), service(Signaling.Service), directory(NetworkPeers), invalidated
     }
 
     func invalidate() {
+        generation &+= 1
         for (_, task) in results.values { task.cancel() }
         results.removeAll()
     }
@@ -34,11 +59,18 @@ actor DiscoveryChecks {
         let current = LocalSubnet.current
         if networks != current { invalidate(); networks = current }
         let now = ContinuousClock.now
-        if let (expires, task) = results[key], expires > now { return await task.value }
-        if results.count >= 128 { results = results.filter { $0.value.0 > now } }
-        let task = Task { await load() }
-        results[key] = (now + .seconds(6), task)
-        return await task.value
+        let epoch = generation
+        let task: Task<Result, Never>
+        if let (expires, cached) = results[key], expires > now {
+            task = cached
+        } else {
+            if results.count >= 128 { results = results.filter { $0.value.0 > now } }
+            task = Task { await limited(load) }
+            results[key] = (now + .seconds(6), task)
+        }
+        let result = await task.value
+        guard generation == epoch, !Task.isCancelled, results[key]?.1 == task else { return .invalidated }
+        return result
     }
 
     func status(_ endpoint: Endpoint) async -> Host? {
@@ -115,7 +147,8 @@ struct NetworkPeers {
         }
         return index.values.sorted { a, b in
             if a.nearby != b.nearby { return a.nearby }
-            return a.name.localizedStandardCompare(b.name) == .orderedAscending
+            let order = a.name.localizedStandardCompare(b.name)
+            return order == .orderedSame ? a.id < b.id : order == .orderedAscending
         }
     }
 
@@ -125,10 +158,12 @@ struct NetworkPeers {
                              host.url.flatMap({ try? Endpoint($0) }) == endpoint else { return nil }
                        return LANAddress.preferred(for: host)
                    },
+                   progress: (@MainActor @Sendable ([FoundComputer]) -> Void)? = nil,
                    check: @escaping @Sendable (FoundComputer) async -> Bool) async -> [FoundComputer] {
         let candidates = merged(with: local)
         return await withTaskGroup(of: FoundComputer?.self) { group in
-            for device in candidates {
+            var remaining = candidates.makeIterator()
+            func enqueue(_ device: FoundComputer) {
                 group.addTask {
                     guard !Task.isCancelled, await check(device) else { return nil }
                     guard let tail = device.tail else { return device }
@@ -142,9 +177,25 @@ struct NetworkPeers {
                                          tail: tail, direct: nil, nearby: nearby)
                 }
             }
+            for _ in 0..<6 { if let device = remaining.next() { enqueue(device) } }
             var live = [String: FoundComputer]()
-            for await device in group { if let device { live[device.id] = device } }
-            return candidates.compactMap { live[$0.id] }
+            var nextPublish = ContinuousClock.now
+            var published = 0
+            while let response = await group.next() {
+                if Task.isCancelled { group.cancelAll(); return [] }
+                if let device = response {
+                    live[device.id] = device
+                    if ContinuousClock.now >= nextPublish {
+                        await progress?(candidates.compactMap { live[$0.id] })
+                        nextPublish = .now + .milliseconds(75)
+                        published = live.count
+                    }
+                }
+                if let device = remaining.next() { enqueue(device) }
+            }
+            let final = candidates.compactMap { live[$0.id] }
+            if published != live.count { await progress?(final) }
+            return final
         }
     }
 }
@@ -162,6 +213,10 @@ struct NetworkPeers {
     private var reading = false
 
     func run() async {
+        stop()
+        reading = false
+        computers.removeAll()
+        peers = NetworkPeers()
         let scanner = NetServiceBrowser()
         browser = scanner
         scanner.delegate = self
@@ -192,8 +247,9 @@ struct NetworkPeers {
         reading = true
         loading = true
         let value = await DiscoveryChecks.shared.directory()
+        guard browser === active else { return }
         reading = false
-        guard !Task.isCancelled, browser === active else { return }
+        guard !Task.isCancelled else { return }
         peers = value
         publish()
     }
@@ -202,12 +258,18 @@ struct NetworkPeers {
         guard !reading, browser != nil else { return }
         verification?.cancel()
         let nearby = Array(local.values)
-        let candidates = Set(peers.merged(with: nearby).map(\.id))
+        let ordered = peers.merged(with: nearby)
+        let candidates = Set(ordered.map(\.id))
         computers.removeAll { !candidates.contains($0.id) }
         loading = true
         verification = Task { [weak self, peers] in
             do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
-            let live = await peers.listening(with: nearby) { device in
+            let live = await peers.listening(with: nearby, progress: { [weak self] partial in
+                guard !Task.isCancelled, let self else { return }
+                let confirmed = Dictionary(uniqueKeysWithValues: partial.map { ($0.id, $0) })
+                let prior = Dictionary(uniqueKeysWithValues: self.computers.map { ($0.id, $0) })
+                self.computers = ordered.compactMap { confirmed[$0.id] ?? prior[$0.id] }
+            }) { device in
                 let service = await DiscoveryChecks.shared.service(device)
                 // A local candidate comes from TailRemote Bonjour or verified HTTPS status.
                 return service == .confirmed || (service == .needsEvidence && device.direct != nil && device.nearby)

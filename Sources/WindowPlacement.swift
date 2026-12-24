@@ -61,7 +61,7 @@ struct WindowScreen: Equatable {
     }
 
     func restoredFrame(_ original: CGRect, from source: Self, resizable: Bool) -> CGRect {
-        if bounds == source.bounds { return original }
+        if bounds == source.bounds && usable == source.usable { return original }
         return place(original, from: source, resizable: resizable)
     }
 

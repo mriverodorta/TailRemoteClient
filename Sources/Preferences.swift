@@ -64,51 +64,111 @@ struct ViewerOptions: Codable, Equatable {
         }
     }
 
-    private static func overrides(_ id: String, _ store: UserDefaults) -> Overrides {
-        guard let data = store.data(forKey: key(id)) else { return Overrides() }
-        return (try? JSONDecoder().decode(Overrides.self, from: data)) ?? Overrides()
+    // Decode each field independently. Preserve unrecognized keys and future enum
+    // values on disk when editing other fields, including live playback updates.
+    private struct Record {
+        var raw = [String: Any]()
+        var fields = Overrides()
+        var unsafe = false
+        init(_ key: String, _ store: UserDefaults) {
+            guard let object = store.object(forKey: key) else { return }
+            guard let data = object as? Data,
+                  let dictionary = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                unsafe = true
+                return
+            }
+            raw = dictionary
+            func field<T: Decodable>(_ name: String) -> T? {
+                guard let value = dictionary[name],
+                      let data = try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed)
+                else { return nil }
+                return try? JSONDecoder().decode(T.self, from: data)
+            }
+            fields.policy = field("policy")
+            fields.codec = field("codec")
+            fields.mode = field("mode")
+            fields.clipboardToRemote = field("clipboardToRemote")
+            fields.clipboardFromRemote = field("clipboardFromRemote")
+            fields.matchDisplay = field("matchDisplay")
+            fields.reconnect = field("reconnect")
+            fields.resumeCapture = field("resumeCapture")
+            func required(_ name: String) -> Bool { key == defaultsKey || dictionary[name] != nil }
+            unsafe = (required("policy") && fields.policy == nil)
+                || (required("clipboardToRemote") && fields.clipboardToRemote == nil)
+                || (required("clipboardFromRemote") && fields.clipboardFromRemote == nil)
+        }
+    }
+
+    static func needsReview(_ destination: String? = nil, store: UserDefaults = .standard) -> Bool {
+        Record(destination.map(key) ?? defaultsKey, store).unsafe
     }
 
     static func customizations(_ id: String, store: UserDefaults = .standard) -> [String] {
-        overrides(id, store).labels
+        Record(key(id), store).fields.labels
     }
 
     static func read(_ destination: String? = nil, store: UserDefaults = .standard) -> Self {
-        var value = store.data(forKey: defaultsKey).flatMap { try? JSONDecoder().decode(Self.self, from: $0) } ?? Self()
-        guard let destination else { return value }
-        let local = overrides(destination, store)
-        if let field = local.policy { value.policy = field }
-        if let field = local.codec { value.codec = field }
-        if let field = local.mode { value.mode = field }
-        if let field = local.clipboardToRemote { value.clipboardToRemote = field }
-        if let field = local.clipboardFromRemote { value.clipboardFromRemote = field }
-        if let field = local.matchDisplay { value.matchDisplay = field }
-        if let field = local.reconnect { value.reconnect = field }
-        if let field = local.resumeCapture { value.resumeCapture = field }
+        var value = Self()
+        var unsafe = false
+        for name in [defaultsKey] + (destination.map { [key($0)] } ?? []) {
+            let record = Record(name, store)
+            unsafe = unsafe || record.unsafe
+            let local = record.fields
+            if let field = local.policy { value.policy = field }
+            if let field = local.codec { value.codec = field }
+            if let field = local.mode { value.mode = field }
+            if let field = local.clipboardToRemote { value.clipboardToRemote = field }
+            if let field = local.clipboardFromRemote { value.clipboardFromRemote = field }
+            if let field = local.matchDisplay { value.matchDisplay = field }
+            if let field = local.reconnect { value.reconnect = field }
+            if let field = local.resumeCapture { value.resumeCapture = field }
+        }
+        if unsafe {
+            value.policy = .tail
+            value.clipboardToRemote = false
+            value.clipboardFromRemote = false
+            value.resumeCapture = false
+        }
         return value
     }
 
+    // Only a deliberate review action may replace unreadable privacy fields.
+    static func repair(_ destination: String? = nil, store: UserDefaults = .standard) {
+        let name = destination.map(key) ?? defaultsKey
+        let record = Record(name, store)
+        guard record.unsafe, let object = store.object(forKey: name) else { return }
+        store.set(object, forKey: name + ".recovery." + UUID().uuidString)
+        var raw = record.raw
+        raw["policy"] = ConnectionPolicy.tail.rawValue
+        raw["clipboardToRemote"] = false
+        raw["clipboardFromRemote"] = false
+        raw["resumeCapture"] = false
+        if let data = try? JSONSerialization.data(withJSONObject: raw) { store.set(data, forKey: name) }
+    }
+
     func save(_ destination: String? = nil, since original: Self? = nil, store: UserDefaults = .standard) {
-        guard let destination else {
-            if let data = try? JSONEncoder().encode(self) { store.set(data, forKey: Self.defaultsKey) }
-            return
-        }
+        let name = destination.map(Self.key) ?? Self.defaultsKey
+        let record = Record(name, store)
+        guard !record.unsafe, !Self.needsReview(store: store) else { return }
         let defaults = Self.read(store: store)
         let old = original ?? Self.read(destination, store: store)
-        var patch = Self.overrides(destination, store)
-        if old.policy != policy { patch.policy = policy == defaults.policy ? nil : policy }
-        if old.codec != codec { patch.codec = codec == defaults.codec ? nil : codec }
-        if old.mode != mode { patch.mode = mode == defaults.mode ? nil : mode }
-        if old.clipboardToRemote != clipboardToRemote { patch.clipboardToRemote = clipboardToRemote == defaults.clipboardToRemote ? nil : clipboardToRemote }
-        if old.clipboardFromRemote != clipboardFromRemote { patch.clipboardFromRemote = clipboardFromRemote == defaults.clipboardFromRemote ? nil : clipboardFromRemote }
-        if old.matchDisplay != matchDisplay { patch.matchDisplay = matchDisplay == defaults.matchDisplay ? nil : matchDisplay }
-        if old.reconnect != reconnect { patch.reconnect = reconnect == defaults.reconnect ? nil : reconnect }
-        if old.resumeCapture != resumeCapture { patch.resumeCapture = resumeCapture == defaults.resumeCapture ? nil : resumeCapture }
-        if patch.labels.isEmpty {
-            store.removeObject(forKey: Self.key(destination))
-        } else if let data = try? JSONEncoder().encode(patch) {
-            store.set(data, forKey: Self.key(destination))
+        var raw = record.raw
+        func update<T: Equatable>(_ key: String, _ path: KeyPath<Self, T>, encode: (T) -> Any = { $0 }) {
+            let value = self[keyPath: path]
+            guard old[keyPath: path] != value || (destination == nil && raw[key] == nil) else { return }
+            if destination != nil && defaults[keyPath: path] == value { raw.removeValue(forKey: key) }
+            else { raw[key] = encode(value) }
         }
+        update("policy", \.policy) { $0.rawValue }
+        update("mode", \.mode) { $0.rawValue }
+        update("codec", \.codec) { $0.rawValue }
+        update("clipboardToRemote", \.clipboardToRemote)
+        update("clipboardFromRemote", \.clipboardFromRemote)
+        update("resumeCapture", \.resumeCapture)
+        update("reconnect", \.reconnect)
+        update("matchDisplay", \.matchDisplay)
+        if raw.isEmpty { store.removeObject(forKey: name) }
+        else if let data = try? JSONSerialization.data(withJSONObject: raw) { store.set(data, forKey: name) }
     }
 
     static func savePlayback(_ mode: PlaybackMode, for id: String, store: UserDefaults = .standard) {

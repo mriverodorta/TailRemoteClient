@@ -18,8 +18,10 @@ struct SessionToolbar: View {
     var route: Route = .tailscale
     @ObservedObject var readout: VideoReadout
     @ToolState private var showStats = false
-    private var media: Route {
-        readout.value.mediaRoute.flatMap(Route.init(rawValue:)) ?? route
+    private var media: Route? { readout.value.mediaRoute.flatMap(Route.init(rawValue:)) }
+    private var routeHelp: String {
+        let path = media?.description ?? "Checking route"
+        return "\(name) · Setup via \(route.description) · Media: \(path)"
     }
     @ObservedObject var playback: Playback
     @Environment(\.controlSize) private var controlSize
@@ -72,19 +74,19 @@ struct SessionToolbar: View {
         HStack(spacing: spacing) {
             HStack(spacing: compact ? 4 : 7) {
                 if !narrow {
-                    Circle().fill(readout.stalled ? Color.orange : Color.green).frame(width: 7, height: 7).accessibilityHidden(true)
+                    Circle().fill(readout.inputBlocked ? Color.orange : Color.green).frame(width: 7, height: 7).accessibilityHidden(true)
                     Text(verbatim: name).font(.system(size: 13, weight: .semibold))
                         .lineLimit(1).truncationMode(.middle).frame(maxWidth: compact ? 56 : 100, alignment: .leading)
                 }
-                Text(verbatim: media.rawValue)
+                Text(verbatim: media?.rawValue ?? "…")
                     .font(.system(size: 10, weight: .bold, design: .rounded))
                     .padding(.horizontal, narrow ? 3 : 6).padding(.vertical, 2)
-                    .background((media == .lan ? Color.green : .blue).opacity(0.18), in: Capsule())
+                    .background((media == .lan ? Color.green : media == nil ? .gray : .blue).opacity(0.18), in: Capsule())
                     .fixedSize()
             }
-            .help("Connected to \(name) via \(media.description)")
+            .help(routeHelp)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Connected to \(name) via \(media.description)")
+            .accessibilityLabel(routeHelp)
 
             separator
             Menu {

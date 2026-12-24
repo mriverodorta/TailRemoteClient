@@ -92,6 +92,15 @@ struct Editor: View {
     }
 }
 
+extension Editor {
+    // Use one snapshot for both validation and all fields in the edit form.
+    init(profile: Computer?, draftName: String, draftAddress: String,
+         save: @escaping (String, String, String?) throws -> Void) {
+        self.init(name: profile?.name ?? draftName, address: profile?.address ?? draftAddress,
+                  local: profile?.lanAddress ?? "", editing: profile != nil, save: save)
+    }
+}
+
 struct DiscoveryView: View {
     let saved: [Computer]
     let refreshSaved: () -> Void
@@ -99,6 +108,8 @@ struct DiscoveryView: View {
     let connect: (FoundComputer, Bool) -> Void
     @StateObject private var discovery = Discovery()
     @ViewState private var search = ""
+
+    @ViewState private var networkRevision = 0
 
     private func profile(_ device: FoundComputer) -> Computer? {
         saved.first { $0.matches(device) }
@@ -160,7 +171,10 @@ struct DiscoveryView: View {
                 .foregroundStyle(.secondary).font(.callout)
         }
         .padding(24).background(Color(nsColor: .controlBackgroundColor))
-        .task { await discovery.run() }
+        .task(id: networkRevision) { await discovery.run() }
+        .onReceive(NotificationCenter.default.publisher(for: DiscoveryChecks.pathChange)) { _ in
+            networkRevision &+= 1
+        }
     }
 
     private func heading(_ title: String, count: Int) -> some View {

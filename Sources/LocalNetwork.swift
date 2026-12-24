@@ -95,12 +95,32 @@ enum LocalCommand {
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         do { try process.run() } catch { return nil }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 5) { [weak process] in
-            if let process, process.isRunning { process.terminate() }
+        let reader = pipe.fileHandleForReading
+        let deadline = ContinuousClock.now + .seconds(5)
+        var result = Data()
+        var slot = pollfd(fd: reader.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        // Poll in short intervals so cancellation, oversized output and a
+        // subprocess holding a pipe open cannot block window restoration.
+        defer {
+            try? reader.close()
+            if process.isRunning { process.terminate() }
         }
-        let result = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return process.terminationStatus == 0 ? String(data: result, encoding: .utf8) : nil
+        while !Task.isCancelled && ContinuousClock.now < deadline {
+            let ready = poll(&slot, 1, 50)
+            if ready < 0 { if errno == EINTR { continue }; return nil }
+            if ready == 0 { continue }
+            var chunk = [UInt8](repeating: 0, count: 4096)
+            let count = Darwin.read(reader.fileDescriptor, &chunk, 4096)
+            if count < 0 { if errno == EINTR { continue }; return nil }
+            if count == 0 {
+                while process.isRunning && !Task.isCancelled && ContinuousClock.now < deadline { usleep(1000) }
+                guard !process.isRunning, process.terminationStatus == 0 else { return nil }
+                return String(data: result, encoding: .utf8)
+            }
+            guard result.count + count <= 65536 else { return nil }
+            result.append(contentsOf: chunk.prefix(count))
+        }
+        return nil
     }
 }
 

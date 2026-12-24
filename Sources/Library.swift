@@ -77,8 +77,20 @@ enum ComputerLibrary {
     func take(_ token: UUID) -> Computer? { pending.removeValue(forKey: token) }
     private let sessions = NSHashTable<Session>.weakObjects()
     func add(_ session: Session) { sessions.add(session) }
+    private var closing = [UUID: (owner: ObjectIdentifier, addresses: Set<String>)]()
+    func hold(_ addresses: Set<String>, owner: Session, until cleanup: Task<Void, Never>) {
+        let token = UUID()
+        closing[token] = (ObjectIdentifier(owner), addresses)
+        Task { [weak self] in
+            await cleanup.value
+            self?.closing.removeValue(forKey: token)
+        }
+    }
     func busy(_ id: String, except owner: Session) -> Bool {
-        sessions.allObjects.contains {
+        if closing.values.contains(where: { $0.owner != ObjectIdentifier(owner) && $0.addresses.contains(id) }) {
+            return true
+        }
+        return sessions.allObjects.contains {
             guard $0 !== owner, $0.target?.id == id || $0.reservations.contains(id) else { return false }
             switch $0.phase {
             case .idle, .failed: return false

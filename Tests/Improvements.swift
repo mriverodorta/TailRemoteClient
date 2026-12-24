@@ -1,0 +1,183 @@
+import SwiftUI
+
+private actor ProbeCount {
+    var active = 0
+    var peak = 0
+    func check() async -> Bool {
+        active += 1
+        peak = max(peak, active)
+        try? await Task.sleep(for: .milliseconds(20))
+        active -= 1
+        return true
+    }
+}
+
+@MainActor func checkImprovements() async throws {
+    let suite = "test.viewer." + UUID().uuidString
+    let store = UserDefaults(suiteName: suite)!
+    defer { store.removePersistentDomain(forName: suite) }
+    let address = "https://studio.example.ts.net:7443"
+    let key = ViewerOptions.key(address)
+    let safe: [String: Any] = ["policy": "Tailscale only", "clipboardToRemote": false,
+                               "clipboardFromRemote": false, "mode": "Unknown", "future": [1,2]]
+    store.set(try JSONSerialization.data(withJSONObject: safe), forKey: key)
+    var options = ViewerOptions.read(address, store: store)
+    guard !options.clipboardFromRemote, !options.clipboardToRemote, options.policy == .tail else {
+        throw ViewerError("Unknown playback value changed privacy")
+    }
+    options.matchDisplay = false
+    options.save(address, store: store)
+    let record = try JSONSerialization.jsonObject(with: store.data(forKey: key)!) as! [String: Any]
+    guard record["future"] as? [Int] == [1,2], record["mode"] as? String == "Unknown" else {
+        throw ViewerError("Future preferences lost on edit")
+    }
+    for broken in [Data("{".utf8), Data(#"{"clipboardToRemote":1}"#.utf8)] {
+        store.set(broken, forKey: key)
+        ViewerOptions.savePlayback(.smooth, for: address, store: store)
+        let value = ViewerOptions.read(address, store: store)
+        guard ViewerOptions.needsReview(address, store: store), !value.clipboardToRemote,
+              !value.clipboardFromRemote, value.policy == .tail, store.data(forKey: key) == broken else {
+            throw ViewerError("Damaged record overwritten or permissions relaxed")
+        }
+        ViewerOptions.repair(address, store: store)
+        guard !ViewerOptions.needsReview(address, store: store),
+              ViewerOptions.read(address, store: store).policy == .tail else { throw ViewerError("Review failed") }
+    }
+    store.set(Data("{".utf8), forKey: ViewerOptions.defaultsKey)
+    guard ViewerOptions.needsReview(store: store), !ViewerOptions.read(store: store).clipboardToRemote else {
+        throw ViewerError("Unsafe global defaults")
+    }
+    print("Privacy, recovery, unknown settings, malformed records and future fields passed")
+
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    var reads = 0
+    let sync = ClipboardSync(board: board, read: {
+        reads += 1
+        try await Task.sleep(for: .milliseconds(60))
+        return "second"
+    }, write: { _ in })
+    for replies: [UInt8] in [[65,66], [66,65]] {
+        board.clearContents()
+        sync.expectCopy()
+        sync.expectCopy()
+        for byte in replies { sync.receive(Data([18,0,1,0,0,0,byte])) }
+        try await Task.sleep(for: .milliseconds(320))
+        guard board.string(forType: .string) == "second" else { throw ViewerError("Late copy won") }
+    }
+    guard reads == 2 else { throw ViewerError("Duplicate copy reads") }
+    for mode in 0..<4 {
+        board.clearContents()
+        sync.cancelCopy()
+        sync.allowDownload = true
+        sync.expectCopy(timeout: mode == 0 ? .milliseconds(30) : .seconds(1))
+        sync.receive(Data([0x15]))
+        try await Task.sleep(for: .milliseconds(10))
+        if mode == 1 { sync.allowDownload = false }
+        if mode == 2 { sync.cancelCopy() }
+        if mode == 3 { sync.receive(Data([0x13])) }
+        try await Task.sleep(for: .milliseconds(100))
+        guard board.string(forType: .string) == nil else { throw ViewerError("Expired or revoked clipboard write") }
+    }
+    print("Overlapping copies, reversed delivery, deadlines, privacy, file exclusion and cancellation passed")
+
+    for fps in [30.0, 60.0] {
+        for jitter in [0.0, 0.01, 0.04] {
+            for start in PlaybackMode.allCases {
+                for end in PlaybackMode.allCases {
+                    var timing = FramePacing()
+                    var last = 0.0
+                    for i in 0..<150 {
+                        let now = Double(i) / fps
+                        let due = timing.schedule(source: now, now: now, mode: i < 10 ? start : end, jitter: jitter)
+                        guard i == 0 || (due - last <= 2 / fps && due - last > 0.75 / fps) else {
+                            throw ViewerError("Playback transition discontinuity \(start) to \(end)")
+                        }
+                        last = due
+                    }
+                }
+            }
+        }
+    }
+    let sample = VideoSample(stream: "a", timestamp: 0, frames: 0, decodeSeconds: nil, displayed: 0)
+    var next = VideoSample(stream: "a", timestamp: 1, frames: 60, decodeSeconds: 0.1, displayed: 0)
+    var health = PresentationHealth()
+    for _ in 0..<6 {
+        guard health.check(next, since: sample, visible: false) == .wait else { throw ViewerError("Hidden frame stall") }
+    }
+    for i in 1...6 {
+        let action = health.check(next, since: sample, visible: true)
+        guard action == (i == 3 ? .flush : i == 6 ? .reconnect : .wait) else { throw ViewerError("Bad renderer recovery") }
+    }
+    next.displayed = 1
+    guard health.check(next, since: sample, visible: true) == .recovered else { throw ViewerError("No recovery") }
+    var quiet = StreamHealth()
+    guard !quiet.check(nil, session: "x"), !quiet.check(nil, session: "x") else { throw ViewerError("Timeout broke idle desktop") }
+    let line = VideoReadout()
+    line.record(VideoPerformance(fps: 60), now: 10)
+    line.record(VideoPerformance(fps: 30), now: 16)
+    guard line.history.map(\.sampledAt) == [10,16] else { throw ViewerError("Chart lost elapsed time") }
+    let audio = Receiver.AudioStats(streams: ["a": 15])
+    guard audio.change(since: audio) == .quiet,
+          Receiver.AudioStats().change(since: audio) == .unknown,
+          Receiver.AudioStats(streams: ["b": 15]).change(since: audio) == .unknown,
+          Receiver.AudioStats(streams: ["a": 1]).change(since: audio) == .unknown,
+          Receiver.AudioStats(streams: ["a": 16]).change(since: audio) == .advancing else {
+        throw ViewerError("Audio stream identity or counter reset ignored")
+    }
+    print("54 playback sequences, presentation recovery, idle status, elapsed history and audio counters passed")
+
+    let cache = DiscoveryChecks(watchNetwork: false)
+    let pending = Task {
+        await cache.value("old") {
+            try? await Task.sleep(for: .seconds(2))
+            return .service(.confirmed)
+        }
+    }
+    try await Task.sleep(for: .milliseconds(60))
+    await cache.invalidate()
+    guard case .invalidated = await pending.value else { throw ViewerError("Stale discovery returned") }
+    let devices = try (0..<40).map { i in
+        FoundComputer(name: "device\(i)", system: "", tail: try Endpoint("device\(i).example.ts.net"), direct: nil, nearby: false)
+    }
+    let count = ProbeCount()
+    var sizes = [Int]()
+    let peers = NetworkPeers(devices: devices)
+    let found = await peers.listening(with: [], progress: { sizes.append($0.count) }) { _ in await count.check() }
+    guard await count.peak <= 6, sizes.first == 1, sizes.last == 40, found == peers.merged(with: []) else {
+        throw ViewerError("Discovery concurrency, order or incremental updates failed")
+    }
+    let windows = ViewerSessions()
+    let a = Session(), b = Session()
+    let closing = Task { try? await Task.sleep(for: .milliseconds(80)); return () }
+    windows.hold([address], owner: a, until: closing)
+    guard windows.busy(address, except: b), !windows.busy(address, except: a) else { throw ViewerError("Closing alias lost") }
+    await closing.value
+    await Task.yield()
+    guard !windows.busy(address, except: b) else { throw ViewerError("Closing alias retained") }
+    print("Discovery generation, incremental results, six-probe limit and closing reservations passed")
+
+    let bounds = CGRect(x: 0, y: 0, width: 1600, height: 1000)
+    let original = WindowScreen(id: 1, bounds: bounds, usable: bounds, virtual: false)
+    let dock = WindowScreen(id: 1, bounds: bounds, usable: bounds.insetBy(dx: 0, dy: 40), virtual: false)
+    guard dock.restoredFrame(bounds, from: original, resizable: true) == dock.usable else { throw ViewerError("Covered by Dock") }
+    var barrier = DisplayBarrier(count: 4, display: nil)
+    let now = ContinuousClock.now
+    guard !barrier.ready(count: 4, size: bounds.size, now: now),
+          !barrier.ready(count: 5, size: bounds.size, now: now),
+          barrier.ready(count: 5, size: bounds.size, now: now + .milliseconds(150)) else {
+        throw ViewerError("Input resumed before the next frame")
+    }
+    let current = Computer(id: 5, name: "New", address: address)
+    let editor = Editor(profile: current, draftName: "Old", draftAddress: "old.example.ts.net") { _,_,_ in }
+    guard editor.name == current.name, editor.address == current.address, NSHostingView(rootView: editor).fittingSize.width == 410 else {
+        throw ViewerError("Editor used stale window values")
+    }
+    let header = NSHostingView(rootView: SettingsHeader(selection: .constant(.general)))
+    let height = header.fittingSize.height
+    for page in SettingsPage.allCases {
+        header.rootView = SettingsHeader(selection: .constant(page))
+        guard height > 0, header.fittingSize.height == height else { throw ViewerError("Settings tab header size changed") }
+    }
+    print("Dock movement, input barrier, SwiftUI editor and six Settings tabs passed")
+}

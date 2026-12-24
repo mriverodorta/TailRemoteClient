@@ -240,7 +240,14 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
     }
 
     struct AudioStats {
-        var packets = 0
+        var streams = [String: Int]()
+        var packets: Int { streams.values.reduce(0, +) }
+        enum Change { case unknown, quiet, advancing }
+        func change(since old: Self) -> Change {
+            guard !streams.isEmpty, streams.keys == old.streams.keys,
+                  streams.allSatisfy({ $0.value >= (old.streams[$0.key] ?? 0) }) else { return .unknown }
+            return streams == old.streams ? .quiet : .advancing
+        }
         var duration = 0.0
         var energy = 0.0
     }
@@ -250,7 +257,9 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
         let report = await peer.statistics(for: audio.receiver)
         var totals = AudioStats()
         for stat in report.statistics.values where stat.type == "inbound-rtp" {
-            totals.packets += (stat.values["packetsReceived"] as? NSNumber)?.intValue ?? 0
+            guard let packets = stat.values["packetsReceived"] as? NSNumber else { return AudioStats() }
+            let source = (stat.values["ssrc"] as? NSNumber)?.stringValue ?? ""
+            totals.streams[stat.id + "/" + source] = packets.intValue
             totals.duration += (stat.values["totalSamplesDuration"] as? NSNumber)?.doubleValue ?? 0
             totals.energy += (stat.values["totalAudioEnergy"] as? NSNumber)?.doubleValue ?? 0
         }

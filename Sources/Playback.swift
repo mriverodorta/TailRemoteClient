@@ -27,10 +27,12 @@ struct AudioPreference: Codable, Equatable {
 struct AudioRelease {
     var outputRestored: Bool?
     var streamStopped: Bool?
+    var inactive = false
 
     var summary: String {
         let output = outputRestored.map { $0 ? "Output restored" : "Output unconfirmed" } ?? "Restoring output"
         let stream = streamStopped.map { $0 ? "Stream stopped" : "Stream unconfirmed" } ?? "Stopping stream"
+        if inactive, streamStopped == false { return output + " · Audio inactive · Packet count unavailable" }
         return output + " · " + stream
     }
 }
@@ -75,12 +77,17 @@ struct AudioRelease {
         // whether this computer now supports explicit audio handoff.
         checking = true
         probe = Task { [weak self] in
+            var cached: AudioLink?
             var first = true
             while !Task.isCancelled {
                 if self?.settings.grab == false {
-                    let channel = try? await AudioLink.make(peer: endpoint, listening: false)
-                    let available = await channel?.claim(session, probe: true) ?? false
+                    if cached?.usable != true {
+                        cached = try? await AudioLink.make(peer: endpoint, listening: false)
+                    }
+                    let available = await cached?.claim(session, probe: true) ?? false
+                    if !available { cached = nil }
                     guard !Task.isCancelled, let self else { return }
+                    if settings.grab { cached = nil; continue }
                     if supportsGrab != available {
                         supportsGrab = available
                         if available && !settings.muted {
@@ -96,7 +103,7 @@ struct AudioRelease {
                         if !available && !saved.grab && !saved.muted { toggle() }
                     }
                 }
-                do { try await Task.sleep(for: .seconds(12)) } catch { return }
+                do { try await Task.sleep(for: .seconds(cached == nil && self?.settings.grab == false ? 40 : 12)) } catch { return }
             }
         }
     }
@@ -145,18 +152,25 @@ struct AudioRelease {
                     try Task.checkCancellation()
                     // Allow delayed packets to drain before deciding to renegotiate.
                     try await Task.sleep(for: .milliseconds(300))
-                    var before = await rtc.audioStats()
-                    for _ in 0..<2 {
-                        try await Task.sleep(for: .seconds(1))
-                        let after = await rtc.audioStats()
-                        try Task.checkCancellation()
-                        if after.packets <= before.packets {
-                            progress?.streamStopped = true
-                            status = progress?.summary ?? "Audio stream stopped"
-                            if progress?.outputRestored == true { notice?(status) }
-                            return
-                        }
-                        before = after
+                    let before = await rtc.audioStats()
+                    try await Task.sleep(for: .seconds(1))
+                    let after = await rtc.audioStats()
+                    try Task.checkCancellation()
+                    switch after.change(since: before) {
+                    case .quiet:
+                        progress?.streamStopped = true
+                        status = progress?.summary ?? "Audio inactive · No new packets"
+                        if progress?.outputRestored == true { notice?(status) }
+                        return
+                    case .unknown:
+                        // An inactive transceiver can lose its stats object. Never
+                        // confuse a missing stream or a counter reset with zero traffic.
+                        progress?.streamStopped = false
+                        progress?.inactive = true
+                        status = progress?.summary ?? "Audio inactive · Packet count unavailable"
+                        notice?(status)
+                        return
+                    case .advancing: break
                     }
                     problem = "Audio packets still arriving"
                 } catch {
@@ -255,7 +269,7 @@ struct AudioRelease {
                 rtc.playAudio(!settings.muted)
                 store()
                 if settings.grab { notice?("Audio on this Mac · Use system volume keys") }
-                var previous = Receiver.AudioStats()
+                var previous = await rtc.audioStats()
                 var stalls = 0
                 while !Task.isCancelled {
                     try await Task.sleep(for: .seconds(1))

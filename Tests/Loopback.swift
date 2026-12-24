@@ -723,7 +723,7 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         var health = StreamHealth()
         guard !health.check(sample, session: "live"), !health.check(nil, session: "live"),
               !health.check(sample, session: "live"), !health.check(sample, session: "gone"),
-              health.check(nil, session: "gone") else { throw ViewerError("Incorrect idle or frozen session detection") }
+              !health.check(nil, session: "gone"), health.check(sample, session: "gone") else { throw ViewerError("Incorrect idle or frozen session detection") }
 
         var moving = sample
         moving.sessions?[0].framesEncoded = 100
@@ -905,6 +905,7 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
                 .performance(since: next) == VideoPerformance()
         else { throw ViewerError("Unexpected video readout for variable sample intervals or idle video") }
         _ = NSApplication.shared
+        try await checkImprovements()
         let clipboard = TestClipboard()
         defer { clipboard.board.releaseGlobally() }
         let viewer = try Receiver(clipboard: clipboard.sync)

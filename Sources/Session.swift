@@ -49,6 +49,7 @@ import WebRTC
 
     private(set) var secureOnly = false
     private(set) var options = ViewerOptions()
+    private var barrier: DisplayBarrier?
     private var triedHEVC = false
     private var downgrade = false
     var resumeFullScreen = false
@@ -82,6 +83,12 @@ import WebRTC
         target = computer
         if !recovering { recoveryCount = 0; downgrade = false }
         triedHEVC = false
+        let damagedDefaults = ViewerOptions.needsReview()
+        guard !damagedDefaults, !ViewerOptions.needsReview(computer.id) else {
+            phase = .failed(damagedDefaults ? "Review privacy settings in Settings before connecting." :
+                "Review privacy settings in Computer Settings before connecting.")
+            return
+        }
         options = ViewerOptions.read(computer.id)
         let tailscaleOnly = tailscaleOnly || (computer.tail != nil && options.policy == .tail)
         secureOnly = tailscaleOnly
@@ -186,7 +193,7 @@ import WebRTC
                 guard generation == token else { return }
                 let wasLive = phase == .live
                 let fallBack = triedHEVC && !wasLive && !downgrade
-                if triedHEVC && wasLive && readout.stalled { downgrade = true }
+                if triedHEVC && error is DecodeStall { downgrade = true }
                 if fallBack { downgrade = true }
                 let recoverable = wasLive || (recovering && (error is URLError || error is SessionLoss))
                 if fallBack || (options.reconnect && recoverable && recoveryCount < 3) {
@@ -245,9 +252,28 @@ import WebRTC
             readout.displays = host.displays
             readout.chooseDisplay = { [weak self] choice in
                 guard let self, generation == token else { return }
-                surface?.suspendInput()
                 matcher?.choose(choice)
                 readout.manual = choice
+            }
+            matcher?.onDisplays = { [weak self] displays in
+                guard let self, generation == token else { return }
+                readout.displays = displays
+            }
+            matcher?.onTransition = { [weak self, weak rtc] event in
+                guard let self, let rtc, generation == token else { return }
+                switch event {
+                case .begin:
+                    surface?.suspendInput()
+                    readout.switching = true
+                    barrier = nil
+                case .unchanged:
+                    readout.switching = false
+                case .failed:
+                    readout.switching = true
+                    barrier = nil
+                case .confirmed(let display):
+                    barrier = DisplayBarrier(count: rtc.meter.snapshot.count, display: display)
+                }
             }
             matcher?.onSelection = { [weak self] id in
                 guard let self, self.generation == token else { return }
@@ -265,6 +291,10 @@ import WebRTC
         try await monitor(rtc)
     }
 
+    private struct DecodeStall: LocalizedError {
+        var errorDescription: String? { "Video packets arrived without decoded frames. Try H.264." }
+    }
+
     private struct SessionLoss: LocalizedError {
         var errorDescription: String? { "Connection lost. Check both computers and reconnect." }
     }
@@ -280,7 +310,9 @@ import WebRTC
         var frameCount = 0
         var advancingPackets = 0
         var health = StreamHealth()
+        var nextTopology = start + .seconds(15)
         var nextHealth = start
+        var presentation = PresentationHealth()
         while !Task.isCancelled {
             let now = ContinuousClock.now
             if now >= nextRouteCheck, let (api, _) = remote, api.isLAN {
@@ -313,6 +345,17 @@ import WebRTC
                     previous = nil
                     nextSample = now
                 }
+                if var waiting = barrier {
+                    if waiting.ready(count: count, size: size, now: now) {
+                        barrier = nil
+                        readout.switching = false
+                    } else {
+                        if waiting.shouldWarn(now) {
+                            surface?.showNotice("Waiting for a new display frame. Select another display or reconnect.")
+                        }
+                        barrier = waiting
+                    }
+                }
                 if phase != .live {
                     phase = .live
                     if let target, let (api, id) = remote {
@@ -325,8 +368,10 @@ import WebRTC
                             receiver?.renderMeter.configure(mode: mode, jitter: (readout.value.jitterMS ?? 0) / 1000)
                         }
                         readout.refreshHost = { [weak self] in
+                            guard let receiver = self?.receiver else { return }
                             let status = try? await api.status(timeout: 2)
-                            guard let self, generation == token else { return }
+                            guard let self, generation == token, self.receiver === receiver else { return }
+                            if let status, !readout.switching { readout.displays = status.displays }
                             readout.serverFPS = status?.sessions?.first { $0.id == id }?.fps
                         }
                         playback.start(target, api: api, session: id, receiver: rtc)
@@ -346,14 +391,34 @@ import WebRTC
                         recoveryCount = 3
                         throw ViewerError("Media left Tailscale. Connection closed.")
                     }
+                    let visible = surface?.visibleForPlayback == true && !readout.switching
+                    switch presentation.check(sample, since: previous, visible: visible) {
+                    case .flush:
+                        readout.rendererBlocked = true
+                        surface?.suspendInput()
+                        surface?.resetPresentation()
+                        surface?.showNotice("Restarting video presentation · Input paused")
+                    case .recovered:
+                        if readout.rendererBlocked { readout.rendererBlocked = false }
+                    case .reconnect: throw SessionLoss()
+                    case .wait:
+                        if readout.rendererBlocked, sample?.metal == true, count > 0 {
+                            readout.rendererBlocked = false
+                        }
+                    }
                     // A static desktop can legitimately have no new frames.
                     let receiving = (sample?.packets ?? 0) > (previous?.packets ?? .max)
                     var silentLoss = false
-                    if now - lastFrame > .seconds(3), !receiving, !readout.stalled,
+                    if now >= nextTopology, !readout.diagnosticsVisible, !readout.switching, matcher != nil {
+                        nextTopology = now + .seconds(15)
+                        Task { [weak readout] in await readout?.refreshHost?() }
+                    }
+                    if now - lastFrame > .seconds(3), !receiving,
                        now >= nextHealth, let (api, id) = remote {
                         let status = try? await api.status(timeout: 2)
                         try Task.checkCancellation()
                         nextHealth = now + .seconds(3)
+                        if let status, !readout.switching { readout.displays = status.displays }
                         silentLoss = health.check(status, session: id) && rtc.meter.snapshot.count == frameCount
                     }
                     if now - lastFrame > .seconds(3), receiving || unavailable != nil || readout.stalled || silentLoss {
@@ -363,7 +428,8 @@ import WebRTC
                             surface?.showNotice("Waiting for video · Keyboard capture released")
                         }
                         if receiving { advancingPackets += 1 }
-                        if advancingPackets >= 5 || now - lastFrame > .seconds(12) { throw SessionLoss() }
+                        if advancingPackets >= 5 { throw DecodeStall() }
+                        if now - lastFrame > .seconds(12) { throw SessionLoss() }
                     }
                     rtc.renderMeter.configure(mode: options.mode, jitter: sample?.jitter ?? 0)
                     readout.record(sample?.performance(since: previous) ?? VideoPerformance())
@@ -390,13 +456,13 @@ import WebRTC
 
     func disconnect() {
         resumeFullScreen = false
-        reservations.removeAll()
         generation += 1
         recoveryTask?.cancel()
         recoveryTask = nil
         job?.cancel()
         job = nil
         closeTransport()
+        reservations.removeAll()
         phase = .idle
     }
 
@@ -406,6 +472,7 @@ import WebRTC
         surface = nil
         receiver?.close()
         receiver = nil
+        let hadOffer = pending != nil && pendingAPI != nil
         if let pending, let api = pendingAPI {
             cleanup = Task {
                 if let answer = try? await pending.value { await api.close(answer.sessionID) }
@@ -419,9 +486,15 @@ import WebRTC
                 await api.close(id)
             }
         }
+        if (remote != nil || hadOffer), let cleanup {
+            var addresses = reservations
+            if let target { addresses.insert(target.id) }
+            ViewerSessions.shared.hold(addresses, owner: self, until: cleanup)
+        }
         matcher = nil
         remote = nil
         dimensions = .zero
+        barrier = nil
         readout.reset()
     }
 }

@@ -9,10 +9,16 @@ import WebRTC
     private let read: () async throws -> String
     private let write: (String) async throws -> Void
     private var remoteChange: Int?
-    private var pendingCopy: (count: Int, deadline: ContinuousClock.Instant)?
+    private struct CopyIntent {
+        let count: Int
+        let deadline: ContinuousClock.Instant
+        let overlap: Bool
+        let id = UUID()
+    }
+    private var pendingCopy: CopyIntent?
     private var fetch: Task<Void, Never>?
     var allowUpload = true
-    var allowDownload = true
+    var allowDownload = true { didSet { if !allowDownload { cancelCopy() } } }
     var onError: ((String) -> Void)?
 
     init(board: NSPasteboard = .general, read: @escaping () async throws -> String,
@@ -22,14 +28,15 @@ import WebRTC
         self.write = write
     }
 
-    func expectCopy() {
+    func expectCopy(timeout: Duration = .seconds(3)) {
+        let overlap = pendingCopy.map { .now < $0.deadline } ?? false
         cancelCopy()
         let count = board.changeCount
         // A fast remote copy/paste must use the original host clipboard, even
         // before the host's next notification or for a non-text selection.
         remoteChange = count
         guard allowDownload else { return }
-        pendingCopy = (count, .now + .seconds(3))
+        pendingCopy = CopyIntent(count: count, deadline: .now + timeout, overlap: overlap)
     }
 
     func cancelCopy() {
@@ -76,25 +83,41 @@ import WebRTC
               board.changeCount == pendingCopy.count else { return }
         if data.first == 0x13 { cancelCopy(); return } // File references stay on the remote Mac.
         if data.first == 0x15 || data == Data([0x12, 1, 0, 0, 0, 0]) {
-            // Rich selections can also have a plain text representation.
-            cancelCopy()
-            fetch = Task { [weak self, read] in
-                do {
-                    let text = try await read()
-                    guard !Task.isCancelled else { return }
-                    self?.apply(text, replacing: pendingCopy.count)
-                } catch {
-                    if !Task.isCancelled { self?.onError?("Could not copy remote text.") }
-                }
-            }
+            fetchLatest(pendingCopy)
             return
         }
         guard data.count >= 6, data.first == 0x12, data[data.startIndex + 1] == 0 else { return }
         let size = data.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 2, as: UInt32.self)) }
         guard size <= 65536, data.count == 6 + Int(size),
               let text = String(data: data.dropFirst(6), encoding: .utf8) else { return }
-        cancelCopy()
-        apply(text, replacing: pendingCopy.count)
+        if pendingCopy.overlap {
+            fetchLatest(pendingCopy)
+        } else {
+            cancelCopy()
+            apply(text, replacing: pendingCopy.count)
+        }
+    }
+
+    // Notifications lack request IDs. During a burst, coalesce them and ask
+    // for the current text instead of assigning an old reply to the last copy.
+    private func fetchLatest(_ intent: CopyIntent) {
+        fetch?.cancel()
+        fetch = Task { [weak self, read] in
+            do {
+                if intent.overlap { try await Task.sleep(for: .milliseconds(160)) }
+                guard !Task.isCancelled, .now < intent.deadline,
+                      self?.board.changeCount == intent.count else { return }
+                let text = try await read()
+                guard let self, !Task.isCancelled, allowDownload,
+                      pendingCopy?.id == intent.id, .now < intent.deadline else { return }
+                pendingCopy = nil
+                apply(text, replacing: intent.count)
+            } catch {
+                if !Task.isCancelled, self?.pendingCopy?.id == intent.id, .now < intent.deadline {
+                    self?.onError?("Could not copy remote text.")
+                }
+            }
+        }
     }
 
     private func apply(_ text: String, replacing count: Int) {

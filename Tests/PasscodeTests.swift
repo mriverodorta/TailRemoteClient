@@ -1,9 +1,14 @@
 import Foundation
+import CryptoKit
 
 // The build launches this check twice, so no in-memory key survives between
 // writing and opening a record. Never touch a real user's pairing directory.
 @main struct PasscodeTests {
     static func main() throws {
+        if ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true", !SecureEnclave.isAvailable {
+            print("Hosted runner has no Secure Enclave. Run private pairing checks on real hardware.")
+            return
+        }
         let files = FileManager.default
         let directory = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
         precondition(directory.standardizedFileURL != LANPasscodes.local.directory.standardizedFileURL)

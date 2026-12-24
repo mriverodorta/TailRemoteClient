@@ -48,7 +48,7 @@ private struct ClipboardOptions: View {
     }
 }
 
-private enum SettingsPage: String, CaseIterable {
+enum SettingsPage: String, CaseIterable {
     case general = "General", connections = "Connections", display = "Display"
     case input = "Input", audio = "Audio", privacy = "Privacy"
 
@@ -66,7 +66,7 @@ private enum SettingsPage: String, CaseIterable {
 
 // Keep a single, opaque header mounted while the form changes underneath it.
 // The selection tint follows the system accent in both appearances.
-private struct SettingsHeader: View {
+struct SettingsHeader: View {
     @Binding var selection: SettingsPage
     @FocusState private var focus: SettingsPage?
     @ViewState private var hover: SettingsPage?
@@ -116,6 +116,7 @@ private struct SettingsHeader: View {
 struct ViewerSettings: View {
     @ObservedObject var windows: HostWindows
     @ViewState private var options = ViewerOptions.read()
+    @ViewState private var repair = ViewerOptions.needsReview()
     @AppStorage("showViewerMenu") private var menu = false
     @AppStorage("computers") private var saved = Data()
     @AppStorage(LibraryOrder.key) private var order = Data()
@@ -149,7 +150,16 @@ struct ViewerSettings: View {
             SettingsHeader(selection: $page)
             Divider()
             Form {
-                content
+                if repair {
+                    Section("Review privacy settings") {
+                        Text("Unreadable defaults. Automatic LAN login and clipboard sharing are paused.")
+                        Button("Keep a backup and apply safe defaults") {
+                            ViewerOptions.repair()
+                            options = ViewerOptions.read()
+                            repair = ViewerOptions.needsReview()
+                        }
+                    }
+                } else { content }
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
@@ -245,6 +255,12 @@ struct ComputerSettings: View {
     let computer: Computer
     @Environment(\.dismiss) private var dismiss
     @ViewState private var initial: ViewerOptions
+    @ViewState private var snapshot: Data?
+    @ViewState private var conflict = false
+    private var changed: Bool {
+        snapshot != UserDefaults.standard.data(forKey: ViewerOptions.key(destination)) ||
+            ViewerOptions.read(destination) != initial
+    }
     @ViewState private var options: ViewerOptions
     @ViewState private var hardware = ""
     @ViewState private var wakeStatus = ""
@@ -257,6 +273,7 @@ struct ComputerSettings: View {
     init(computer: Computer) {
         self.computer = computer
         let value = ViewerOptions.read(computer.pairingDestination)
+        _snapshot = ViewState(initialValue: UserDefaults.standard.data(forKey: ViewerOptions.key(computer.pairingDestination ?? "")))
         _initial = ViewState(initialValue: value)
         _options = ViewState(initialValue: value)
     }
@@ -264,51 +281,66 @@ struct ComputerSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(computer.name).font(.title2.bold()).padding(18)
-            if stale { Text("Computer changed. Reopen its settings.").foregroundStyle(.red) }
-            Form {
-                let labels = ViewerOptions.customizations(destination)
-                Text(labels.isEmpty ? "This computer uses all defaults." :
-                     "Saved overrides — " + labels.joined(separator: ", ") + ". Other settings follow defaults.")
-                    .foregroundStyle(.secondary)
-                Section("Connection") {
-                    if computer.tail != nil { RoutingOptions(options: $options) }
-                    else { Toggle("Reconnect after interruptions", isOn: $options.reconnect) }
-                }
-                Section("Display") { VideoOptions(options: $options) }
-                Section("Input and privacy") {
-                    Toggle("Resume capture on pointer entry", isOn: $options.resumeCapture)
-                    ClipboardOptions(options: $options)
-                }
-                Section("Wake-on-LAN") {
-                    Text("Save the wired adapter address while the computer is online. Wake requests stay on this network.")
-                        .foregroundStyle(.secondary)
-                    if computer.tail == nil {
-                        TextField("Hardware address", text: $hardware).textFieldStyle(.roundedBorder)
-                    }
-                    HStack {
-                        Button(computer.tail == nil ? "Save Wake Address" : "Learn Wake Address") {
-                            Task { await learn() }
-                        }.disabled(probing)
-                        if hasWake {
-                            Button("Forget Wake Address") {
-                                UserDefaults.standard.removeObject(forKey: WakeTarget.key(destination))
-                                hasWake = false
-                                wakeStatus = ""
-                            }
-                        }
-                    }
-                    if !wakeStatus.isEmpty { Text(wakeStatus).font(.callout) }
-                }
-            }.formStyle(.grouped).disabled(stale)
-            HStack {
-                Button("Use Defaults") {
-                    UserDefaults.standard.removeObject(forKey: ViewerOptions.key(destination))
+            if stale || conflict { Text("Computer changed. Reopen its settings.").foregroundStyle(.red) }
+            if ViewerOptions.needsReview(destination) {
+                Text("Unreadable computer settings. Automatic LAN login and clipboard sharing are paused.")
+                Button("Keep a backup and apply safe settings") {
+                    guard !changed else { conflict = true; return }
+                    ViewerOptions.repair(destination)
                     dismiss()
                 }.disabled(stale)
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") { options.save(destination, since: initial); dismiss() }.keyboardShortcut(.defaultAction).disabled(stale)
-            }.padding(16)
+                Button("Cancel") { dismiss() }
+            } else {
+                Form {
+                    let labels = ViewerOptions.customizations(destination)
+                    Text(labels.isEmpty ? "This computer uses all defaults." :
+                         "Saved overrides — " + labels.joined(separator: ", ") + ". Other settings follow defaults.")
+                        .foregroundStyle(.secondary)
+                    Section("Connection") {
+                        if computer.tail != nil { RoutingOptions(options: $options) }
+                        else { Toggle("Reconnect after interruptions", isOn: $options.reconnect) }
+                    }
+                    Section("Display") { VideoOptions(options: $options) }
+                    Section("Input and privacy") {
+                        Toggle("Resume capture on pointer entry", isOn: $options.resumeCapture)
+                        ClipboardOptions(options: $options)
+                    }
+                    Section("Wake-on-LAN") {
+                        Text("Save the wired adapter address while the computer is online. Wake requests stay on this network.")
+                            .foregroundStyle(.secondary)
+                        if computer.tail == nil {
+                            TextField("Hardware address", text: $hardware).textFieldStyle(.roundedBorder)
+                        }
+                        HStack {
+                            Button(computer.tail == nil ? "Save Wake Address" : "Learn Wake Address") {
+                                Task { await learn() }
+                            }.disabled(probing)
+                            if hasWake {
+                                Button("Forget Wake Address") {
+                                    UserDefaults.standard.removeObject(forKey: WakeTarget.key(destination))
+                                    hasWake = false
+                                    wakeStatus = ""
+                                }
+                            }
+                        }
+                        if !wakeStatus.isEmpty { Text(wakeStatus).font(.callout) }
+                    }
+                }.formStyle(.grouped).disabled(stale)
+                HStack {
+                    Button("Use Defaults") {
+                        guard !changed else { conflict = true; return }
+                        UserDefaults.standard.removeObject(forKey: ViewerOptions.key(destination))
+                        dismiss()
+                    }.disabled(stale)
+                    Spacer()
+                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("Save") {
+                        guard !changed else { conflict = true; return }
+                        options.save(destination, since: initial)
+                        dismiss()
+                    }.keyboardShortcut(.defaultAction).disabled(stale)
+                }.padding(16)
+            }
         }.frame(width: 510, height: 550)
         .onAppear { hasWake = UserDefaults.standard.data(forKey: WakeTarget.key(destination)) != nil }
     }
