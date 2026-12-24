@@ -92,7 +92,13 @@ func checkDiscovery() async throws {
         peer(stale, available: true)
     ])
     let nearby = [local(mine), local(try Endpoint("STUDIO.example.ts.net:7443")), local(nil)]
-    let entries = await peers.listening(with: nearby) { $0.tail != stale }
+    let entries = await peers.listening(with: nearby, directRoute: { _ in lan }) { $0.tail != stale }
+    let noDirect = await peers.listening(with: nearby, directRoute: { _ in lan }) {
+        $0.tail == tail
+    }
+    guard noDirect.count == 1, noDirect.first?.route == "Tailscale" else {
+        throw ViewerError("Bonjour advertised a stopped LAN listener")
+    }
     guard entries.count == 2, entries.filter({ $0.tail == tail }).count == 1,
           entries.first(where: { $0.tail == tail })?.route == "LAN + Tailscale",
           entries.contains(where: { $0.route == "LAN" && $0.direct == lan }),

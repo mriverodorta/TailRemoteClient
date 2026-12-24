@@ -123,13 +123,16 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         set("failure")
         fail = true
         command(9)
+        desktop.sendKey(.init(code: 36, down: true, mods: 0))
+        desktop.sendKey(.init(code: 36, down: false, mods: 0))
         try await Task.sleep(for: .milliseconds(100))
         fail = false
         set("cancel")
         command(9)
         desktop.releaseInput()
         try await Task.sleep(for: .milliseconds(100))
-        guard uploads.count == 2, !server.received.dropFirst(last).contains(paste) else {
+        guard uploads.count == 2, !server.received.dropFirst(last).contains(paste),
+              !server.received.dropFirst(last).contains(Wire.key("Enter", down: true, mods: 0)) else {
             throw ViewerError("Unexpected upload or stale paste after protection, failure or cancellation")
         }
         print("Two-way clipboard, links, Unicode, large text, ordering, privacy and cancellation passed")
@@ -180,6 +183,17 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         control.setGrab(true)
         guard !control.settings.grab else { throw ViewerError("Accepted unverified Grab Audio") }
         let request = AudioLease(sessionID: "sample", grab: true, probe: true)
+        var requests = AudioRequests()
+        guard requests.action(for: request) == .accept, requests.action(for: request) == .accept else {
+            throw ViewerError("Failed checks should be retryable")
+        }
+        requests.confirm()
+        guard requests.action(for: request) == .acknowledge else { throw ViewerError("Lost response could not recover") }
+        try await Task.sleep(for: .milliseconds(2))
+        let release = AudioLease(sessionID: "sample", grab: false)
+        guard requests.action(for: release) == .accept, requests.action(for: request) == .ignore else {
+            throw ViewerError("Late packet overrode a release")
+        }
         var host = Host(platform: "macos", sessions: [.init(id: "sample")], sameDevice: true,
                         screenRecording: nil, accessibility: nil, displays: [])
         guard request.matches(host), !AudioLease(sessionID: "other", grab: true).matches(host)
@@ -587,6 +601,28 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         guard Array(server.received.dropFirst(start)) == expected else {
             throw ViewerError("Unexpected input during app switching, release or resume")
         }
+        for modifier: UInt16 in [59, 62, 54, 55, 60, 56, 58, 61] {
+            for hyperFirst in [true, false] {
+                var test = CapturedKeyboard()
+                var held = Set<UInt16>()
+                func transition(_ type: CGEventType, _ code: UInt16, _ flags: NSEvent.ModifierFlags) throws {
+                    guard case let .send(strokes) = test.route(type, code: code, flags: flags) else {
+                        throw ViewerError("Modifier passed through during Hyper")
+                    }
+                    for s in strokes {
+                        if s.down { held.insert(s.code) } else { held.remove(s.code) }
+                    }
+                }
+                let flag = Keyboard.modifiers[modifier]!
+                if hyperFirst { try transition(.keyDown, 90, []) }
+                try transition(.flagsChanged, modifier, flag)
+                if !hyperFirst { try transition(.keyDown, 90, flag) }
+                if hyperFirst { try transition(.keyUp, 90, flag) }
+                try transition(.flagsChanged, modifier, [])
+                if !hyperFirst { try transition(.keyUp, 90, []) }
+                guard held.isEmpty else { throw ViewerError("Hyper left a modifier down") }
+            }
+        }
         print("Held Command, forward/reverse Tab, Hyper, focus loss, release and normal typing passed")
     }
 
@@ -604,6 +640,12 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
             guard host.sameDevice == true, !host.displays.isEmpty else { throw ViewerError("Unexpected host metadata") }
             print("Local host HTTPS and same-device detection passed")
         }
+        let session = Session()
+        let destination = FoundComputer(name: "test", system: "", tail: nil, direct: nil, nearby: false)
+        session.connect(destination, tailscaleOnly: true)
+        session.retry()
+        guard session.secureOnly else { throw ViewerError("Retry lost the secure route policy") }
+        session.disconnect()
         let first = VideoSample(stream: "test", timestamp: 10, frames: 150, decodeSeconds: 1.0,
                                 path: "a", receivedBytes: 250_000, sentBytes: 500)
         let next = VideoSample(stream: "test", timestamp: 11.5, frames: 240, decodeSeconds: 1.225,

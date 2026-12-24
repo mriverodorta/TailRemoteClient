@@ -23,7 +23,18 @@ private typealias ViewState<Value> = SwiftUI.State<Value>
     }
 }
 
-@main struct TailRemoteClient: App {
+@main enum ClientEntry {
+    @MainActor static func main() {
+        let args = CommandLine.arguments
+        if args.dropFirst().first == AudioRecovery.argument {
+            AudioRecovery.run(args)
+            return
+        }
+        TailRemoteClient.main()
+    }
+}
+
+struct TailRemoteClient: App {
     @NSApplicationDelegateAdaptor(ViewerDelegate.self) private var delegate
     @StateObject private var windows = HostWindows.shared
     var body: some Scene {

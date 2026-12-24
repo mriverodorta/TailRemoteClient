@@ -6,6 +6,7 @@ import Foundation
     var virtual: Host.Display?
     var previous: Host.Display?
     var shared = false
+    var roundSize = false
     var failSwitch = false
     var duringCreation: (() -> Void)?
     var calls = [String]()
@@ -23,7 +24,7 @@ import Foundation
         let scale = mode.hiDPI ? 2 : 1
         let row = Host.Display(id: "virtual", primary: false, isVirtual: true, canRestore: !create,
                                width: mode.width, height: mode.height,
-                               pixelWidth: mode.width * scale, pixelHeight: mode.height * scale)
+                               pixelWidth: mode.width * scale - (roundSize ? 2 : 0), pixelHeight: mode.height * scale)
         virtual = row
         return row
     }
@@ -82,6 +83,10 @@ import Foundation
     await matcher.waitForChanges()
     guard host.calls == ["create", "remove"] else { throw ViewerError("Exit during display creation leaked a display") }
     host.duringCreation = nil
+    host.roundSize = true
+    try await update(external, ["create", "remove"])
+    guard host.virtual == nil else { throw ViewerError("Rejected mode leaked a virtual display") }
+    host.roundSize = false
     host.shared = true
     try await update(external, [])
     host.shared = false

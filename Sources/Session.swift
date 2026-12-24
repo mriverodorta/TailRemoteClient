@@ -25,9 +25,11 @@ import WebRTC
     private(set) var target: FoundComputer?
     var isLAN: Bool { remote?.0.isLAN == true }
 
-    func retry(tailscaleOnly: Bool = false) {
+    private(set) var secureOnly = false
+
+    func retry(tailscaleOnly: Bool? = nil) {
         guard let target else { return }
-        connect(target, tailscaleOnly: tailscaleOnly)
+        connect(target, tailscaleOnly: tailscaleOnly ?? secureOnly)
     }
 
     func pair(_ pair: LANPair, code: String) {
@@ -39,6 +41,7 @@ import WebRTC
         disconnect()
         learnedProfile = nil
         target = computer
+        secureOnly = tailscaleOnly
         phase = .connecting("Checking the computer…")
         let token = generation
         job = Task { [self] in
@@ -58,7 +61,7 @@ import WebRTC
                     guard generation == token else { return }
                     if status?.sameDevice == true { throw ViewerError("This is your own Mac.") }
                     if !tailscaleOnly {
-                        var address = computer.direct
+                        var address = secure == nil ? computer.direct : nil
                         if let status {
                             if let profile {
                                 if let (updated, verified) = profile.verified(with: status) {

@@ -28,6 +28,7 @@ struct AudioPreference: Codable, Equatable {
     @Published private(set) var checking = false
     var canToggle: Bool { !checking && (!supportsGrab || settings.grab) }
     private var negotiation: Task<Void, Error>?
+    private var releaseCheck: Task<Void, Never>?
     private var verification: Task<Void, Never>?
     private var probe: Task<Void, Never>?
     private weak var rtc: Receiver?
@@ -85,6 +86,7 @@ struct AudioPreference: Codable, Equatable {
     }
 
     func stop() {
+        releaseCheck?.cancel()
         probe?.cancel()
         probe = nil
         supportsGrab = false
@@ -152,7 +154,17 @@ struct AudioPreference: Codable, Equatable {
             // Same timestamp for each copy. A delayed release cannot cancel
             // a newer grab. The remote lease also expires after four seconds.
             let packet = AudioLease(sessionID: session, grab: false)
-            for _ in 0..<3 { link.send(packet) }
+            link.send(packet)
+            if stopStream {
+                releaseCheck = Task { [weak self] in
+                    let confirmed = await link.confirm(packet)
+                    guard !Task.isCancelled else { return }
+                    self?.notice?(confirmed ? "Audio released · Previous mute setting restored" :
+                                  "Remote output unconfirmed · Check the remote Mac")
+                }
+            } else {
+                for _ in 0..<2 { link.send(packet) }
+            }
         }
         link = nil
         ready = false
@@ -177,7 +189,7 @@ struct AudioPreference: Codable, Equatable {
         settings.setGrab(enabled)
         if !enabled {
             store()
-            notice?("Released audio to the remote Mac")
+            notice?("Releasing audio…")
         }
         apply()
     }
@@ -189,6 +201,7 @@ struct AudioPreference: Codable, Equatable {
         guard task == nil else { return }
         verification?.cancel()
         verification = nil
+        releaseCheck?.cancel()
         let start = enqueue(true, rtc: rtc, api: api)
         status = "Connecting audio"
         task = Task { [weak self, session, endpoint] in

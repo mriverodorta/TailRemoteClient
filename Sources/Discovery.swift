@@ -59,18 +59,31 @@ struct NetworkPeers {
     }
 
     func listening(with local: [FoundComputer],
+                   directRoute: @escaping @Sendable (Endpoint) async -> LANAddress? = { endpoint in
+                       guard let host = await Signaling.discoveryStatus(endpoint),
+                             host.url.flatMap({ try? Endpoint($0) }) == endpoint else { return nil }
+                       return LANAddress.preferred(for: host)
+                   },
                    check: @escaping @Sendable (FoundComputer) async -> Bool) async -> [FoundComputer] {
         let candidates = merged(with: local)
-        return await withTaskGroup(of: String?.self) { group in
+        return await withTaskGroup(of: FoundComputer?.self) { group in
             for device in candidates {
                 group.addTask {
                     guard !Task.isCancelled, await check(device) else { return nil }
-                    return device.id
+                    guard let tail = device.tail else { return device }
+                    // A Bonjour announcement does not establish that Direct Network is listening.
+                    var nearby = false
+                    if device.nearby, let lan = await directRoute(tail), !Task.isCancelled {
+                        nearby = await check(FoundComputer(name: device.name, system: device.system,
+                                                           tail: nil, direct: lan, nearby: true))
+                    }
+                    return FoundComputer(name: device.name, system: device.system,
+                                         tail: tail, direct: nil, nearby: nearby)
                 }
             }
-            var live = Set<String>()
-            for await id in group { if let id { live.insert(id) } }
-            return candidates.filter { live.contains($0.id) }
+            var live = [String: FoundComputer]()
+            for await device in group { if let device { live[device.id] = device } }
+            return candidates.compactMap { live[$0.id] }
         }
     }
 }

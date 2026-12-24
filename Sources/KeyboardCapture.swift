@@ -19,6 +19,8 @@ struct CapturedKeyboard {
     // This Mac's Raycast Caps Lock mapping uses the F20 HID usage.
     private var hyper = false
     private var held = Set<UInt16>()
+    // Physical left and right modifiers and synthetic left modifiers can overlap.
+    private var synthetic = Set<UInt16>()
     private static let hyperKeys: [UInt16] = [59, 58, 56, 55]
 
     mutating func route(_ type: CGEventType, code: UInt16, flags: NSEvent.ModifierFlags,
@@ -32,12 +34,18 @@ struct CapturedKeyboard {
         if code == 90, type == .keyDown || type == .keyUp {
             guard hyper != (type == .keyDown) else { return .send([]) }
             hyper = type == .keyDown
-            var bits = flags.wireBits
-            if !hyper { bits |= 15 }
+            var bits = flags.wireBits | (hyper ? 0 : 15)
             var strokes = [Stroke]()
             for key in hyper ? Self.hyperKeys : Self.hyperKeys.reversed() {
-                guard let flag = Keyboard.modifiers[key], !flags.contains(flag) else { continue }
-                if hyper { bits |= flag.wireBits } else { bits &= ~flag.wireBits }
+                guard let flag = Keyboard.modifiers[key] else { continue }
+                if hyper {
+                    guard !flags.contains(flag) else { continue }
+                    synthetic.insert(key)
+                    bits |= flag.wireBits
+                } else {
+                    guard synthetic.remove(key) != nil, !held.contains(key) else { continue }
+                    if !flags.contains(flag) { bits &= ~flag.wireBits }
+                }
                 strokes.append(Stroke(code: key, down: hyper, mods: bits))
             }
             return .send(strokes)
@@ -54,7 +62,15 @@ struct CapturedKeyboard {
         }
         if down { held.insert(code) }
         else if held.remove(code) == nil { return .pass } // Already held when capture began.
-        if hyper, let flag = Keyboard.modifiers[code], flag.wireBits & 15 != 0 { return .send([]) }
+        if hyper, let flag = Keyboard.modifiers[code], flag.wireBits & 15 != 0 {
+            if synthetic.contains(code) { return .send([]) }
+            if !down, !flags.contains(flag), let left = Self.hyperKeys.first(where: { Keyboard.modifiers[$0] == flag }),
+               synthetic.insert(left).inserted {
+                if left == code { return .send([]) }
+                return .send([Stroke(code: left, down: true, mods: flags.wireBits | 15),
+                              Stroke(code: code, down: false, mods: flags.wireBits | 15)])
+            }
+        }
         let bits = flags.wireBits | (hyper ? 15 : 0)
         return .send([Stroke(code: code, down: down, mods: bits, repeated: repeated)])
     }

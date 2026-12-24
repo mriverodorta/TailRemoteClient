@@ -204,7 +204,10 @@ final class DesktopView: NSView {
                             self?.forward(stroke)
                         } catch {
                             guard !Task.isCancelled else { return }
+                            // Never submit a partial command after a failed paste.
+                            self?.releaseKeys()
                             self?.showNotice((error as? ViewerError)?.message ?? "Could not send clipboard text.")
+                            return
                         }
                         self?.finishPaste()
                     }
@@ -307,6 +310,8 @@ final class DesktopView: NSView {
             guard (0...2).contains(event.buttonNumber) else { return }
             let b: UInt8 = [0,2,1][event.buttonNumber]
             if down {
+                // A delayed paste must not follow focus into another remote app.
+                if paste != nil { releaseKeys() }
                 window?.makeFirstResponder(self)
                 buttons.insert(b)
             } else if buttons.remove(b) == nil { return }

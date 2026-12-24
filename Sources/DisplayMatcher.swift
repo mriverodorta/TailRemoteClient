@@ -1,5 +1,14 @@
 import Foundation
 
+private extension Host.Display {
+    func sameMode(as other: Host.Display) -> Bool {
+        guard let width, let height, let pixelWidth, let pixelHeight else { return false }
+        return id == other.id && isVirtual == true && other.isVirtual == true &&
+            width == other.width && height == other.height &&
+            pixelWidth == other.pixelWidth && pixelHeight == other.pixelHeight
+    }
+}
+
 @MainActor protocol DisplayAPI {
     func status() async throws -> Host
     func configureVirtual(_ mode: ScreenMode, create: Bool) async throws -> Host.Display
@@ -14,7 +23,7 @@ import Foundation
     private let session: String
     private let original: String
     private var switched = false
-    private var change: (mode: ScreenMode, created: Bool)?
+    private var change: (applied: Host.Display, created: Bool)?
     private var requested: ScreenMode?
     private var revision = 0
     private var closing = false
@@ -67,7 +76,10 @@ import Foundation
         revision += 1
         await waitForChanges()
         // The stream is closing, so no need to switch its capture source.
-        try? await undoChange()
+        for attempt in 0..<2 {
+            do { try await undoChange(); return }
+            catch { if attempt == 0 { try? await Task.sleep(for: .milliseconds(250)) } }
+        }
     }
 
     private func match(_ mode: ScreenMode, token: Int) async throws {
@@ -82,13 +94,13 @@ import Foundation
         }
         let virtual = host.displays.first { $0.id == "virtual" && $0.isVirtual == true }
         if virtual.map(mode.matches) != true {
-            guard host.platform == "macos", exclusive(host), virtual != nil || !host.displays.contains(where: {
+            guard host.platform == "macos", host.sessions?.count == 1, exclusive(host), virtual != nil || !host.displays.contains(where: {
                 $0.isVirtual == true || $0.id == "virtual"
             }) else {
                 throw ViewerError("Cannot change a shared or unsupported display. Keeping the original view.")
             }
             if let change {
-                guard let virtual, change.mode.matches(virtual) else {
+                guard let virtual, change.applied.sameMode(as: virtual) else {
                     throw ViewerError("The virtual display changed outside this session.")
                 }
             } else if virtual?.canRestore == true {
@@ -98,7 +110,8 @@ import Foundation
             guard row.id == "virtual", row.isVirtual == true else {
                 throw ViewerError("The host did not return a virtual display.")
             }
-            change = (mode, change?.created ?? (virtual == nil))
+            // Record the actual mode even if the host rounded the requested size.
+            change = (row, change?.created ?? (virtual == nil))
             guard mode.matches(row) else { throw ViewerError("The host could not match this resolution.") }
         }
         guard revision == token, !switched, original != "virtual" else { return }
@@ -124,7 +137,7 @@ import Foundation
         guard let change else { return }
         let host = try await api.status()
         if exclusive(host), let row = host.displays.first(where: { $0.id == "virtual" && $0.isVirtual == true }),
-           change.mode.matches(row) {
+           change.applied.sameMode(as: row) {
             try await api.resetVirtual(remove: change.created)
         }
         self.change = nil

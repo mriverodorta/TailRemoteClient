@@ -6,7 +6,7 @@ import CoreAudio
 // The control link carries no audio or passcodes. Bind to the Tailscale IPv4
 // address and interface, with a single explicitly selected peer. Never open a
 // wildcard socket or use the plain LAN for speaker commands.
-struct AudioLease: Codable {
+struct AudioLease: Codable, Equatable {
     let session: String
     let request: UUID
     let grab: Bool
@@ -29,6 +29,25 @@ struct AudioLease: Codable {
         guard host.sameDevice == true, let sessions = host.sessions, sessions.count == 1 else { return false }
         return Self.tag(sessions[0].id) == session
     }
+}
+
+// Retry an acknowledgement without repeating the action or extending the lease.
+struct AudioRequests {
+    enum Action { case accept, acknowledge, ignore }
+    private var latest: AudioLease?
+    private var confirmed = false
+
+    mutating func action(for request: AudioLease) -> Action {
+        if let latest {
+            if request == latest { return confirmed ? .acknowledge : .accept }
+            guard request.timestamp > latest.timestamp else { return .ignore }
+        }
+        latest = request
+        confirmed = false
+        return .accept
+    }
+
+    mutating func confirm() { confirmed = true }
 }
 
 final class AudioLink: @unchecked Sendable {
@@ -128,14 +147,18 @@ final class AudioLink: @unchecked Sendable {
         return (packet, UInt16(bigEndian: source.sin_port))
     }
 
-    func claim(_ session: String, probe: Bool = false) async -> Bool {
-        let request = AudioLease(sessionID: session, grab: true, probe: probe)
+    func claim(_ session: String, probe: Bool = false, grab: Bool = true) async -> Bool {
+        let request = AudioLease(sessionID: session, grab: grab, probe: probe)
+        return await confirm(request)
+    }
+
+    func confirm(_ request: AudioLease) async -> Bool {
         for n in 0..<24 {
             if Task.isCancelled { return false }
             if n % 8 == 0 { send(request) }
             do { try await Task.sleep(for: .milliseconds(80)) } catch { return false }
             if let (reply, port) = receive(), port == Self.port, reply.request == request.request,
-               reply.session == request.session, reply.grab, reply.probe == probe { return true }
+               reply.session == request.session, reply.grab == request.grab, reply.probe == request.probe { return true }
         }
         return false
     }
@@ -144,6 +167,7 @@ final class AudioLink: @unchecked Sendable {
 // Only change the output mute bit. Do not modify volume, input or device routing.
 struct OutputMute {
     private var owned: AudioDeviceID?
+    private var guardProcess: AudioRecovery?
     private var property = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute,
         mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
 
@@ -172,17 +196,74 @@ struct OutputMute {
 
     mutating func silence() -> Bool {
         guard let device = current, device != 0 else { return false }
-        if let owned, owned != device { restore() }
+        if let owned, owned != device, !restore() { return false }
         guard let muted = read(device, property) else { return false }
         if muted != 0 { return true }
-        guard set(device, true) else { return false }
+        let recovery = guardProcess ?? AudioRecovery(device: device)
+        guard let recovery, set(device, true) else {
+            recovery?.disarm()
+            return false
+        }
+        guardProcess = recovery
         owned = device
         return true
     }
 
-    mutating func restore() {
-        if let owned, read(owned, property) == 1 { _ = set(owned, false) }
-        owned = nil
+    @discardableResult mutating func restore() -> Bool {
+        guard let owned else { return true }
+        guard let muted = read(owned, property), muted == 0 || set(owned, false) else { return false }
+        self.owned = nil
+        guardProcess?.disarm()
+        guardProcess = nil
+        return true
+    }
+
+    fileprivate func recover(_ device: AudioDeviceID) -> Bool {
+        guard let muted = read(device, property) else { return false }
+        return muted == 0 || set(device, false)
+    }
+}
+
+// Reuse this executable without launching a second GUI or opening a socket.
+// A pipe scoped to a single mute operation closes automatically on a crash.
+final class AudioRecovery {
+    static let argument = "--restore-owned-output"
+    private let process = Process()
+    private let pipe = Pipe()
+
+    init?(device: AudioDeviceID) {
+        guard let url = Bundle.main.executableURL, let identity = Self.identity(device) else { return nil }
+        process.executableURL = url
+        process.arguments = [Self.argument, String(device), identity]
+        _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        process.standardInput = pipe
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return nil }
+    }
+
+    private static func identity(_ device: AudioDeviceID) -> String? {
+        var key = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceUID,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var uid: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout.size(ofValue: uid))
+        guard AudioObjectGetPropertyData(device, &key, 0, nil, &size, &uid) == noErr,
+              let uid else { return nil }
+        return Data(SHA256.hash(data: Data((uid.takeRetainedValue() as String).utf8))).base64EncodedString()
+    }
+
+    func disarm() {
+        if process.isRunning { try? pipe.fileHandleForWriting.write(contentsOf: Data([1])) }
+        try? pipe.fileHandleForWriting.close()
+    }
+
+    static func run(_ args: [String]) {
+        guard args.count == 4, let device = AudioDeviceID(args[2]), device != 0,
+              FileHandle.standardInput.readData(ofLength: 1).isEmpty else { return }
+        for _ in 0..<10 {
+            if identity(device) == args[3], OutputMute().recover(device) { return }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
     }
 }
 
@@ -198,11 +279,20 @@ struct OutputMute {
         release()
     }
 
-    private func release() {
+    @discardableResult private func release() -> Bool {
         expiry?.cancel()
         expiry = nil
         active = nil
-        output.restore()
+        let restored = output.restore()
+        if !restored {
+            expiry = Task { [weak self] in
+                for _ in 0..<15 {
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    guard let self, active == nil, !output.restore() else { return }
+                }
+            }
+        }
+        return restored
     }
 
     func start(_ peer: Endpoint) {
@@ -213,24 +303,35 @@ struct OutputMute {
                     try? await Task.sleep(for: .seconds(8))
                     continue
                 }
-                var latest = -Double.infinity
+                var requests = AudioRequests()
                 while !Task.isCancelled {
-                    guard let (request, port) = link.receive(), request.timestamp > latest else {
+                    guard let (request, port) = link.receive() else {
                         try? await Task.sleep(for: .milliseconds(120))
                         continue
                     }
-                    latest = request.timestamp
+                    switch requests.action(for: request) {
+                    case .ignore: continue
+                    case .acknowledge:
+                        if !request.grab || request.probe || request.session == active {
+                            link.send(request, port: port)
+                        }
+                        continue
+                    case .accept: break
+                    }
                     if !request.grab {
-                        if request.session == active { release() }
+                        guard active == nil || request.session == active, release() else { continue }
+                        requests.confirm()
+                        link.send(request, port: port)
                         continue
                     }
                     guard let host = await Signaling.discoveryStatus(link.own), request.matches(host),
                           !Task.isCancelled else { continue }
                     if request.probe {
-                        if output.supported { link.send(request, port: port) }
+                        if output.supported { requests.confirm(); link.send(request, port: port) }
                         continue
                     }
                     guard output.silence() else { release(); continue }
+                    requests.confirm()
                     active = request.session
                     expiry?.cancel()
                     expiry = Task {

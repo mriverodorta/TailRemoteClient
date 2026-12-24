@@ -1,7 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-signer=$(scripts/local-signing.sh)
+test_only=false
+if [[ "${1:-}" == "--test-only" ]]; then
+    test_only=true
+    shift
+else
+    signer=$(scripts/local-signing.sh)
+fi
 keychain="$HOME/Library/Keychains/login.keychain-db"
 work=$(mktemp -d /private/tmp/TailRemoteClient-build.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
@@ -23,8 +29,16 @@ swiftc "${common[@]}" Sources/Protocol.swift Tests/Checks.swift -o "$work/checks
 swiftc "${common[@]}" Sources/{Protocol,LocalNetwork,LANPasscodes}.swift Tests/PasscodeTests.swift -o "$work/passcodes"
 "$work/passcodes" save "$work/pairings"
 "$work/passcodes" verify "$work/pairings"
-swiftc "${common[@]}" "${rtc[@]}" Sources/{Protocol,Receiver,Signaling,DisplayMatcher,LocalNetwork,LANPasscodes,Computer,Discovery,WindowPlacement,HostWindows,Clipboard,Desktop,FullScreen,SessionToolbar,KeyboardCapture,Keys,AudioLink,Playback,Session}.swift Tests/{DiscoveryTests,DisplayTests,Loopback}.swift -o "$work/loop"
+sources=()
+for file in Sources/*.swift; do
+    [[ "$file" == Sources/App.swift ]] || sources+=("$file")
+done
+swiftc "${common[@]}" "${rtc[@]}" "${sources[@]}" Tests/{DiscoveryTests,DisplayTests,Loopback}.swift -o "$work/loop"
 "$work/loop" "$@" 2>"$work/rtc.log"
+if $test_only; then
+    swiftc "${common[@]}" -F "$fw" -typecheck Sources/*.swift
+    exit 0
+fi
 app="$work/TailRemoteClient.app"
 mkdir -p "$app/Contents/"{Frameworks,MacOS,Resources} "$work/AppIcon.iconset"
 cp Info.plist "$app/Contents/"
