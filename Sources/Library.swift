@@ -98,6 +98,14 @@ enum ComputerLibrary {
             }
         }
     }
+    var inUse: Bool {
+        !closing.isEmpty || !pending.isEmpty || sessions.allObjects.contains {
+            switch $0.phase {
+            case .idle, .failed: false
+            default: true
+            }
+        }
+    }
     func stop() -> [Task<Void, Never>] {
         sessions.allObjects.compactMap { session in
             session.disconnect()

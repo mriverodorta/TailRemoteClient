@@ -125,6 +125,8 @@ struct ViewerSettings: View {
     @AppStorage("settingsPage") private var page = SettingsPage.general
     @ViewState private var audioPeers = [FoundComputer]()
     @ViewState private var networks = false
+    @ObservedObject private var updates = UpdateCenter.shared
+    @AppStorage(UpdateCenter.automaticKey) private var automaticUpdates = true
     @ViewState private var installing = false
     @ViewState private var updateMessage = ""
 
@@ -185,9 +187,17 @@ struct ViewerSettings: View {
                     if let data = try? JSONEncoder().encode(value) { order = data }
                 }
             }
-            Section("Private updates") {
-                LabeledContent("Installed build", value: String(ViewerUpdate.build)).monospacedDigit()
-                Button("Install Signed Update…", action: installUpdate).disabled(installing)
+            Section("Software Update") {
+                LabeledContent("Version", value: "\(GitHubRelease.installed) (\(ViewerUpdate.build))").monospacedDigit()
+                Toggle("Check GitHub for updates daily", isOn: $automaticUpdates)
+                    .onChange(of: automaticUpdates) { _, enabled in if enabled { updates.checkIfDue() } }
+                HStack {
+                    Button(updates.available ? "View Update…" : "Check for Updates…") {
+                        updates.present(manual: !updates.available)
+                    }.disabled(installing)
+                    Button("Install Signed Update…", action: installUpdate)
+                        .disabled(installing || updates.busy || updates.pending)
+                }
                 if !updateMessage.isEmpty { Text(updateMessage).foregroundStyle(.secondary) }
             }
             Text("These defaults apply to new sessions. Saved computers can override them in Computer Settings.")

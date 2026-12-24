@@ -6,6 +6,7 @@ typealias ViewState<Value> = SwiftUI.State<Value>
 @MainActor final class ViewerDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task.detached(priority: .utility) { ViewerUpdate.didLaunch() }
+        UpdateCenter.shared.start()
     }
     private var showMenu: Bool { UserDefaults.standard.bool(forKey: "showViewerMenu") }
 
@@ -15,10 +16,11 @@ typealias ViewState<Value> = SwiftUI.State<Value>
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let cleanup = ViewerSessions.shared.stop()
-        guard !cleanup.isEmpty || HostWindows.shared.running else { return .terminateNow }
+        guard !cleanup.isEmpty || HostWindows.shared.running || UpdateCenter.shared.pending else { return .terminateNow }
         Task {
             await HostWindows.shared.stop()
             for task in cleanup { await task.value }
+            await UpdateCenter.shared.finish()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
@@ -54,6 +56,11 @@ struct TailRemoteClient: App {
         }
         .defaultSize(width: 880, height: 560)
         .windowResizability(.contentMinSize)
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { UpdateCenter.shared.present(manual: true) }
+            }
+        }
         Settings { ViewerSettings(windows: windows) }
         MenuBarExtra("TailRemote Client", systemImage: "macwindow.on.rectangle",
                      isInserted: .constant(windows.running || showMenu)) {
@@ -307,6 +314,7 @@ struct ViewerWindow: View {
             } label: {
                 Label("Add Computer", systemImage: "plus.circle").frame(maxWidth: .infinity, alignment: .leading)
             }.buttonStyle(.plain).padding(8).keyboardShortcut("n", modifiers: [.command, .shift])
+            UpdateBadge()
             SettingsLink { Label("Settings", systemImage: "gearshape").frame(maxWidth: .infinity, alignment: .leading) }
                 .buttonStyle(.plain).padding(8)
         }

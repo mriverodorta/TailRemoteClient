@@ -146,11 +146,29 @@ The build verifies the pinned [WebRTC M158 archive](https://github.com/stasel/We
 
 The build signs WebRTC and the viewer with the same Keychain identity. Before installing, it checks the bundle identifier, certificate and previous app's designated requirement. A missing or ambiguous signing identity stops the build. This keeps the viewer's macOS privacy identity stable across ordinary rebuilds. The local signature is for this Mac only. The app has no Developer ID signature or notarization.
 
+### Software updates
+
+**TailRemote Client → Check for Updates…** checks the [latest stable GitHub release](https://github.com/mriverodorta/TailRemoteClient/releases/latest). The viewer also checks once a day while running. Turn off **Settings → General → Check GitHub for updates daily** to use manual checks only. These requests contact GitHub with a generic app user agent, without credentials, saved computer names, addresses, passcodes or clipboard data. GitHub can see the public IP address of the request. The viewer downloads an image only after you choose an install option.
+
+A new stable release adds **Update** to the sidebar. The dialog shows both versions, the release notes and the download size.
+
+- **Install Now** verifies the update, quits the viewer and reopens it. Disconnect active viewer sessions first. Quitting also stops any local window and audio helpers.
+- **Install on Restart** verifies the update now and applies it on the next normal quit. Closing a window can leave the app running in the menu bar. Use **Quit TailRemote Client** to finish. Force Quit can discard the staged update.
+- **Later** dismisses the offer. After staging, use **Update ready** to cancel the update or quit and reopen immediately.
+
+The updater requires the app in `/Applications/TailRemote Client.app` and write access there. It accepts a stable `vMAJOR.MINOR.PATCH` tag with one matching `TailRemoteClient-MAJOR.MINOR.PATCH-arm64.dmg` and a GitHub SHA-256 digest. Drafts and prereleases do not trigger the button. The viewer checks the size and digest, authenticates the disk image against the installed signing certificate before mounting it read-only, then checks the app signature, nested code, bundle ID, macOS requirement, release version and build time. The viewer checks again on installation. If you use your own signing identity, continue to build from source. The updater will reject packages from another signer.
+
+#### Preparing a release candidate locally
+
+After a signed build, run `scripts/release-image.sh`. It creates and verifies a read-only disk image, includes WebRTC notices, checks tamper rejection and installs into a disposable test copy. It writes the image and its checksum to `.build/`. It does not publish, create a tag or change the app version. Keep the signing key private. Plan signing-key recovery before public distribution. The development identity uses a non-exportable key. Losing it prevents further in-place updates with that identity.
+
+A self-signed build has no Apple notarization. macOS may block the first launch or a later update. Verify the source and checksum before opening a download. Follow [Apple’s guidance for opening downloaded apps](https://support.apple.com/en-us/102445). Keep Gatekeeper enabled. Test a browser download on a clean Mac before announcing a release.
+
 ### Private updates
 
 Run \`scripts/package.sh\` after a successful build. It creates \`.build/TailRemoteClient.zip\` and a SHA-256 checksum. The script verifies the unpacked bundle and checks that the verifier rejects an altered copy. Keep these locally signed builds private.
 
-Transfer the archive over a trusted channel. Compare its SHA-256 digest with the original, then unpack it. On a Mac running a previous build with the same signing identity, open **Settings → General → Install Signed Update…** and select the unpacked app. The viewer checks its own signing requirement, nested code, bundle identity and build time before replacing the app in Applications. Quit and relaunch to use the update. An independently generated identity with the same name does not match. Build from source on that Mac instead. Updates are manual and require no public binary feed.
+Transfer the archive over a trusted channel. Compare its SHA-256 digest with the original, then unpack it. On a Mac running a previous build with the same signing identity, open **Settings → General → Install Signed Update…** and select the unpacked app. The viewer checks its own signing requirement, nested code, bundle identity and build time before replacing the app in Applications. Quit and relaunch to use the update. An independently generated identity with the same name does not match. Build from source on that Mac instead. This manual option works without a public release.
 
 Settings → General shows the running build number. The current installer starts a short, non-interactive check of the signed replacement and its WebRTC dependency. If this check fails, it swaps the previous installation back. For a subsequent GUI launch failure, the previous signed copy remains in a hidden .TailRemoteClient-Recovery-<build> folder inside Applications until the new build finishes launching. Use Finder’s Go to Folder to locate it. Earlier installers do not provide this protection. Pass an older signed app path to scripts/package.sh to test rollback on a disposable copy. Pass two older paths in descending build order to test consecutive installs. The next confirmed launch removes only signed predecessors in the recovery chain.
 

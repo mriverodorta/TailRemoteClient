@@ -13,6 +13,7 @@ private actor ProbeCount {
 }
 
 @MainActor func checkImprovements() async throws {
+    try checkReleaseFeed()
     let suite = "test.viewer." + UUID().uuidString
     let store = UserDefaults(suiteName: suite)!
     defer { store.removePersistentDomain(forName: suite) }
@@ -216,4 +217,26 @@ private actor ProbeCount {
         guard height > 0, header.fittingSize.height == height else { throw ViewerError("Settings tab header size changed") }
     }
     print("Dock movement, input barrier, SwiftUI editor and six Settings tabs passed")
+}
+
+private func checkReleaseFeed() throws {
+    func response(_ tag: String = "v1.10.0", draft: Bool = false, prerelease: Bool = false,
+                  url: String = GitHubRelease.location("1.10.0"), size: Int = 3) throws -> GitHubRelease? {
+        let json: [String: Any] = [
+            "tag_name": tag, "draft": draft, "prerelease": prerelease, "body": "Sample notes",
+            "assets": [["state": "uploaded", "browser_download_url": url, "size": size,
+                        "digest": "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"]]
+        ]
+        return try GitHubRelease.parse(JSONSerialization.data(withJSONObject: json), current: "1.9.0")
+    }
+    guard let release = try response(), release.version == "1.10.0", release.notes == "Sample notes",
+          try response("v1.9.0") == nil, try response("v1.8.9") == nil, try response(draft: true) == nil,
+          try response(prerelease: true) == nil, (try? response(url: "https://example.org/viewer.dmg")) == nil,
+          (try? response(size: 70_000_000)) == nil, (try? response(size: 0)) == nil,
+          (try? release.validate(Data("abd".utf8))) == nil else { throw ViewerError("Release feed checks failed") }
+    try release.validate(Data("abc".utf8))
+    for value in ["1", "1..0", "1.0.0-beta", "1.0.0/../", "-1.0.0", "1.2.03", "v1.0.0", "1.0.0.2"] {
+        guard ReleaseVersion(value) == nil else { throw ViewerError("Invalid release version accepted") }
+    }
+    print("Stable release ordering, draft exclusion, asset origin, size and checksum checks passed")
 }

@@ -38,6 +38,7 @@ fi
 app="$work/TailRemoteClient.app"
 mkdir -p "$app/Contents/"{Frameworks,MacOS,Resources} "$work/AppIcon.iconset"
 cp Info.plist "$app/Contents/"
+unzip -p "$archive" WebRTC.xcframework/LICENSE > "$app/Contents/Resources/WebRTC-LICENSE.txt"
 plutil -insert ViewerBuildTime -integer "$(date +%s)" "$app/Contents/Info.plist"
 swiftc "${common[@]}" Sources/Artwork.swift scripts/Icon.swift -o "$work/icon"
 "$work/icon" "$work/AppIcon.iconset"

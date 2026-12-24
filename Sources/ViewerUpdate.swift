@@ -2,7 +2,7 @@ import Foundation
 import Security
 import CoreServices
 
-// Updates stay private. Use the running viewer's designated requirement, never a
+// Use the running viewer's designated requirement, never a
 // certificate or an installer supplied by the update itself.
 enum ViewerUpdate {
     static let installed = URL(fileURLWithPath: "/Applications/TailRemote Client.app", isDirectory: true)
@@ -42,7 +42,7 @@ enum ViewerUpdate {
         LSRegisterURL(installed as CFURL, true)
     }
 
-    private static func runningRule() throws -> SecRequirement {
+    static func runningRule() throws -> SecRequirement {
         var running: SecCode?
         var source: SecStaticCode?
         var rule: SecRequirement?
