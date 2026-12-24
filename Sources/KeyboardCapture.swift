@@ -78,7 +78,12 @@ struct CapturedKeyboard {
 
 @MainActor final class KeyboardCapture {
     private weak var window: DisplayWindow?
-    private var port: CFMachPort?
+    private final class Tap {
+        let port: CFMachPort
+        init(_ port: CFMachPort) { self.port = port }
+        deinit { CFMachPortInvalidate(port) }
+    }
+    private var tapOwner: Tap?
     private var source: CFRunLoopSource?
     private var keyboard = CapturedKeyboard()
 
@@ -93,7 +98,7 @@ struct CapturedKeyboard {
     func start(in window: DisplayWindow, promptForPermission: Bool) throws {
         guard AXIsProcessTrusted() else {
             if promptForPermission {
-                let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
+                let prompt = ["AXTrustedCheckOptionPrompt": true]
                 _ = AXIsProcessTrustedWithOptions(prompt as CFDictionary)
             }
             throw Failure.permission
@@ -126,7 +131,7 @@ struct CapturedKeyboard {
             throw Failure.unavailable
         }
         self.window = window
-        self.port = tap
+        tapOwner = Tap(tap)
         self.source = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
@@ -166,19 +171,13 @@ struct CapturedKeyboard {
     }
 
     func stop() {
-        if let port {
-            CGEvent.tapEnable(tap: port, enable: false)
-            CFMachPortInvalidate(port)
-        }
+        if let tapOwner { CGEvent.tapEnable(tap: tapOwner.port, enable: false) }
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         source = nil
-        port = nil
+        tapOwner = nil
         sessionOnly = false
         window = nil
         keyboard = CapturedKeyboard()
     }
 
-    deinit {
-        if let port { CFMachPortInvalidate(port) }
-    }
 }

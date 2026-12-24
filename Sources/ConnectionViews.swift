@@ -56,7 +56,7 @@ struct Editor: View {
     @ViewState var address: String
     @ViewState var local: String
     let editing: Bool
-    let save: (String, String, String?) -> Void
+    let save: (String, String, String?) throws -> Void
     @Environment(\.dismiss) private var dismiss
     @ViewState private var error = ""
 
@@ -84,7 +84,7 @@ struct Editor: View {
                         let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !text.isEmpty || lan != nil else { throw ViewerError("Enter a Tailscale or LAN address.") }
                         let link = text.isEmpty ? "" : try Endpoint(text).url.absoluteString
-                        save(name.trimmingCharacters(in: .whitespacesAndNewlines), link, lan)
+                        try save(name.trimmingCharacters(in: .whitespacesAndNewlines), link, lan)
                     } catch { self.error = error.localizedDescription }
                 }.keyboardShortcut(.defaultAction).disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -123,8 +123,11 @@ struct DiscoveryView: View {
                 Spacer()
                 if discovery.loading { ProgressView().controlSize(.small) }
                 Button {
-                    refreshSaved()
-                    Task { await discovery.refresh() }
+                    Task {
+                        await DiscoveryChecks.shared.invalidate()
+                        refreshSaved()
+                        await discovery.refresh()
+                    }
                 } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(.borderless).disabled(discovery.loading)
                     .help("Refresh computers").accessibilityLabel("Refresh computers")

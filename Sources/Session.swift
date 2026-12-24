@@ -19,6 +19,32 @@ import WebRTC
     private var generation = 0
     weak var surface: DesktopView?
     private(set) var target: FoundComputer?
+    private(set) var reservations = Set<String>()
+
+    // Reserve aliases only after HTTPS status or authenticated LAN status.
+    // These keys prevent duplicate sessions and never confer pairing trust.
+    func reserve(_ host: Host, networks: [LocalSubnet] = LocalSubnet.current,
+                 registry: ViewerSessions) throws {
+        var aliases = Set<String>()
+        if let url = host.url, let endpoint = try? Endpoint(url) {
+            aliases.insert(endpoint.url.absoluteString)
+        }
+        if let direct = host.direct, direct.enabled && direct.listening {
+            for address in direct.addresses {
+                if let lan = LANAddress(address.address, port: direct.port, networks: networks) {
+                    aliases.insert(lan.url.absoluteString)
+                }
+            }
+        }
+        guard !aliases.contains(where: { registry.busy($0, except: self) }) else {
+            throw DuplicateSession()
+        }
+        reservations.formUnion(aliases)
+    }
+
+    private struct DuplicateSession: LocalizedError {
+        var errorDescription: String? { "This computer is already open in another window." }
+    }
     var isLAN: Bool { remote?.0.isLAN == true }
 
     private(set) var secureOnly = false
@@ -141,7 +167,7 @@ import WebRTC
                         }
                     } catch {
                         guard generation == token else { return }
-                        if secure == nil || phase == .live { throw error }
+                        if secure == nil || phase == .live || error is DuplicateSession { throw error }
                     }
                     // This fallback handles setup failures. Live recovery starts a fresh session without replaying input.
                     guard generation == token else { return }
@@ -160,6 +186,7 @@ import WebRTC
                 guard generation == token else { return }
                 let wasLive = phase == .live
                 let fallBack = triedHEVC && !wasLive && !downgrade
+                if triedHEVC && wasLive && readout.stalled { downgrade = true }
                 if fallBack { downgrade = true }
                 let recoverable = wasLive || (recovering && (error is URLError || error is SessionLoss))
                 if fallBack || (options.reconnect && recoverable && recoveryCount < 3) {
@@ -188,6 +215,7 @@ import WebRTC
     private func open(_ api: Signaling, host: Host, token: Int) async throws {
         let display = try host.selectedDisplay()
         guard generation == token else { return }
+        try reserve(host, registry: .shared)
         phase = .connecting(api.isLAN ? "Connecting over the LAN…" : "Connecting over Tailscale…")
         let hevc = !downgrade && options.codec != .h264 && HEVCDecoder.available && host.codecs?.contains("H265") == true
         triedHEVC = hevc
@@ -251,6 +279,8 @@ import WebRTC
         var lastFrame = start
         var frameCount = 0
         var advancingPackets = 0
+        var health = StreamHealth()
+        var nextHealth = start
         while !Task.isCancelled {
             let now = ContinuousClock.now
             if now >= nextRouteCheck, let (api, _) = remote, api.isLAN {
@@ -274,6 +304,7 @@ import WebRTC
                     frameCount = count
                     lastFrame = now
                     advancingPackets = 0
+                    health = StreamHealth()
                     if readout.stalled { readout.stalled = false }
                     if now - start > .seconds(30) { recoveryCount = 0 }
                 }
@@ -289,7 +320,7 @@ import WebRTC
                         readout.changeMode = { [weak self] mode in
                             guard let self, generation == token else { return }
                             options.mode = mode
-                            options.save(target.id)
+                            ViewerOptions.savePlayback(mode, for: target.id)
                             readout.mode = mode
                             receiver?.renderMeter.configure(mode: mode, jitter: (readout.value.jitterMS ?? 0) / 1000)
                         }
@@ -304,6 +335,7 @@ import WebRTC
                 }
                 if now >= nextSample {
                     var sample = await rtc.videoSample()
+                    sample?.metal = surface?.usesMetal == true
                     if let counts = await surface?.presentationCounts() {
                         sample?.displayed = counts.displayed
                         let skips = sample?.rendererDrops ?? 0
@@ -316,7 +348,15 @@ import WebRTC
                     }
                     // A static desktop can legitimately have no new frames.
                     let receiving = (sample?.packets ?? 0) > (previous?.packets ?? .max)
-                    if now - lastFrame > .seconds(3), receiving || unavailable != nil || readout.stalled {
+                    var silentLoss = false
+                    if now - lastFrame > .seconds(3), !receiving, !readout.stalled,
+                       now >= nextHealth, let (api, id) = remote {
+                        let status = try? await api.status(timeout: 2)
+                        try Task.checkCancellation()
+                        nextHealth = now + .seconds(3)
+                        silentLoss = health.check(status, session: id) && rtc.meter.snapshot.count == frameCount
+                    }
+                    if now - lastFrame > .seconds(3), receiving || unavailable != nil || readout.stalled || silentLoss {
                         if !readout.stalled {
                             readout.stalled = true
                             surface?.suspendInput()
@@ -350,6 +390,7 @@ import WebRTC
 
     func disconnect() {
         resumeFullScreen = false
+        reservations.removeAll()
         generation += 1
         recoveryTask?.cancel()
         recoveryTask = nil

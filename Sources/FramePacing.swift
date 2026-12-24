@@ -6,6 +6,7 @@ struct FramePacing {
     private var lastSource: Double?
     private var lastDue: Double?
     private var previousMode: PlaybackMode?
+    private var drainingUntil: Double?
 
     mutating func schedule(source: Double, now: Double, mode: PlaybackMode, jitter: Double) -> Double {
         let target: Double
@@ -21,7 +22,23 @@ struct FramePacing {
             let adjustment = min(0.001, max(-0.001, due - ideal))
             due = max(now, min(now + (mode == .smooth ? 0.115 : 0.030), ideal + adjustment))
         }
-        if let lastDue, lastDue > now && lastDue < now + 0.12 { due = max(lastDue + 0.0001, due) }
+        // Only drain when switching to a shorter buffer. Do not accumulate
+        // presentation delay from bursty network delivery in Interactive.
+        if previousMode != mode {
+            drainingUntil = (lastDue ?? now) > due ? now + 0.6 : nil
+        }
+        if let deadline = drainingUntil, now < deadline, let lastDue, let lastSource {
+            let interval = source - lastSource
+            let gap = interval > 0 && interval <= 0.05 ? interval * 0.8 : 0.001
+            if lastDue + gap > due {
+                due = min(now + 0.115, lastDue + gap)
+            } else { drainingUntil = nil }
+        } else {
+            drainingUntil = nil
+        }
+        if let lastDue, lastDue > now, lastDue < now + 0.12 {
+            due = max(lastDue + 0.0001, due)
+        }
         previousMode = mode
         lastSource = source
         lastDue = due

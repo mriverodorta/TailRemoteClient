@@ -20,7 +20,7 @@ ditto -c -k --keepParent "$app" "$work/TailRemoteClient.zip"
 ditto -x -k "$work/TailRemoteClient.zip" "$work/unpacked"
 verify "$work/unpacked/TailRemoteClient.app"
 swiftc -swift-version 5 -target arm64-apple-macosx14.0 -module-cache-path "${VIEWER_MODULE_CACHE:-$work/modules}" Sources/{Protocol,ViewerUpdate}.swift Tests/UpdateTests.swift -o "$work/verify"
-"$work/verify" "$work/unpacked/TailRemoteClient.app" "$rule"
+"$work/verify" "$work/unpacked/TailRemoteClient.app" "$rule" "$@"
 mv "$work/TailRemoteClient.zip" .build/
 cd .build
 shasum -a 256 TailRemoteClient.zip > TailRemoteClient.zip.sha256

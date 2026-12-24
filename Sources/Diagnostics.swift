@@ -73,11 +73,15 @@ struct Diagnostics: View {
                 row("Session setup", setup)
                 row("Media route", data.mediaRoute)
                 row("Video codec", data.codec)
+                row("Renderer", data.metal ? "Metal fallback" : "AVFoundation")
+                row("Decoded gap · p95 / max", data.p95Gap.flatMap { p95 in
+                    data.maxGap.map { String(format: "%.1f / %.1f ms", p95, $0) }
+                })
                 row("Host average", readout.serverFPS.map { String(format: "%.1f FPS", $0) })
                 row("Decoded", data.fpsLabel)
                 row("Displayed", data.displayedFPS.map { String(format: "%.0f FPS", $0) })
                 row("Decoding", data.decodeLabel)
-                row("Presentation buffer", data.delayMS.map { String(format: "%.1f ms", $0) })
+                row("Presentation buffer", data.metal ? nil : data.delayMS.map { String(format: "%.1f ms", $0) })
                 row("Network round trip", data.latencyLabel)
                 row("Jitter", data.jitterMS.map { String(format: "%.1f ms", $0) })
                 row("Packet loss", data.loss.map { String(format: "%.2f%%", $0) })

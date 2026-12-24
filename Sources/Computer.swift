@@ -4,14 +4,16 @@ import CryptoKit
 enum ComputerAvailability: String {
     case checking = "Checking…"
     case offline = "Offline"
+    case unverified = "Unverified"
     case lan = "LAN"
     case tail = "Tail"
     case both = "LAN + Tail"
 
-    var online: Bool { self != .checking && self != .offline }
+    var online: Bool { self != .checking && self != .offline && self != .unverified }
     var description: String {
         switch self {
         case .both: return "Online via LAN and Tailscale"
+        case .unverified: return "Pair to verify the LAN service"
         case .tail: return "Online via Tailscale"
         case .lan: return "Online via LAN"
         default: return rawValue
@@ -128,14 +130,20 @@ struct Computer: Codable, Identifiable, Equatable {
 
     // Availability describes responding services, not pairing or authentication.
     // No passcode lookup, login, or WebRTC offer runs in the background.
+    func availability() async -> ComputerAvailability {
+        await availability(networks: LocalSubnet.current,
+                           status: { await DiscoveryChecks.shared.status($0) },
+                           listening: { await DiscoveryChecks.shared.service($0) })
+    }
+
     func availability(
-        networks: [LocalSubnet] = LocalSubnet.current,
-        status: (Endpoint) async -> Host? = { await Signaling.discoveryStatus($0) },
-        listening: (FoundComputer) async -> Bool = { await Signaling.isListening($0) },
+        networks: [LocalSubnet],
+        status: (Endpoint) async -> Host?,
+        listening: (FoundComputer) async -> Signaling.Service,
         neighbor: (String) -> String? = { LocalCommand.output("/usr/sbin/arp", ["-n", $0]) }
     ) async -> ComputerAvailability {
-        func responds(_ lan: LANAddress) async -> Bool {
-            guard !Task.isCancelled else { return false }
+        func responds(_ lan: LANAddress) async -> Signaling.Service {
+            guard !Task.isCancelled else { return .unavailable }
             return await listening(FoundComputer(name: name, system: "", tail: nil, direct: lan, nearby: true))
         }
 
@@ -143,15 +151,22 @@ struct Computer: Codable, Identifiable, Equatable {
             guard host.sameDevice != true else { return .offline }
             if let url = host.url, !url.isEmpty, (try? Endpoint(url)) != tail { return .offline }
             guard let (_, lan) = verified(with: host, networks: networks),
-                  await responds(lan) else { return .tail }
+                  await responds(lan) != .unavailable else { return .tail }
             return .both
         }
 
         // If HTTPS is down, only attribute a cached dual-route address to
         // this computer when the saved interface fingerprint still matches.
         guard address.isEmpty || fingerprint != nil,
-              let lan = localListener(networks: networks), await responds(lan) else { return .offline }
-        if address.isEmpty { return .lan }
+              let lan = localListener(networks: networks) else { return .offline }
+        let service = await responds(lan)
+        guard service != .unavailable else { return .offline }
+        if address.isEmpty {
+            if service == .confirmed { return .lan }
+            guard let pair = await LANPair.resolve(lan, tail: nil),
+                  pair.networkID != nil, LANPasscodes.local.hasRecord(pair) else { return .unverified }
+            return .lan
+        }
         guard !Task.isCancelled, let entry = neighbor(lan.ip),
               matchesNeighbor(entry, address: lan) else { return .offline }
         return .lan

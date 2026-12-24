@@ -32,6 +32,8 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
     private let lock = NSLock()
     private var dimensions = CGSize.zero
     private var frames = 0
+    private var intervals = FrameIntervals()
+    func takeIntervals() -> (Double, Double)? { lock.withLock { intervals.take() } }
     var snapshot: (size: CGSize, count: Int) { lock.withLock { (dimensions, frames) } }
 
     func setSize(_ size: CGSize) {}
@@ -39,6 +41,7 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
         guard let frame else { return }
         lock.withLock {
             dimensions = CGSize(width: Int(frame.width), height: Int(frame.height))
+            intervals.record(ProcessInfo.processInfo.systemUptime)
             frames += 1
         }
     }
@@ -216,6 +219,7 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
             let address = (remote?.values["address"] ?? remote?.values["ip"]) as? String
             let media = address.flatMap { MediaPath.classify($0) }
             let render = renderMeter.snapshot
+            let gaps = meter.takeIntervals()
             return VideoSample(stream: id, timestamp: stat.timestamp_us / 1_000_000,
                                frames: frames.intValue,
                                decodeSeconds: (stat.values["totalDecodeTime"] as? NSNumber)?.doubleValue,
@@ -229,7 +233,8 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
                                lost: (stat.values["packetsLost"] as? NSNumber)?.intValue,
                                dropped: (stat.values["framesDropped"] as? NSNumber)?.intValue,
                                freezes: (stat.values["freezeCount"] as? NSNumber)?.intValue,
-                               rendererDrops: render.skips, queuedDelay: render.delay)
+                               rendererDrops: render.skips, queuedDelay: render.delay,
+                               p95Gap: gaps?.0, maxGap: gaps?.1)
         }
         return nil
     }

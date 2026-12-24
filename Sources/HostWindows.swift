@@ -46,8 +46,9 @@ import ServiceManagement
     }
 
     func requestAccess() {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
+        let options = ["AXTrustedCheckOptionPrompt": true]
         trusted = AXIsProcessTrustedWithOptions(options as CFDictionary)
+        if enabled { start() }
     }
 
     func setLogin(_ value: Bool) {
@@ -65,9 +66,34 @@ import ServiceManagement
     private func start() {
         monitor?.cancel()
         monitor = Task { [weak self] in
-            while !Task.isCancelled {
+            let (events, sink) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let desktop = NSWorkspace.shared.notificationCenter
+            let observers = [NSWorkspace.didLaunchApplicationNotification,
+                             NSWorkspace.didTerminateApplicationNotification,
+                             NSWorkspace.didWakeNotification,
+                             NSWorkspace.activeSpaceDidChangeNotification].map { name in
+                desktop.addObserver(forName: name, object: nil, queue: .main) { _ in sink.yield(()) }
+            }
+            let display = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+            ) { _ in sink.yield(()) }
+            let fallback = Task { [weak self] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: self?.endpoint == nil ? .seconds(5) : .seconds(1)) }
+                    catch { return }
+                    sink.yield(())
+                }
+            }
+            defer {
+                fallback.cancel()
+                sink.finish()
+                for token in observers { desktop.removeObserver(token) }
+                NotificationCenter.default.removeObserver(display)
+            }
+            sink.yield(())
+            for await _ in events {
+                guard !Task.isCancelled else { return }
                 await self?.check()
-                do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
             }
         }
     }

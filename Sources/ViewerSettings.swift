@@ -167,7 +167,7 @@ struct ViewerSettings: View {
         case .general:
             Section("TailRemote Client") {
                 Toggle("Show saved computers in the menu bar", isOn: $menu)
-                Toggle("Open at login", isOn: Binding(get: { windows.login }, set: windows.setLogin))
+                Toggle("Open at login", isOn: Binding(get: { windows.login }, set: { windows.setLogin($0) }))
                 if let error = windows.loginError { Text(error).foregroundStyle(.red) }
                 Button("Clear recent connections") {
                     var value = LibraryOrder.decode(order)
@@ -176,6 +176,7 @@ struct ViewerSettings: View {
                 }
             }
             Section("Private updates") {
+                LabeledContent("Installed build", value: String(ViewerUpdate.build)).monospacedDigit()
                 Button("Install Signed Update…", action: installUpdate).disabled(installing)
                 if !updateMessage.isEmpty { Text(updateMessage).foregroundStyle(.secondary) }
             }
@@ -187,7 +188,7 @@ struct ViewerSettings: View {
         case .display:
             Section("Video") { VideoOptions(options: $options) }
             Section("Window Management") {
-                Toggle("Move windows on this Mac", isOn: Binding(get: { windows.enabled }, set: windows.setEnabled))
+                Toggle("Move windows on this Mac", isOn: Binding(get: { windows.enabled }, set: { windows.setEnabled($0) }))
                 Text("When another Mac uses a virtual display here, move windows to it. Restore their positions when the session returns to the original display.")
                     .foregroundStyle(.secondary)
                 if windows.enabled {
@@ -216,7 +217,7 @@ struct ViewerSettings: View {
                     .foregroundStyle(.secondary)
             }
             Section("On this Mac") {
-                Picker("Allow Grab Audio from", selection: Binding(get: { windows.audioPeer }, set: windows.allowAudio)) {
+                Picker("Allow Grab Audio from", selection: Binding(get: { windows.audioPeer }, set: { windows.allowAudio(from: $0) })) {
                     Text("Nobody").tag("")
                     if !windows.audioPeer.isEmpty && !audioPeers.contains(where: { $0.id == windows.audioPeer }) {
                         Text((try? Endpoint(windows.audioPeer))?.url.host ?? "Saved viewer").tag(windows.audioPeer)
@@ -243,22 +244,32 @@ struct ViewerSettings: View {
 struct ComputerSettings: View {
     let computer: Computer
     @Environment(\.dismiss) private var dismiss
+    @ViewState private var initial: ViewerOptions
     @ViewState private var options: ViewerOptions
     @ViewState private var hardware = ""
     @ViewState private var wakeStatus = ""
     @ViewState private var hasWake = false
     @ViewState private var probing = false
+    @AppStorage("computers") private var records = Data()
+    private var stale: Bool { Computer.library(records)?.contains(computer) != true }
     private var destination: String { computer.pairingDestination ?? "" }
 
     init(computer: Computer) {
         self.computer = computer
-        _options = ViewState(initialValue: ViewerOptions.read(computer.pairingDestination))
+        let value = ViewerOptions.read(computer.pairingDestination)
+        _initial = ViewState(initialValue: value)
+        _options = ViewState(initialValue: value)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(computer.name).font(.title2.bold()).padding(18)
+            if stale { Text("Computer changed. Reopen its settings.").foregroundStyle(.red) }
             Form {
+                let labels = ViewerOptions.customizations(destination)
+                Text(labels.isEmpty ? "This computer uses all defaults." :
+                     "Saved overrides — " + labels.joined(separator: ", ") + ". Other settings follow defaults.")
+                    .foregroundStyle(.secondary)
                 Section("Connection") {
                     if computer.tail != nil { RoutingOptions(options: $options) }
                     else { Toggle("Reconnect after interruptions", isOn: $options.reconnect) }
@@ -288,15 +299,15 @@ struct ComputerSettings: View {
                     }
                     if !wakeStatus.isEmpty { Text(wakeStatus).font(.callout) }
                 }
-            }.formStyle(.grouped)
+            }.formStyle(.grouped).disabled(stale)
             HStack {
                 Button("Use Defaults") {
                     UserDefaults.standard.removeObject(forKey: ViewerOptions.key(destination))
                     dismiss()
-                }
+                }.disabled(stale)
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") { options.save(destination); dismiss() }.keyboardShortcut(.defaultAction)
+                Button("Save") { options.save(destination, since: initial); dismiss() }.keyboardShortcut(.defaultAction).disabled(stale)
             }.padding(16)
         }.frame(width: 510, height: 550)
         .onAppear { hasWake = UserDefaults.standard.data(forKey: WakeTarget.key(destination)) != nil }
@@ -323,6 +334,7 @@ struct ComputerSettings: View {
             wakeStatus = "Check the hardware address and local network."
             return
         }
+        guard !stale else { return }
         UserDefaults.standard.set(data, forKey: WakeTarget.key(destination))
         hasWake = true
         wakeStatus = "Wake address saved. Use Options → Wake on LAN."

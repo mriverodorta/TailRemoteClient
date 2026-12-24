@@ -4,6 +4,9 @@ import SwiftUI
 typealias ViewState<Value> = SwiftUI.State<Value>
 
 @MainActor final class ViewerDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Task.detached(priority: .utility) { ViewerUpdate.didLaunch() }
+    }
     private var showMenu: Bool { UserDefaults.standard.bool(forKey: "showViewerMenu") }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -25,6 +28,11 @@ typealias ViewState<Value> = SwiftUI.State<Value>
 @main enum ClientEntry {
     @MainActor static func main() {
         let args = CommandLine.arguments
+        if args.dropFirst().first == ViewerUpdate.checkArgument {
+            guard args.count == 3, ViewerUpdate.build > 0, Int(args[2]) == ViewerUpdate.build else { exit(1) }
+            _ = Receiver.factory
+            return
+        }
         if args.dropFirst().first == AudioRecovery.argument {
             AudioRecovery.run(args)
             return
@@ -87,7 +95,10 @@ struct ViewerWindow: View {
     let launchToken: UUID?
     @AppStorage(LibraryOrder.key) private var order = Data()
     @Environment(\.openWindow) private var openWindow
-    @ViewState private var configuring = false
+    @ViewState private var configuring: Computer?
+    @ViewState private var original: Computer?
+    @ViewState private var removal: Computer?
+    @ViewState private var conflict = false
     @ViewState private var wakeMessage: String?
     @AppStorage("computers") private var saved = Data()
     @ViewState private var selected: Int?
@@ -175,8 +186,8 @@ struct ViewerWindow: View {
             changeOrder { $0.visit(profile.id) }
         }
         .onDisappear { session.disconnect() }
-        .sheet(isPresented: $configuring) {
-            if let current { ComputerSettings(computer: current) }
+        .sheet(item: $configuring) { computer in
+            ComputerSettings(computer: computer)
         }
         .alert("Wake-on-LAN", isPresented: Binding(get: { wakeMessage != nil },
             set: { if !$0 { wakeMessage = nil } })) { Button("OK") { wakeMessage = nil } }
@@ -188,18 +199,22 @@ struct ViewerWindow: View {
         .sheet(item: $saving) { device in
             Editor(name: device.name, address: device.tail?.url.absoluteString ?? "",
                    local: device.direct?.url.absoluteString ?? "", editing: false) { label, link, local in
-                saveComputer(label, link, local, original: nil)
+                try saveComputer(label, link, local, original: nil)
                 saving = nil
             }
         }
-        .alert("Remove this computer?", isPresented: $removing) {
+        .alert("Remove this computer?", isPresented: $removing, presenting: removal) { item in
             Button("Cancel", role: .cancel) {}
-            Button("Remove", role: .destructive) {
-                if let selected { changeOrder { $0.remove(selected) } }
-                store(computers.filter { $0.id != selected })
-                choose(nil)
+            Button("Remove", role: .destructive) { remove(item, clear: false) }
+            if ComputerLibrary.lastAlias(item, in: computers) {
+                Button("Remove and Clear Preferences", role: .destructive) { remove(item, clear: true) }
             }
-        } message: { Text("This removes the saved addresses from this Mac.") }
+        } message: { item in
+            Text("Remove \(item.name) from this Mac. Clearing preferences also removes audio settings and the wake address. LAN pairings stay in Trusted Networks.")
+        }
+        .alert("The computer changed in another window.", isPresented: $conflict) {
+            Button("OK") {}
+        }
         .alert("Forget LAN pairings for \(current?.name ?? "this computer")?", isPresented: $forgetting) {
             Button("Cancel", role: .cancel) {}
             Button("Forget", role: .destructive) {
@@ -274,7 +289,7 @@ struct ViewerWindow: View {
                             Button(ordering.favorites.contains(computer.id) ? "Remove from Favorites" : "Add to Favorites") {
                                 favorite(computer.id)
                             }
-                            Button("Computer Settings…") { choose(computer); configuring = true }
+                            Button("Computer Settings…") { choose(computer); configuring = computer }
                         }
                     }
                 }
@@ -282,7 +297,7 @@ struct ViewerWindow: View {
             Divider()
             Button {
                 choose(nil)
-                edit = true
+                original = nil; edit = true
             } label: {
                 Label("Add Computer", systemImage: "plus.circle").frame(maxWidth: .infinity, alignment: .leading)
             }.buttonStyle(.plain).padding(8).keyboardShortcut("n", modifiers: [.command, .shift])
@@ -324,8 +339,8 @@ struct ViewerWindow: View {
                     .fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 27)
             }.buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
             HStack(spacing: 18) {
-                Button { edit = true } label: { Label("Edit", systemImage: "pencil") }
-                Button { configuring = true } label: { Label("Settings", systemImage: "slider.horizontal.3") }
+                Button { original = computer; edit = true } label: { Label("Edit", systemImage: "pencil") }
+                Button { configuring = computer } label: { Label("Settings", systemImage: "slider.horizontal.3") }
                 Menu {
                     if computer.tail != nil {
                         Button("Use Tailscale Only") { connect(tailscaleOnly: true) }
@@ -350,7 +365,7 @@ struct ViewerWindow: View {
                         Button("Forget LAN Pairings…", role: .destructive) { forgetting = true }
                     }
                     Divider()
-                    Button("Remove Computer…", role: .destructive) { removing = true }
+                    Button("Remove Computer…", role: .destructive) { removal = computer; removing = true }
                 } label: { Label("Options", systemImage: "ellipsis.circle") }
                 .menuStyle(.borderlessButton).fixedSize()
             }.buttonStyle(.borderless)
@@ -363,7 +378,7 @@ struct ViewerWindow: View {
             } ?? false
             // Upgrade old single-address entries in place, without connecting a viewer.
             guard computer.fingerprint == nil, let tail = computer.tail,
-                  let host = try? await Signaling(endpoint: tail).status(timeout: 4),
+                  let host = await DiscoveryChecks.shared.status(tail),
                   let (updated, _) = computer.verified(with: host),
                   !Task.isCancelled, !edit, current == computer else { return }
             learn(updated, from: computer)
@@ -383,8 +398,8 @@ struct ViewerWindow: View {
     }
 
     private func learn(_ update: Computer, from original: Computer) {
-        var list = computers
-        guard update != original, let index = list.firstIndex(of: original) else { return }
+        guard var list = Computer.library(UserDefaults.standard.data(forKey: "computers") ?? Data()),
+              update != original, let index = list.firstIndex(of: original) else { return }
         list[index] = update
         store(list)
     }
@@ -426,7 +441,7 @@ struct ViewerWindow: View {
             HStack(spacing: 20) {
                 Button {
                     name = endpoint?.url.host?.components(separatedBy: ".").first ?? ""
-                    edit = true
+                    original = nil; edit = true
                 } label: {
                     Label("Save Computer", systemImage: "bookmark")
                 }
@@ -437,15 +452,18 @@ struct ViewerWindow: View {
     }
 
     private var editor: some View {
-        Editor(name: name, address: address, local: current?.lanAddress ?? "", editing: current != nil) { label, link, local in
-            saveComputer(label, link, local, original: current)
+        Editor(name: name, address: address, local: original?.lanAddress ?? "", editing: original != nil) { label, link, local in
+            try saveComputer(label, link, local, original: original)
             edit = false
         }
     }
 
-    private func saveComputer(_ label: String, _ link: String, _ local: String?, original: Computer?) {
-        var list = computers
-        let id = original?.id ?? ((list.map(\.id).max() ?? 0) + 1)
+    private func saveComputer(_ label: String, _ link: String, _ local: String?, original: Computer?) throws {
+        guard var list = Computer.library(UserDefaults.standard.data(forKey: "computers") ?? Data()) else {
+            throw ViewerError("The computer library is unavailable.")
+        }
+        if let original { try ComputerLibrary.validate(original, in: list) }
+        let id = try original?.id ?? ComputerLibrary.reserveID(list)
         let base = original ?? Computer(id: id, name: label, address: link)
         let computer = base.edited(name: label, address: link, local: local)
         if original == nil, let existing = list.first(where: { $0.sameEntry(as: computer) }) {
@@ -456,6 +474,18 @@ struct ViewerWindow: View {
         list.append(computer)
         store(list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
         choose(computer)
+    }
+
+    private func remove(_ computer: Computer, clear: Bool) {
+        let data = UserDefaults.standard.data(forKey: "computers") ?? Data()
+        guard let list = Computer.library(data),
+              let updated = try? ComputerLibrary.removing(computer, from: list, clear: clear) else {
+            conflict = true
+            return
+        }
+        changeOrder { $0.remove(computer.id) }
+        store(updated)
+        choose(nil)
     }
 
     private func store(_ computers: [Computer]) {

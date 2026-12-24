@@ -109,12 +109,12 @@ func checkDiscovery() async throws {
     let service = Data(#"{"service":"tailremote","name":"Studio"}"#.utf8)
     let challenge = Data(#"{"authRequired":true}"#.utf8)
     guard stopped.isEmpty,
-          Signaling.identifiesTailRemote(service, status: 200, direct: false),
-          !Signaling.identifiesTailRemote(service, status: 302, direct: false),
-          !Signaling.identifiesTailRemote(Data(#"{"service":"other"}"#.utf8), status: 200, direct: false),
-          !Signaling.identifiesTailRemote(Data(), status: 401, direct: true),
-          !Signaling.identifiesTailRemote(challenge, status: 401, direct: false),
-          Signaling.identifiesTailRemote(challenge, status: 401, direct: true) else {
+          Signaling.service(service, status: 200, direct: false) == .confirmed,
+          Signaling.service(service, status: 302, direct: false) == .unavailable,
+          Signaling.service(Data(#"{"service":"other"}"#.utf8), status: 200, direct: false) == .unavailable,
+          Signaling.service(Data(), status: 401, direct: true) == .unavailable,
+          Signaling.service(challenge, status: 401, direct: false) == .unavailable,
+          Signaling.service(challenge, status: 401, direct: true) == .needsEvidence else {
         throw ViewerError("Invalid TailRemote service detection")
     }
     let pair = LANPair(address: lan, tail: tail, networkID: "network A")
@@ -137,7 +137,7 @@ private func checkAvailability(_ dual: Computer, _ local: Computer, _ lan: LANAd
             return response
         }, listening: { device in
             probes.append(device)
-            return listening
+            return listening ? .confirmed : .unavailable
         }, neighbor: { _ in correctNeighbor ? neighbor : "unknown" })
         guard result == expected, result.online == (expected != .offline),
               probes.allSatisfy({ $0.tail == nil && $0.direct == lan }),
@@ -152,6 +152,11 @@ private func checkAvailability(_ dual: Computer, _ local: Computer, _ lan: LANAd
     try await check(dual, nil, true, .offline, correctNeighbor: false)
     try await check(dual, nil, false, .offline)
     try await check(dual, nil, true, .offline, attached: false)
+    let challenged = await local.availability(networks: networks, status: { _ in nil },
+                                              listening: { _ in .needsEvidence })
+    guard challenged == .unverified, !challenged.online else {
+        throw ViewerError("An anonymous LAN challenge appeared online")
+    }
     try await check(local, nil, true, .lan)
     try await check(local, nil, false, .offline)
     try await check(local, nil, true, .offline, attached: false)

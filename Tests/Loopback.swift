@@ -648,6 +648,144 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         print("Held Command, forward/reverse Tab, Hyper, focus loss, release and normal typing passed")
     }
 
+    @MainActor static func checkReview() async throws {
+        let suite = "test.review." + UUID().uuidString
+        let store = UserDefaults(suiteName: suite)!
+        defer { store.removePersistentDomain(forName: suite) }
+        let host = try Endpoint("studio.example.ts.net")
+        let id = host.url.absoluteString
+        var defaults = ViewerOptions()
+        let old = defaults
+        ViewerOptions.savePlayback(.smooth, for: id, store: store)
+        defaults.clipboardToRemote = false
+        defaults.clipboardFromRemote = false
+        defaults.policy = .tail
+        defaults.save(store: store)
+        var value = ViewerOptions.read(id, store: store)
+        guard value.policy == .tail, !value.clipboardToRemote, !value.clipboardFromRemote,
+              value.mode == .smooth, ViewerOptions.customizations(id, store: store) == ["Playback"] else {
+            throw ViewerError("Playback shadowed global privacy choices")
+        }
+        value.clipboardToRemote = true
+        value.save(id, store: store)
+        var draft = old
+        draft.codec = .h264
+        draft.save(id, since: old, store: store)
+        ViewerOptions.savePlayback(.interactive, for: id, store: store)
+        let merged = ViewerOptions.read(id, store: store)
+        guard merged.clipboardToRemote, !merged.clipboardFromRemote, merged.policy == .tail,
+              merged.codec == .h264, merged.mode == .interactive else { throw ViewerError("Stale save overwrote settings") }
+        store.set(try JSONEncoder().encode(old), forKey: ViewerOptions.key(id))
+        guard ViewerOptions.read(id, store: store) == old else { throw ViewerError("Legacy options lost") }
+
+        let computer = Computer(id: 8, name: "Studio", address: id)
+        let alias = Computer(id: 9, name: "Office", address: id)
+        var changed = alias
+        changed.name = "Updated"
+        guard (try? ComputerLibrary.validate(alias, in: [changed])) == nil else { throw ViewerError("Stale edit accepted") }
+        store.set(Data([1]), forKey: WakeTarget.key(id))
+        store.set(Data([1]), forKey: AudioPreference.key(id))
+        let list = try ComputerLibrary.removing(alias, from: [computer, alias], clear: true, store: store)
+        guard list == [computer], try ComputerLibrary.reserveID(list, store: store) == 10,
+              store.data(forKey: WakeTarget.key(id)) != nil else { throw ViewerError("Shared settings lost or ID reused") }
+        _ = try ComputerLibrary.removing(computer, from: list, clear: false, store: store)
+        guard store.data(forKey: AudioPreference.key(id)) != nil,
+              store.data(forKey: WakeTarget.key(id)) != nil else { throw ViewerError("Default removal lost preferences") }
+        _ = try ComputerLibrary.removing(computer, from: list, clear: true, store: store)
+        guard [WakeTarget.key(id), AudioPreference.key(id), ViewerOptions.key(id)].allSatisfy({
+            store.object(forKey: $0) == nil
+        }) else { throw ViewerError("Endpoint preferences retained") }
+
+        let subnet = LocalSubnet(interface: "en0", address: 0x0a000001, mask: 0xffffff00)
+        let lan = LANAddress("10.0.0.2", port: 7444, networks: [subnet])!
+        let local = Computer(id: 10, name: "LAN", address: "", lanAddress: lan.url.absoluteString)
+        let sample = Host(direct: .init(enabled: true, listening: true, port: lan.port,
+                                        addresses: [.init(address: lan.ip)]),
+                          url: id, platform: "macos", sessions: [.init(id: "live")], sameDevice: false,
+                          screenRecording: true, accessibility: true, displays: [])
+        let registry = ViewerSessions(), first = Session(), second = Session()
+        registry.add(first)
+        registry.add(second)
+        first.connect(computer.destination())
+        defer { first.disconnect() }
+        try first.reserve(sample, networks: [subnet], registry: registry)
+        guard registry.busy(local.destination(networks: [subnet]).id, except: second),
+              (try? second.reserve(sample, networks: [subnet], registry: registry)) == nil else {
+            throw ViewerError("Concurrent LAN alias accepted")
+        }
+        first.disconnect()
+        guard !registry.busy(lan.url.absoluteString, except: second) else { throw ViewerError("Alias reservation leaked") }
+
+        second.connect(local.destination(networks: [subnet]))
+        try second.reserve(sample, networks: [subnet], registry: registry)
+        guard registry.busy(id, except: first) else { throw ViewerError("Tailscale alias not reserved") }
+        second.disconnect()
+        var health = StreamHealth()
+        guard !health.check(sample, session: "live"), !health.check(nil, session: "live"),
+              !health.check(sample, session: "live"), !health.check(sample, session: "gone"),
+              health.check(nil, session: "gone") else { throw ViewerError("Incorrect idle or frozen session detection") }
+
+        var moving = sample
+        moving.sessions?[0].framesEncoded = 100
+        var idleHealth = StreamHealth()
+        guard !idleHealth.check(moving, session: "live"), !idleHealth.check(moving, session: "live") else {
+            throw ViewerError("Idle desktop treated as stalled")
+        }
+        moving.sessions?[0].framesEncoded = 160
+        guard idleHealth.check(moving, session: "live") else { throw ViewerError("Missed silent video loss") }
+        var burst = FramePacing()
+        for n in 0..<20 {
+            let now = Double(n) / 1000
+            guard burst.schedule(source: Double(n) / 60, now: now, mode: .interactive, jitter: 0.04) == now else {
+                throw ViewerError("Interactive mode accumulated latency")
+            }
+        }
+        for fps in [30.0, 60.0] {
+            var timing = FramePacing()
+            var last = timing.schedule(source: 0, now: 0, mode: .smooth, jitter: 0.04)
+            for n in 1...60 {
+                let now = Double(n) / fps
+                let due = timing.schedule(source: now, now: now, mode: .interactive, jitter: 0.04)
+                guard due - last >= 0.799 / fps, due >= now else { throw ViewerError("Playback burst") }
+                last = due
+            }
+            guard abs(last - 60 / fps) < 0.001 else { throw ViewerError("Buffer never drained") }
+        }
+        var intervals = FrameIntervals()
+        for n in 0..<100 { intervals.record(Double(n) / 50) }
+        intervals.record(2.1)
+        guard let gaps = intervals.take(), abs(gaps.0 - 20) < 0.01, abs(gaps.1 - 120) < 0.01,
+              intervals.take() == nil else { throw ViewerError("Bad decoded frame spacing") }
+        var progress = AudioRelease(outputRestored: true)
+        guard progress.summary.contains("Stopping stream") else { throw ViewerError("Early release confirmation") }
+        progress.streamStopped = false
+        guard progress.summary.contains("Stream unconfirmed") else { throw ViewerError("Release error hidden") }
+
+        actor Counter {
+            var count = 0
+            func increment() { count += 1 }
+        }
+        let counter = Counter()
+        let checks = DiscoveryChecks(watchNetwork: false)
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<2 {
+                for key in Array(repeating: ["status", "direct"], count: 5).flatMap({ $0 }) + ["status", "direct", "tail"] {
+                    group.addTask {
+                        _ = await checks.value(key) {
+                            await counter.increment()
+                            return .service(.confirmed)
+                        }
+                    }
+                }
+            }
+        }
+        guard await counter.count == 3 else { throw ViewerError("Duplicate discovery requests") }
+        await checks.invalidate()
+        _ = await checks.value("tail") { await counter.increment(); return .service(.confirmed) }
+        guard await counter.count == 4 else { throw ViewerError("Stale discovery cache") }
+        print("Playback inheritance, legacy snapshots, stale edits, cleanup, verified aliases, idle health, 30/60 FPS, release and discovery (26 to 3) passed")
+    }
+
     @MainActor static func checkLibrary() throws {
         let suite = "test.viewer." + UUID().uuidString
         let store = UserDefaults(suiteName: suite)!
@@ -736,6 +874,7 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
             print("Local host HTTPS and same-device detection passed")
         }
         try checkLibrary()
+        try await checkReview()
         try checkVideoOptions()
         let session = Session()
         let destination = FoundComputer(name: "test", system: "", tail: nil, direct: nil, nearby: false)

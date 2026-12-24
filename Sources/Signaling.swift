@@ -14,7 +14,7 @@ final class Signaling: DisplayAPI {
     private let http: URLSession
     nonisolated var isLAN: Bool { base.scheme == "http" }
     private static let https = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
-    private static let discovery: URLSession = {
+    nonisolated private static let discovery: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.httpCookieStorage = nil
@@ -23,34 +23,41 @@ final class Signaling: DisplayAPI {
         return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
     }()
 
-    nonisolated static func identifiesTailRemote(_ data: Data, status: Int, direct: Bool) -> Bool {
+    enum Service: Sendable { case confirmed, needsEvidence, unavailable }
+
+    nonisolated static func service(_ data: Data, status: Int, direct: Bool) -> Service {
         struct Identity: Decodable {
             let service: String?
             let authRequired: Bool?
         }
-        guard let reply = try? JSONDecoder().decode(Identity.self, from: data) else { return false }
-        // A LAN-only Bonjour host requires pairing even for /api/device.
-        if direct && status == 401 { return reply.authRequired == true }
-        return status == 200 && reply.service == "tailremote"
+        guard let reply = try? JSONDecoder().decode(Identity.self, from: data) else { return .unavailable }
+        if direct && status == 401 && reply.authRequired == true && reply.service == nil { return .needsEvidence }
+        return (status == 200 || (direct && status == 401 && reply.authRequired == true))
+            && reply.service == "tailremote" ? .confirmed : .unavailable
     }
 
-    static func isListening(_ device: FoundComputer) async -> Bool {
+    nonisolated static func probe(_ device: FoundComputer) async -> Service {
         let base: URL
         if let tail = device.tail {
             base = tail.url
         } else if let lan = device.direct, LANAddress(lan.ip, port: lan.port) == lan {
             base = lan.url
-        } else { return false }
+        } else { return .unavailable }
         let request = URLRequest(url: base.appendingPathComponent("api/device"),
                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
         guard let (data, response) = try? await discovery.data(for: request),
-              let http = response as? HTTPURLResponse else { return false }
-        return identifiesTailRemote(data, status: http.statusCode, direct: device.tail == nil)
+              let http = response as? HTTPURLResponse else { return .unavailable }
+        return service(data, status: http.statusCode, direct: device.tail == nil)
+    }
+
+    // Called immediately before pairing or authentication. Do not use UI caches here.
+    nonisolated static func isListening(_ device: FoundComputer) async -> Bool {
+        await probe(device) != .unavailable
     }
 
     // Use the same short, uncached, credential-free checks as Discover. Status
     // also tells us the current direct listener when the LAN address changed.
-    static func discoveryStatus(_ endpoint: Endpoint) async -> Host? {
+    nonisolated static func discoveryStatus(_ endpoint: Endpoint) async -> Host? {
         let request = URLRequest(url: endpoint.url.appendingPathComponent("api/status"),
                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
         guard let (data, response) = try? await discovery.data(for: request),

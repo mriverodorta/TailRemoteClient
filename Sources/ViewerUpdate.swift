@@ -7,6 +7,9 @@ import CoreServices
 enum ViewerUpdate {
     static let installed = URL(fileURLWithPath: "/Applications/TailRemote Client.app", isDirectory: true)
 
+    static let checkArgument = "--check-viewer-build"
+    static let build = Bundle.main.object(forInfoDictionaryKey: "ViewerBuildTime") as? Int ?? 0
+
     static func verify(_ url: URL, using requirement: SecRequirement) throws -> Int {
         var code: SecStaticCode?
         let flags = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckNestedCode | kSecCSCheckAllArchitectures)
@@ -21,6 +24,13 @@ enum ViewerUpdate {
               info?["CFBundleExecutable"] as? String == "TailRemoteClient" else {
             throw ViewerError("Choose a signed TailRemote Client app.")
         }
+        if let minimum = info?["LSMinimumSystemVersion"] as? String {
+            let parts = minimum.split(separator: ".").compactMap { Int($0) } + [0, 0]
+            guard parts.count >= 3, ProcessInfo.processInfo.isOperatingSystemAtLeast(
+                .init(majorVersion: parts[0], minorVersion: parts[1], patchVersion: parts[2])) else {
+                throw ViewerError("This build needs macOS " + minimum + " or later.")
+            }
+        }
         return info?["ViewerBuildTime"] as? Int ?? 0
     }
 
@@ -28,6 +38,11 @@ enum ViewerUpdate {
         guard Bundle.main.bundleURL.standardizedFileURL == installed else {
             throw ViewerError("Open the copy in Applications to install updates.")
         }
+        try replace(candidate, at: installed, using: runningRule(), launch: checkLaunch)
+        LSRegisterURL(installed as CFURL, true)
+    }
+
+    private static func runningRule() throws -> SecRequirement {
         var running: SecCode?
         var source: SecStaticCode?
         var rule: SecRequirement?
@@ -36,19 +51,72 @@ enum ViewerUpdate {
               SecCodeCopyDesignatedRequirement(source, [], &rule) == errSecSuccess, let rule else {
             throw ViewerError("Cannot verify the running viewer.")
         }
-        let current = try verify(installed, using: rule)
+        return rule
+    }
+
+    static func recovery(_ installed: URL, build: Int) -> URL {
+        installed.deletingLastPathComponent()
+            .appendingPathComponent(".TailRemoteClient-Recovery-\(build)", isDirectory: true)
+    }
+
+    static func checkLaunch(_ url: URL, _ build: Int) -> Bool {
+        let probe = Process()
+        probe.executableURL = url.appendingPathComponent("Contents/MacOS/TailRemoteClient")
+        probe.arguments = [checkArgument, String(build)]
+        let finished = DispatchSemaphore(value: 0)
+        probe.terminationHandler = { _ in finished.signal() }
+        do { try probe.run() } catch { return false }
+        guard finished.wait(timeout: .now() + 10) == .success else {
+            if probe.isRunning { probe.terminate() }
+            return false
+        }
+        return probe.terminationReason == .exit && probe.terminationStatus == 0
+    }
+
+    // Remove only the previous verified bundle. Never delete unrelated files.
+    static func confirm(_ installed: URL, build: Int, using rule: SecRequirement) throws {
+        let folder = recovery(installed, build: build)
+        let backup = folder.appendingPathComponent(installed.lastPathComponent)
+        guard FileManager.default.fileExists(atPath: backup.path),
+              try folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false,
+              try verify(installed, using: rule) == build,
+              try verify(backup, using: rule) < build else { return }
+        try FileManager.default.removeItem(at: backup)
+        _ = rmdir(folder.path)
+    }
+
+    static func didLaunch() {
+        guard build > 0, Bundle.main.bundleURL.standardizedFileURL == installed else { return }
+        try? confirm(installed, build: build, using: runningRule())
+    }
+
+    static func replace(_ candidate: URL, at destination: URL, using rule: SecRequirement,
+                        launch: (URL, Int) -> Bool) throws {
+        let files = FileManager.default
+        let exists = files.fileExists(atPath: destination.path)
+        let current = exists ? try verify(destination, using: rule) : 0
         let newer = try verify(candidate, using: rule)
         guard newer > current else { throw ViewerError("Select a newer build of TailRemote Client.") }
-        let files = FileManager.default
-        let folder = installed.deletingLastPathComponent().appendingPathComponent(".TailRemoteClient-" + UUID().uuidString)
+        let folder = recovery(destination, build: newer)
         try files.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        defer { try? files.removeItem(at: folder) }
-        let copy = folder.appendingPathComponent(installed.lastPathComponent)
+        let copy = folder.appendingPathComponent(destination.lastPathComponent)
+        var keep = false
+        defer { if !keep { try? files.removeItem(at: folder) } }
         try files.copyItem(at: candidate, to: copy)
-        guard try verify(copy, using: rule) == newer, try verify(installed, using: rule) == current,
-              renamex_np(copy.path, installed.path, UInt32(RENAME_SWAP)) == 0 else {
+        guard try verify(copy, using: rule) == newer,
+              try !exists || verify(destination, using: rule) == current,
+              renamex_np(copy.path, destination.path, UInt32(exists ? RENAME_SWAP : RENAME_EXCL)) == 0 else {
             throw ViewerError("Cannot replace the installed viewer. Check Applications permissions.")
         }
-        LSRegisterURL(installed as CFURL, true)
+        keep = exists
+        guard launch(destination, newer) else {
+            guard (try? verify(destination, using: rule)) == newer,
+                  (!exists || (try? verify(copy, using: rule)) == current),
+                  renamex_np(destination.path, copy.path, UInt32(exists ? RENAME_SWAP : RENAME_EXCL)) == 0 else {
+                throw ViewerError("Cannot undo update. Check " + folder.path)
+            }
+            keep = false
+            throw ViewerError("The launch check failed. The update was undone.")
+        }
     }
 }

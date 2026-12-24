@@ -52,6 +52,8 @@ final class DesktopView: NSView {
         super.hitTest(point) == nil ? nil : self
     }
 
+    var usesMetal: Bool { renderer is RTCMTLNSVideoView }
+
     func presentationCounts() async -> (displayed: Int, dropped: Int)? {
         if #available(macOS 14.4, *), let display = video.layer as? AVSampleBufferDisplayLayer,
            let metrics = await display.sampleBufferRenderer.videoPerformanceMetrics {

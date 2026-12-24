@@ -55,9 +55,10 @@ struct Host: Decodable {
         let id: String
         var width, height: Int?
         var fps: Double?
+        var framesEncoded: Int?
     }
     let platform: String?
-    let sessions: [Connection]?
+    var sessions: [Connection]?
     let sameDevice, screenRecording, accessibility: Bool?
     let displays: [Display]
 

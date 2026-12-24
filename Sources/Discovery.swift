@@ -1,5 +1,66 @@
 import SwiftUI
 import Darwin
+import Network
+
+// Keep UI-only results separate from login, session liveness and audio leases.
+actor DiscoveryChecks {
+    static let shared = DiscoveryChecks()
+    private let monitor: NWPathMonitor?
+    init(watchNetwork: Bool = true) { monitor = watchNetwork ? NWPathMonitor() : nil }
+    deinit { monitor?.cancel() }
+    private var started = false
+    private var receivedInitialPath = false
+    private func pathUpdated() {
+        if receivedInitialPath { invalidate() }
+        receivedInitialPath = true
+    }
+    private var networks = [LocalSubnet]()
+    private var results = [String: (ContinuousClock.Instant, Task<Result, Never>)]()
+    enum Result: Sendable {
+        case status(Host?), service(Signaling.Service), directory(NetworkPeers)
+    }
+
+    func invalidate() {
+        for (_, task) in results.values { task.cancel() }
+        results.removeAll()
+    }
+
+    func value(_ key: String, load: @escaping @Sendable () async -> Result) async -> Result {
+        if !started, let monitor {
+            started = true
+            monitor.pathUpdateHandler = { [weak self] _ in Task { await self?.pathUpdated() } }
+            monitor.start(queue: DispatchQueue(label: "viewer.discovery.path"))
+        }
+        let current = LocalSubnet.current
+        if networks != current { invalidate(); networks = current }
+        let now = ContinuousClock.now
+        if let (expires, task) = results[key], expires > now { return await task.value }
+        if results.count >= 128 { results = results.filter { $0.value.0 > now } }
+        let task = Task { await load() }
+        results[key] = (now + .seconds(6), task)
+        return await task.value
+    }
+
+    func status(_ endpoint: Endpoint) async -> Host? {
+        let result = await value("status:" + endpoint.url.absoluteString) {
+            .status(await Signaling.discoveryStatus(endpoint))
+        }
+        guard case .status(let host) = result else { return nil }
+        return host
+    }
+
+    func service(_ device: FoundComputer) async -> Signaling.Service {
+        let result = await value("device:" + device.id) { .service(await Signaling.probe(device)) }
+        guard case .service(let service) = result else { return .unavailable }
+        return service
+    }
+
+    func directory() async -> NetworkPeers {
+        let result = await value("directory") { .directory(await NetworkPeers.read()) }
+        guard case .directory(let peers) = result else { return NetworkPeers() }
+        return peers
+    }
+}
 
 struct TailPeer: Decodable {
     let url: String
@@ -60,7 +121,7 @@ struct NetworkPeers {
 
     func listening(with local: [FoundComputer],
                    directRoute: @escaping @Sendable (Endpoint) async -> LANAddress? = { endpoint in
-                       guard let host = await Signaling.discoveryStatus(endpoint),
+                       guard let host = await DiscoveryChecks.shared.status(endpoint),
                              host.url.flatMap({ try? Endpoint($0) }) == endpoint else { return nil }
                        return LANAddress.preferred(for: host)
                    },
@@ -130,7 +191,7 @@ struct NetworkPeers {
         guard !reading, let active = browser else { return }
         reading = true
         loading = true
-        let value = await NetworkPeers.read()
+        let value = await DiscoveryChecks.shared.directory()
         reading = false
         guard !Task.isCancelled, browser === active else { return }
         peers = value
@@ -145,7 +206,12 @@ struct NetworkPeers {
         computers.removeAll { !candidates.contains($0.id) }
         loading = true
         verification = Task { [weak self, peers] in
-            let live = await peers.listening(with: nearby) { await Signaling.isListening($0) }
+            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+            let live = await peers.listening(with: nearby) { device in
+                let service = await DiscoveryChecks.shared.service(device)
+                // A local candidate comes from TailRemote Bonjour or verified HTTPS status.
+                return service == .confirmed || (service == .needsEvidence && device.direct != nil && device.nearby)
+            }
             guard !Task.isCancelled, let self else { return }
             self.computers = live
             self.loading = false
@@ -186,7 +252,7 @@ struct NetworkPeers {
             guard value.sin_family == AF_INET else { return nil }
             var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
             guard inet_ntop(AF_INET, &value.sin_addr, &buffer, socklen_t(INET_ADDRSTRLEN)) != nil else { return nil }
-            return String(cString: buffer)
+            return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
         }
         guard let address = addresses.compactMap({ LANAddress($0, port: sender.port, networks: networks) }).first else { return }
         // Dual-mode hosts advertise their HTTPS identity, NOT their direct port.

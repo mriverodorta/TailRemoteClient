@@ -2,6 +2,7 @@ import Foundation
 import CryptoKit
 import Darwin
 import CoreAudio
+import Network
 
 // The control link carries no audio or passcodes. Bind to the Tailscale IPv4
 // address and interface, with a single explicitly selected peer. Never open a
@@ -145,6 +146,43 @@ final class AudioLink: @unchecked Sendable {
               let packet = try? JSONDecoder().decode(AudioLease.self, from: Data(bytes.prefix(count))),
               abs(Date().timeIntervalSince1970 - packet.timestamp) < 5 else { return nil }
         return (packet, UInt16(bigEndian: source.sin_port))
+    }
+
+    // Read only when datagrams arrive. The source retains the socket until
+    // cancellation completes, so descriptor reuse cannot reach another link.
+    func packets() -> AsyncStream<(AudioLease, UInt16)> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(16)) { continuation in
+            let reader = DispatchSource.makeReadSource(fileDescriptor: fd,
+                queue: DispatchQueue(label: "viewer.audio.listener"))
+            reader.setEventHandler { [self] in
+                if let packet = receive() { continuation.yield(packet) }
+            }
+            reader.setCancelHandler { [self] in
+                withExtendedLifetime(self) { continuation.finish() }
+            }
+            let monitor = NWPathMonitor()
+            let initial = interfaceIndex()
+            monitor.pathUpdateHandler = { [weak self] _ in
+                if self?.interfaceIndex() != initial { continuation.finish() }
+            }
+            continuation.onTermination = { _ in
+                monitor.cancel()
+                reader.cancel()
+            }
+            reader.resume()
+            monitor.start(queue: DispatchQueue(label: "viewer.audio.route"))
+        }
+    }
+
+    private func interfaceIndex() -> UInt32? {
+        var local = sockaddr_in()
+        var size = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let result = withUnsafeMutablePointer(to: &local) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getsockname(fd, $0, &size)
+            }
+        }
+        return result == 0 ? Self.interface(local.sin_addr) : nil
     }
 
     func claim(_ session: String, probe: Bool = false, grab: Bool = true) async -> Bool {
@@ -304,11 +342,9 @@ final class AudioRecovery {
                     continue
                 }
                 var requests = AudioRequests()
-                while !Task.isCancelled {
-                    guard let (request, port) = link.receive() else {
-                        try? await Task.sleep(for: .milliseconds(120))
-                        continue
-                    }
+                guard !Task.isCancelled else { return }
+                for await (request, port) in link.packets() {
+                    guard !Task.isCancelled else { return }
                     switch requests.action(for: request) {
                     case .ignore: continue
                     case .acknowledge:
@@ -339,6 +375,10 @@ final class AudioRecovery {
                         release()
                     }
                     link.send(request, port: port)
+                }
+                if !Task.isCancelled {
+                    release()
+                    try? await Task.sleep(for: .seconds(1))
                 }
             }
         }

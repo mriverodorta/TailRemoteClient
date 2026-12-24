@@ -31,6 +31,41 @@ struct LibraryOrder: Codable, Equatable {
     }
 }
 
+enum ComputerLibrary {
+    private static let highWater = "viewer.library.highWater"
+
+    @MainActor static func reserveID(_ list: [Computer], store: UserDefaults = .standard) throws -> Int {
+        let last = max(store.integer(forKey: highWater), list.map(\.id).max() ?? 0)
+        guard last < 9_007_199_254_740_991 else { throw ViewerError("No computer IDs available.") }
+        store.set(last + 1, forKey: highWater)
+        return last + 1
+    }
+
+    static func validate(_ original: Computer, in list: [Computer]) throws {
+        guard list.contains(original) else {
+            throw ViewerError("Another window changed or removed this computer. Copy your edits, then reopen it.")
+        }
+    }
+
+    static func lastAlias(_ original: Computer, in list: [Computer]) -> Bool {
+        guard let id = original.pairingDestination else { return false }
+        return !list.contains { $0.id != original.id && $0.pairingDestination == id }
+    }
+
+    @MainActor static func removing(_ original: Computer, from list: [Computer], clear: Bool,
+                                    store: UserDefaults = .standard) throws -> [Computer] {
+        try validate(original, in: list)
+        // Preserve the high-water mark even when deleting the last legacy record.
+        store.set(max(original.id, store.integer(forKey: highWater)), forKey: highWater)
+        if clear, lastAlias(original, in: list), let id = original.pairingDestination {
+            for key in [ViewerOptions.key(id), WakeTarget.key(id), AudioPreference.key(id)] {
+                store.removeObject(forKey: key)
+            }
+        }
+        return list.filter { $0.id != original.id }
+    }
+}
+
 @MainActor final class ViewerSessions {
     static let shared = ViewerSessions()
     private var pending = [UUID: Computer]()
@@ -44,7 +79,7 @@ struct LibraryOrder: Codable, Equatable {
     func add(_ session: Session) { sessions.add(session) }
     func busy(_ id: String, except owner: Session) -> Bool {
         sessions.allObjects.contains {
-            guard $0 !== owner, $0.target?.id == id else { return false }
+            guard $0 !== owner, $0.target?.id == id || $0.reservations.contains(id) else { return false }
             switch $0.phase {
             case .idle, .failed: return false
             default: return true

@@ -1,5 +1,42 @@
 import Foundation
 
+struct FrameIntervals {
+    private var previous: Double?
+    private var gaps = [Double]()
+    mutating func record(_ time: Double) {
+        defer { previous = time }
+        guard let previous, time > previous, gaps.count < 240 else { return }
+        gaps.append((time - previous) * 1000)
+    }
+    mutating func take() -> (Double, Double)? {
+        guard !gaps.isEmpty else { return nil }
+        gaps.sort()
+        defer { gaps.removeAll(keepingCapacity: true) }
+        return (gaps[(95 * gaps.count - 1) / 100], gaps[gaps.count - 1])
+    }
+}
+
+// Sparse desktops can stop sending video. Require repeated independent
+// failures before suspending input on a completely quiet video channel.
+struct StreamHealth {
+    private var misses = 0
+    private var encoded: Int?
+    mutating func check(_ host: Host?, session: String) -> Bool {
+        guard let host else { misses += 1; return misses >= 2 }
+        guard let sessions = host.sessions else { misses = 0; return false }
+        guard let stream = sessions.first(where: { $0.id == session }) else {
+            misses += 1
+            return misses >= 2
+        }
+        misses = 0
+        defer { encoded = stream.framesEncoded }
+        // A live encoder advancing while video packets and decoded frames
+        // both stand still distinguishes a broken media path from idle.
+        guard let encoded, let current = stream.framesEncoded else { return false }
+        return current > encoded
+    }
+}
+
 // WebRTC reports cumulative per-stream counters. Compare adjacent samples
 // so startup, earlier resolutions and old sessions don't skew the readout.
 struct VideoSample {
@@ -21,6 +58,8 @@ struct VideoSample {
     var displayed: Int?
     var rendererDrops: Int?
     var queuedDelay: Double?
+    var p95Gap, maxGap: Double?
+    var metal = false
 
     func performance(since previous: VideoSample?) -> VideoPerformance {
         guard let previous, stream == previous.stream, frames >= previous.frames,
@@ -43,6 +82,9 @@ struct VideoSample {
             let bytes = Double(receivedBytes - rx) + Double(sentBytes - tx)
             result.mbps = bytes * 8 / (timestamp - previous.timestamp) / 1_000_000
         }
+        result.p95Gap = p95Gap
+        result.maxGap = maxGap
+        result.metal = metal
         result.codec = codec
         result.mediaRoute = mediaRoute
         result.jitterMS = jitter.map { $0 * 1000 }
@@ -69,6 +111,8 @@ struct VideoPerformance: Equatable {
     var rttMS: Double?
     var mbps: Double?
     var codec, mediaRoute: String?
+    var p95Gap, maxGap: Double?
+    var metal = false
     var jitterMS, delayMS, loss, displayedFPS: Double?
     var dropped, freezes, rendererDrops: Int?
 

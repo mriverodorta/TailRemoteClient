@@ -2,6 +2,15 @@ import Foundation
 import VideoToolbox
 import WebRTC
 
+// VideoToolbox may call its output handler on another thread. Transfer the
+// retained image back to the serial decoder before invoking WebRTC.
+private final class DecodedImage: @unchecked Sendable {
+    private let lock = NSLock()
+    private var image: CVImageBuffer?
+    func set(_ value: CVImageBuffer) { lock.withLock { image = value } }
+    func take() -> CVImageBuffer? { lock.withLock { defer { image = nil }; return image } }
+}
+
 // WebRTC assembles H.265 RTP packets into Annex B access units. VideoToolbox
 // takes length-prefixed NAL units and a separate VPS/SPS/PPS configuration.
 struct HEVCAccessUnit {
@@ -124,17 +133,16 @@ final class HEVCDecoder: NSObject, RTCVideoDecoder {
         let timestamp = encoded.timeStamp
         let rotation = encoded.rotation
         // With no asynchronous or temporal processing flag, VT calls the handler before return.
-        var success = false
+        let decoded = DecodedImage()
         let result = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [],
                                                        infoFlagsOut: nil) { status, _, image, _, _ in
-            guard status == noErr, let image else { return }
-            let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: image), rotation: rotation,
-                                      timeStampNs: Int64(timestamp) * 1_000_000_000 / 90_000)
-            frame.timeStamp = Int32(bitPattern: timestamp)
-            callback(frame)
-            success = true
+            if status == noErr, let image { decoded.set(image) }
         }
-        if result != noErr || !success { reset(); return -1 }
+        guard result == noErr, let image = decoded.take() else { reset(); return -1 }
+        let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: image), rotation: rotation,
+                                  timeStampNs: Int64(timestamp) * 1_000_000_000 / 90_000)
+        frame.timeStamp = Int32(bitPattern: timestamp)
+        callback(frame)
         return 0
     }
 }

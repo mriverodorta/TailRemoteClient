@@ -15,8 +15,23 @@ struct AudioPreference: Codable, Equatable {
     }
 
     static func key(_ device: FoundComputer) -> String {
-        let digest = SHA256.hash(data: Data(device.id.utf8))
+        key(device.id)
+    }
+
+    static func key(_ id: String) -> String {
+        let digest = SHA256.hash(data: Data(id.utf8))
         return "viewer.audio." + Data(digest).base64EncodedString()
+    }
+}
+
+struct AudioRelease {
+    var outputRestored: Bool?
+    var streamStopped: Bool?
+
+    var summary: String {
+        let output = outputRestored.map { $0 ? "Output restored" : "Output unconfirmed" } ?? "Restoring output"
+        let stream = streamStopped.map { $0 ? "Stream stopped" : "Stream unconfirmed" } ?? "Stopping stream"
+        return output + " · " + stream
     }
 }
 
@@ -28,6 +43,7 @@ struct AudioPreference: Codable, Equatable {
     @Published private(set) var checking = false
     var canToggle: Bool { !checking && (!supportsGrab || settings.grab) }
     private var negotiation: Task<Void, Error>?
+    private var progress: AudioRelease?
     private var releaseCheck: Task<Void, Never>?
     private var verification: Task<Void, Never>?
     private var probe: Task<Void, Never>?
@@ -115,7 +131,7 @@ struct AudioPreference: Codable, Equatable {
 
     private func stopTransmission(_ rtc: Receiver, api: Signaling) {
         let first = enqueue(false, rtc: rtc, api: api)
-        status = "Stopping audio stream"
+        status = progress?.summary ?? "Stopping audio stream"
         verification = Task { [weak self] in
             var problem = "Audio stop request failed"
             for attempt in 0..<3 {
@@ -135,7 +151,9 @@ struct AudioPreference: Codable, Equatable {
                         let after = await rtc.audioStats()
                         try Task.checkCancellation()
                         if after.packets <= before.packets {
-                            status = "Audio stream stopped"
+                            progress?.streamStopped = true
+                            status = progress?.summary ?? "Audio stream stopped"
+                            if progress?.outputRestored == true { notice?(status) }
                             return
                         }
                         before = after
@@ -147,12 +165,14 @@ struct AudioPreference: Codable, Equatable {
                 }
             }
             guard !Task.isCancelled else { return }
-            self?.status = "Audio transmission unconfirmed · " + problem
+            self?.progress?.streamStopped = false
+            self?.status = self?.progress?.summary ?? ("Audio transmission unconfirmed · " + problem)
             self?.notice?("Couldn’t confirm audio stopped. Reconnect to stop the stream.")
         }
     }
 
     private func release(stopStream: Bool = true, reportSuccess: Bool = true) {
+        progress = nil
         let started = task != nil
         verification?.cancel()
         verification = nil
@@ -165,11 +185,15 @@ struct AudioPreference: Codable, Equatable {
             let packet = AudioLease(sessionID: session, grab: false)
             link.send(packet)
             if stopStream {
+                progress = AudioRelease()
                 releaseCheck = Task { [weak self] in
                     let confirmed = await link.confirm(packet)
-                    guard !Task.isCancelled, reportSuccess || !confirmed else { return }
-                    self?.notice?(confirmed ? "Audio released · Previous mute setting restored" :
-                                  "Remote output unconfirmed · Check the remote Mac")
+                    guard !Task.isCancelled, let self else { return }
+                    progress?.outputRestored = confirmed
+                    if let progress {
+                        status = progress.summary
+                        if !confirmed || (reportSuccess && progress.streamStopped != nil) { notice?(status) }
+                    }
                 }
             } else {
                 for _ in 0..<2 { link.send(packet) }
@@ -211,6 +235,7 @@ struct AudioPreference: Codable, Equatable {
         verification?.cancel()
         verification = nil
         releaseCheck?.cancel()
+        progress = nil
         let start = enqueue(true, rtc: rtc, api: api)
         status = "Connecting audio"
         task = Task { [weak self, session, endpoint] in

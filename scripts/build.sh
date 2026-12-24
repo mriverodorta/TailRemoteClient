@@ -39,7 +39,7 @@ done
 swiftc "${common[@]}" "${rtc[@]}" "${sources[@]}" Tests/{DiscoveryTests,DisplayTests,Loopback}.swift -o "$work/loop"
 "$work/loop" "$@" 2>"$work/rtc.log"
 if $test_only; then
-    swiftc "${common[@]}" -F "$fw" -typecheck Sources/*.swift
+    swiftc "${common[@]}" -swift-version 6 -warnings-as-errors -F "$fw" -whole-module-optimization -emit-sil Sources/*.swift -o /dev/null
     exit 0
 fi
 app="$work/TailRemoteClient.app"
@@ -49,7 +49,7 @@ plutil -insert ViewerBuildTime -integer "$(date +%s)" "$app/Contents/Info.plist"
 swiftc "${common[@]}" Sources/Artwork.swift scripts/Icon.swift -o "$work/icon"
 "$work/icon" "$work/AppIcon.iconset"
 iconutil -c icns "$work/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"
-swiftc "${common[@]}" -Osize -whole-module-optimization -Xlinker -dead_strip -F "$fw" -framework WebRTC \
+swiftc "${common[@]}" -swift-version 6 -warnings-as-errors -Osize -whole-module-optimization -Xlinker -dead_strip -F "$fw" -framework WebRTC \
     -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' Sources/*.swift -o "$app/Contents/MacOS/TailRemoteClient"
 embedded="$app/Contents/Frameworks/WebRTC.framework"
 ditto "$fw/WebRTC.framework" "$embedded"
@@ -85,4 +85,5 @@ mkdir -p .build
 rm -rf .build/TailRemoteClient.app
 mv "$app" .build/
 echo "Built .build/TailRemoteClient.app"
-swift -module-cache-path "${VIEWER_MODULE_CACHE:-$work/modules}" scripts/Install.swift "$installed" "$requirement"
+swiftc "${common[@]}" Sources/{Protocol,ViewerUpdate}.swift scripts/Install.swift -o "$work/install"
+"$work/install" "$installed" "$requirement"
