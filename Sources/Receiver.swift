@@ -220,6 +220,7 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
             let media = address.flatMap { MediaPath.classify($0) }
             let render = renderMeter.snapshot
             let gaps = meter.takeIntervals()
+            let scheduled = renderMeter.takeIntervals()
             return VideoSample(stream: id, timestamp: stat.timestamp_us / 1_000_000,
                                frames: frames.intValue,
                                decodeSeconds: (stat.values["totalDecodeTime"] as? NSNumber)?.doubleValue,
@@ -234,7 +235,8 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
                                dropped: (stat.values["framesDropped"] as? NSNumber)?.intValue,
                                freezes: (stat.values["freezeCount"] as? NSNumber)?.intValue,
                                rendererDrops: render.skips, queuedDelay: render.delay,
-                               p95Gap: gaps?.0, maxGap: gaps?.1)
+                               p95Gap: gaps?.0, maxGap: gaps?.1,
+                               scheduledP95: scheduled?.0, scheduledMax: scheduled?.1)
         }
         return nil
     }

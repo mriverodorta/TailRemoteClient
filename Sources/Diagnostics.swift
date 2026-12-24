@@ -85,6 +85,9 @@ struct Diagnostics: View {
                 row("Delivery gap · p95 / max", data.p95Gap.flatMap { p95 in
                     data.maxGap.map { String(format: "%.1f / %.1f ms", p95, $0) }
                 })
+                row("Scheduled gap · p95 / max", data.scheduledP95.flatMap { p95 in
+                    data.scheduledMax.map { String(format: "%.1f / %.1f ms", p95, $0) }
+                })
                 row("Host average", readout.serverFPS.map { String(format: "%.1f FPS", $0) })
                 row("Decoded", data.fpsLabel)
                 row("Displayed", data.displayedFPS.map { String(format: "%.0f FPS", $0) })
@@ -94,7 +97,7 @@ struct Diagnostics: View {
                 row("Jitter", data.jitterMS.map { String(format: "%.1f ms", $0) })
                 row("Packet loss", data.loss.map { String(format: "%.2f%%", $0) })
                 row("Stream / renderer drops", "\(data.dropped.map(String.init) ?? "—") / \(data.rendererDrops.map(String.init) ?? "—")")
-                row("Freezes", data.freezes.map(String.init))
+                row("WebRTC freezes", data.freezes.map(String.init))
                 row("Bandwidth", data.bandwidthLabel)
                 row("Audio", playback.status.isEmpty ? "Off" : playback.status)
             }.font(.callout)

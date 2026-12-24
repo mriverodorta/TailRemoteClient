@@ -76,6 +76,7 @@ struct VideoSample {
     var rendererDrops: Int?
     var queuedDelay: Double?
     var p95Gap, maxGap: Double?
+    var scheduledP95, scheduledMax: Double?
     var metal = false
 
     func performance(since previous: VideoSample?) -> VideoPerformance {
@@ -101,6 +102,10 @@ struct VideoSample {
         }
         result.p95Gap = p95Gap
         result.maxGap = maxGap
+        if !metal {
+            result.scheduledP95 = scheduledP95
+            result.scheduledMax = scheduledMax
+        }
         result.metal = metal
         result.codec = codec
         result.mediaRoute = mediaRoute
@@ -130,6 +135,7 @@ struct VideoPerformance: Equatable {
     var mbps: Double?
     var codec, mediaRoute: String?
     var p95Gap, maxGap: Double?
+    var scheduledP95, scheduledMax: Double?
     var metal = false
     var jitterMS, delayMS, loss, displayedFPS: Double?
     var dropped, freezes, rendererDrops: Int?

@@ -99,6 +99,42 @@ private actor ProbeCount {
             }
         }
     }
+    // Reproduce periodic network pauses with catch-up bursts. The reported
+    // packet jitter stays low, as observed during real 60 FPS playback.
+    for fps in [30, 60] {
+        for mode in PlaybackMode.allCases {
+            var pacing = FramePacing()
+            var arrival = 0.0, due = 0.0, worst = 0.0
+            let cap: Double = mode == .smooth ? 0.115 : mode == .balanced ? 0.050 : 0
+            for i in 0..<(fps * 15) {
+                let source = Double(i) / Double(fps)
+                let pause = i < fps * 6 && i % (fps / 2) == 0 && i > 0
+                arrival = max(arrival + 0.006, source + (pause ? 0.085 : 0))
+                let next = pacing.schedule(source: source, now: arrival, mode: mode, jitter: 0.006)
+                guard next >= arrival, next >= due, next - arrival <= cap + 0.00001 else {
+                    throw ViewerError("Invalid presentation deadline during burst")
+                }
+                if i > 2 * fps && i < 6 * fps { worst = max(worst, next - due) }
+                due = next
+            }
+            let period = 1 / Double(fps)
+            guard mode == .interactive || worst < period + (mode == .smooth ? 0.006 : 0.045),
+                  due - arrival < (mode == .smooth ? 0.035 : 0.003) else {
+                throw ViewerError("Failed to absorb repeating gaps or return to low latency")
+            }
+            let restarted = pacing.schedule(source: 0, now: 17, mode: mode, jitter: 0)
+            guard abs(restarted - 17 - (mode == .smooth ? 0.033 : 0)) < 0.00001 else {
+                throw ViewerError("Retained old delay after idle or restart")
+            }
+        }
+    }
+    let render = RenderMeter()
+    render.configure(mode: .smooth, jitter: 0)
+    _ = render.schedule(source: 0, now: 0)
+    _ = render.schedule(source: 0.016, now: 0.003)
+    guard let gaps = render.takeIntervals(), abs(gaps.1 - 16) <= 1.01,
+          render.takeIntervals() == nil else { throw ViewerError("Wrong scheduled frame gaps") }
+    print("Adaptive 30/60 FPS burst recovery, bounded delay, idle reset and scheduled gap checks passed")
     let sample = VideoSample(stream: "a", timestamp: 0, frames: 0, decodeSeconds: nil, displayed: 0)
     var next = VideoSample(stream: "a", timestamp: 1, frames: 60, decodeSeconds: 0.1, displayed: 0)
     var health = PresentationHealth()

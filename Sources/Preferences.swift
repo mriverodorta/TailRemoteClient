@@ -6,8 +6,8 @@ enum PlaybackMode: String, CaseIterable, Codable {
     var detail: String {
         switch self {
         case .interactive: return "Show each frame immediately for fast input."
-        case .balanced: return "Allow a short delay when network timing varies."
-        case .smooth: return "Buffer more frames for video playback. Input can feel slower."
+        case .balanced: return "Buffer up to 50 ms during uneven frame delivery."
+        case .smooth: return "Buffer up to 115 ms for video playback. Input can feel slower."
         }
     }
 }
