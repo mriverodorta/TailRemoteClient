@@ -21,7 +21,7 @@ During a remote session, click the green window button, use the viewer's full-sc
 
 ### Computer library and Settings
 
-Choose **File → New Window** to connect to a second computer. Each viewer owns its connection, keyboard state, preferences and playback. The client blocks duplicate connections to the same destination. Use the sidebar context menu to open a computer in another window or add a favorite. Favorites appear first, followed by the five most recently connected saved computers. Quick Connect does not add addresses to recent history. **Settings → General** clears recent history and enables menu bar access.
+Choose **File → New TailRemote Client Window** or press **Command-N** in the computer library to connect to a second computer. Use **Shift-Command-N** to add a computer. Each viewer owns its connection, keyboard state, preferences and playback. The client blocks duplicate connections to the same destination. Use the sidebar context menu to open a computer in another window or add a favorite. Favorites appear first, followed by the five most recently connected saved computers. Quick Connect does not add addresses to recent history. **Settings → General** clears recent history and enables menu bar access.
 
 **Settings** controls defaults for new sessions. Select a saved computer and click **Settings** to override them. **Use Defaults** removes its override. Entries with the same endpoint share playback, pairing and connection preferences. **Input** offers alternative capture and full-screen shortcuts. Turning off automatic pointer entry still permits click-to-resume. **Privacy** controls text and link transfers in each direction independently. **Manage Trusted Networks** lists encrypted pairings and lets you forget a single pairing.
 

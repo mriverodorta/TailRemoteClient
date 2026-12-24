@@ -328,7 +328,7 @@ struct ViewerWindow: View {
                 edit = true
             } label: {
                 Label("Add Computer", systemImage: "plus.circle").frame(maxWidth: .infinity, alignment: .leading)
-            }.buttonStyle(.plain).padding(8).keyboardShortcut("n", modifiers: .command)
+            }.buttonStyle(.plain).padding(8).keyboardShortcut("n", modifiers: [.command, .shift])
             SettingsLink { Label("Settings", systemImage: "gearshape").frame(maxWidth: .infinity, alignment: .leading) }
                 .buttonStyle(.plain).padding(8)
             Button { windowSettings = true } label: {
