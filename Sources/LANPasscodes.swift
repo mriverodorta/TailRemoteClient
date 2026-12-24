@@ -6,8 +6,13 @@ import Darwin
 // Each pairing gets a new Secure Enclave key. The serialized key is a
 // device-wrapped handle, never the raw private key or a symmetric key.
 struct LANPasscodes: Sendable {
+    #if PUBLIC_RELEASE
+    private static let namespace = ViewerUpdate.identifier
+    #else
+    private static let namespace = "local.tailremoteclient.viewer"
+    #endif
     static let local = LANPasscodes(directory: URL.applicationSupportDirectory
-        .appending(path: "local.tailremoteclient.viewer/LAN Pairings", directoryHint: .isDirectory))
+        .appending(path: namespace + "/LAN Pairings", directoryHint: .isDirectory))
     let directory: URL
     private var files: FileManager { .default }
 
@@ -31,7 +36,7 @@ struct LANPasscodes: Sendable {
     }
 
     private func info(_ pair: LANPair) -> Data {
-        Data(("local.tailremoteclient.viewer.lan.v1|" + pair.id).utf8)
+        Data((Self.namespace + ".lan.v1|" + pair.id).utf8)
     }
 
     private func context() -> LAContext {

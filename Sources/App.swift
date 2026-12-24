@@ -59,6 +59,11 @@ struct TailRemoteClient: App {
         .commands {
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { UpdateCenter.shared.present(manual: true) }
+                Divider()
+                Link("Source Code", destination: GitHubRelease.source)
+                if let license = Bundle.main.url(forResource: "LICENSE", withExtension: "txt") {
+                    Button("License (AGPLv3)") { NSWorkspace.shared.open(license) }
+                }
             }
         }
         Settings { ViewerSettings(windows: windows) }

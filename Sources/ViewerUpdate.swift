@@ -5,7 +5,20 @@ import CoreServices
 // Use the running viewer's designated requirement, never a
 // certificate or an installer supplied by the update itself.
 enum ViewerUpdate {
-    static let installed = URL(fileURLWithPath: "/Applications/TailRemote Client.app", isDirectory: true)
+    #if PUBLIC_RELEASE
+    static let identifier = "com.mriverodorta.TailRemoteClient"
+    #else
+    static let identifier = "local.tailremoteclient.viewer"
+    #endif
+    static let installed: URL = {
+        let app = "TailRemote Client.app"
+        #if PUBLIC_RELEASE
+        let userCopy = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Applications", isDirectory: true).appendingPathComponent(app, isDirectory: true)
+        if Bundle.main.bundleURL.standardizedFileURL == userCopy { return userCopy }
+        #endif
+        return URL(fileURLWithPath: "/Applications", isDirectory: true).appendingPathComponent(app, isDirectory: true)
+    }()
 
     static let checkArgument = "--check-viewer-build"
     static let build = Bundle.main.object(forInfoDictionaryKey: "ViewerBuildTime") as? Int ?? 0
@@ -20,7 +33,7 @@ enum ViewerUpdate {
         }
         let data = try Data(contentsOf: url.appendingPathComponent("Contents/Info.plist"))
         let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
-        guard info?["CFBundleIdentifier"] as? String == "local.tailremoteclient.viewer",
+        guard info?["CFBundleIdentifier"] as? String == identifier,
               info?["CFBundleExecutable"] as? String == "TailRemoteClient" else {
             throw ViewerError("Choose a signed TailRemote Client app.")
         }

@@ -238,5 +238,21 @@ private func checkReleaseFeed() throws {
     for value in ["1", "1..0", "1.0.0-beta", "1.0.0/../", "-1.0.0", "1.2.03", "v1.0.0", "1.0.0.2"] {
         guard ReleaseVersion(value) == nil else { throw ViewerError("Invalid release version accepted") }
     }
+    func candidate(_ name: String, draft: Bool = false, preview: Bool = true) -> [String: Any] {
+        ["tag_name": "v" + name, "draft": draft, "prerelease": preview,
+         "assets": [["state": "uploaded", "browser_download_url": GitHubRelease.location(name),
+                     "size": 3, "digest": "sha256:" + release.digest]]]
+    }
+    let offers = [candidate("1.0.0-rc.10"), candidate("1.0.0-rc.2"), candidate("1.0.1-rc.11"),
+                  candidate("1.0.0-rc.12", draft: true), candidate("1.0.0-rc.20", preview: false),
+                  candidate("1.0.0"), candidate("1.0.0-beta")]
+    let feed = try JSONSerialization.data(withJSONObject: offers)
+    let final = try JSONSerialization.data(withJSONObject: offers + [candidate("1.0.0", preview: false)])
+    guard try GitHubRelease.parse(feed, current: "1.0.0-rc.1")?.version == "1.0.0-rc.10",
+          try GitHubRelease.parse(feed, current: "1.0.0-rc.10") == nil,
+          try GitHubRelease.parse(final, current: "1.0.0-rc.10")?.version == "1.0.0",
+          ReleaseVersion("1.0.0-rc.0") == nil, ReleaseVersion("1.0.0-rc.01") == nil,
+          ReleaseVersion("1.0.0-rc.1-rc.2") == nil else { throw ViewerError("Candidate update selection failed") }
+    print("Candidate ordering, separate channels and transition to stable passed")
     print("Stable release ordering, draft exclusion, asset origin, size and checksum checks passed")
 }

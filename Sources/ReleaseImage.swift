@@ -64,7 +64,7 @@ final class ReleaseImage: Sendable {
     private static func version(at url: URL) throws -> String {
         let data = try Data(contentsOf: url.appendingPathComponent("Contents/Info.plist"))
         let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
-        let value = info?["CFBundleShortVersionString"] as? String ?? ""
+        let value = info?["ViewerReleaseVersion"] as? String ?? info?["CFBundleShortVersionString"] as? String ?? ""
         return value == "0.1" ? "0.1.0" : value
     }
 
@@ -80,7 +80,7 @@ final class ReleaseImage: Sendable {
             else { throw ViewerError("The update signature is missing or invalid.") }
             return SecCertificateCopyData(leaf) as Data
         }
-        guard try signer(installed, "local.tailremoteclient.viewer") == signer(image, "local.tailremoteclient.viewer.release")
+        guard try signer(installed, ViewerUpdate.identifier) == signer(image, ViewerUpdate.identifier + ".release")
         else { throw ViewerError("This release uses another signing identity. If you built from source, rebuild locally.") }
     }
 

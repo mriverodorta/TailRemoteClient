@@ -3,22 +3,40 @@ import CryptoKit
 
 struct ReleaseVersion: Comparable, Sendable {
     let numbers: [Int]
+    let candidate: Int?
     init?(_ text: String) {
-        let fields = text.split(separator: ".", omittingEmptySubsequences: false)
+        let pieces = text.components(separatedBy: "-rc.")
+        guard pieces.count <= 2 else { return nil }
+        if pieces.count == 2 {
+            guard let n = Int(pieces[1]), n > 0, String(n) == pieces[1] else { return nil }
+            candidate = n
+        } else { candidate = nil }
+        let fields = pieces[0].split(separator: ".", omittingEmptySubsequences: false)
         let values = fields.compactMap { Int($0) }
         guard fields.count == 3, values.count == 3, values.allSatisfy({ $0 >= 0 }),
-              values.map(String.init).joined(separator: ".") == text else { return nil }
+              values.map(String.init).joined(separator: ".") == pieces[0] else { return nil }
         numbers = values
     }
     static func < (lhs: Self, rhs: Self) -> Bool {
-        lhs.numbers.lexicographicallyPrecedes(rhs.numbers)
+        if lhs.numbers != rhs.numbers { return lhs.numbers.lexicographicallyPrecedes(rhs.numbers) }
+        guard let left = lhs.candidate else { return false }
+        return rhs.candidate.map { left < $0 } ?? true
     }
 }
 
 struct GitHubRelease: Sendable {
     static let repository = "mriverodorta/TailRemoteClient"
     static let latest = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
-    static let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    static let candidates = URL(string: "https://api.github.com/repos/\(repository)/releases?per_page=30")!
+    static let installed = Bundle.main.object(forInfoDictionaryKey: "ViewerReleaseVersion") as? String
+        ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    static var source: URL {
+        #if PUBLIC_RELEASE
+        return URL(string: "https://github.com/\(repository)/tree/v\(installed)")!
+        #else
+        return URL(string: "https://github.com/\(repository)")!
+        #endif
+    }
     let version: String
     let notes: String
     let size: Int
@@ -44,12 +62,31 @@ struct GitHubRelease: Sendable {
     }
 
     static func parse(_ data: Data, current: String) throws -> Self? {
-        let response = try JSONDecoder().decode(Response.self, from: data)
+        guard let local = ReleaseVersion(current) else { throw ViewerError("Unrecognized installed version.") }
+        let decoder = JSONDecoder()
+        if local.candidate != nil {
+            // Candidates follow only their own release train through its final release.
+            let results = try decoder.decode([Response].self, from: data)
+            let offers = results.compactMap { response -> (ReleaseVersion, Response)? in
+                guard !response.draft, response.tag_name.hasPrefix("v"),
+                      let remote = ReleaseVersion(String(response.tag_name.dropFirst())),
+                      remote.numbers == local.numbers, response.prerelease == (remote.candidate != nil),
+                      remote > local else { return nil }
+                return (remote, response)
+            }
+            guard let newest = offers.max(by: { $0.0 < $1.0 }) else { return nil }
+            return try validated(newest.1)
+        }
+        let response = try decoder.decode(Response.self, from: data)
         guard !response.draft, !response.prerelease else { return nil }
-        let text = String(response.tag_name.dropFirst())
-        guard response.tag_name.hasPrefix("v"), let remote = ReleaseVersion(text),
-              let local = ReleaseVersion(current) else { throw ViewerError("Unrecognized release version.") }
+        guard response.tag_name.hasPrefix("v"), let remote = ReleaseVersion(String(response.tag_name.dropFirst())),
+              remote.candidate == nil else { throw ViewerError("Unrecognized release version.") }
         guard remote > local else { return nil }
+        return try validated(response)
+    }
+
+    private static func validated(_ response: Response) throws -> Self {
+        let text = String(response.tag_name.dropFirst())
         let matches = response.assets.filter { $0.browser_download_url == location(text) && $0.state == "uploaded" }
         guard matches.count == 1, let asset = matches.first, (1...64*1024*1024).contains(asset.size),
               let digest = asset.digest, digest.count == 71, digest.hasPrefix("sha256:"),
@@ -61,7 +98,8 @@ struct GitHubRelease: Sendable {
     }
 
     static func check() async throws -> Self? {
-        let (data, status) = try await ReleaseRequest.fetch(latest, limit: 512 * 1024)
+        let testing = ReleaseVersion(installed)?.candidate != nil
+        let (data, status) = try await ReleaseRequest.fetch(testing ? candidates : latest, limit: 2 * 1024 * 1024)
         if status == 404 { throw ViewerError("No public release is available on GitHub yet.") }
         guard status == 200 else { throw ViewerError("GitHub could not check for updates (HTTP \(status)). Try again later.") }
         return try parse(data, current: installed)

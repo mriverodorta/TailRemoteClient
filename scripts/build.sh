@@ -2,9 +2,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 test_only=false
+release=""
+identifier=local.tailremoteclient.viewer
+flags=()
 if [[ "${1:-}" == "--test-only" ]]; then
     test_only=true
     shift
+elif [[ "${1:-}" == "--release" ]]; then
+    release=${2:?Specify a release version}
+    [[ "$release" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]] || exit 2
+    identifier=com.mriverodorta.TailRemoteClient
+    flags=(-D PUBLIC_RELEASE)
+    signer=$(scripts/release-signing.sh)
+    shift 2
 else
     signer=$(scripts/local-signing.sh)
 fi
@@ -29,21 +39,31 @@ swiftc "${common[@]}" Sources/Protocol.swift Tests/Checks.swift -o "$work/checks
 swiftc "${common[@]}" Sources/{Protocol,LocalNetwork,LANPasscodes}.swift Tests/PasscodeTests.swift -o "$work/passcodes"
 "$work/passcodes" save "$work/pairings"
 "$work/passcodes" verify "$work/pairings"
-swiftc "${common[@]}" "${rtc[@]}" -whole-module-optimization -D VIEWER_TESTS Sources/*.swift Tests/{DiscoveryTests,DisplayTests,Improvements,Loopback}.swift -o "$work/loop"
+swiftc "${common[@]}" "${rtc[@]}" -whole-module-optimization -D VIEWER_TESTS ${flags[@]+"${flags[@]}"} Sources/*.swift Tests/{DiscoveryTests,DisplayTests,Improvements,Loopback}.swift -o "$work/loop"
 "$work/loop" "$@" 2>"$work/rtc.log" || { grep 'Test failed' "$work/rtc.log" || true; exit 1; }
 if $test_only; then
     swiftc "${common[@]}" -swift-version 6 -warnings-as-errors -F "$fw" -whole-module-optimization -emit-sil Sources/*.swift -o /dev/null
+    swiftc "${common[@]}" -D PUBLIC_RELEASE -swift-version 6 -warnings-as-errors -F "$fw" -whole-module-optimization -emit-sil Sources/*.swift -o /dev/null
     exit 0
 fi
 app="$work/TailRemoteClient.app"
 mkdir -p "$app/Contents/"{Frameworks,MacOS,Resources} "$work/AppIcon.iconset"
 cp Info.plist "$app/Contents/"
 unzip -p "$archive" WebRTC.xcframework/LICENSE > "$app/Contents/Resources/WebRTC-LICENSE.txt"
-plutil -insert ViewerBuildTime -integer "$(date +%s)" "$app/Contents/Info.plist"
+build=$(date +%s)
+plist="$app/Contents/Info.plist"
+plutil -insert ViewerBuildTime -integer "$build" "$plist"
+cp LICENSE "$app/Contents/Resources/LICENSE.txt"
+if [[ -n "$release" ]]; then
+    plutil -replace CFBundleIdentifier -string "$identifier" "$plist"
+    plutil -replace CFBundleShortVersionString -string "${release%-rc.*}" "$plist"
+    plutil -replace CFBundleVersion -string "$build" "$plist"
+    plutil -insert ViewerReleaseVersion -string "$release" "$plist"
+fi
 swiftc "${common[@]}" Sources/Artwork.swift scripts/Icon.swift -o "$work/icon"
 "$work/icon" "$work/AppIcon.iconset"
 iconutil -c icns "$work/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"
-swiftc "${common[@]}" -swift-version 6 -warnings-as-errors -Osize -whole-module-optimization -Xlinker -dead_strip -F "$fw" -framework WebRTC \
+swiftc "${common[@]}" ${flags[@]+"${flags[@]}"} -swift-version 6 -warnings-as-errors -Osize -whole-module-optimization -Xlinker -dead_strip -F "$fw" -framework WebRTC \
     -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' Sources/*.swift -o "$app/Contents/MacOS/TailRemoteClient"
 embedded="$app/Contents/Frameworks/WebRTC.framework"
 ditto "$fw/WebRTC.framework" "$embedded"
@@ -60,11 +80,19 @@ rm -rf "$embedded/Versions/A/Headers" "$embedded/Versions/A/Modules" "$embedded/
 for item in "$embedded" "$app"; do
     /usr/bin/codesign --force --timestamp=none --keychain "$keychain" --sign "$signer" "$item"
 done
-requirement="identifier \"local.tailremoteclient.viewer\" and certificate leaf = H\"$signer\""
+requirement="identifier \"$identifier\" and certificate leaf = H\"$signer\""
 /usr/bin/codesign --verify --strict --deep -R="$requirement" "$app"
 if ! /usr/bin/codesign -d -r- "$app" 2>&1 | grep -Fxiq "designated => $requirement"; then
     echo "Unexpected signing requirement. Keeping the installed viewer." >&2
     exit 1
+fi
+if [[ -n "$release" ]]; then
+    out=".build/releases/$release"
+    mkdir -p "$out"
+    [[ ! -e "$out/TailRemoteClient.app" ]] || { echo "Already built $release. Preserve the original artifact." >&2; exit 1; }
+    mv "$app" "$out/"
+    echo "Built $out/TailRemoteClient.app without replacing the development viewer"
+    exit 0
 fi
 installed=.build/TailRemoteClient.app
 if [[ -d "$installed" ]]; then

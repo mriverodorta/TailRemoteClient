@@ -1,6 +1,15 @@
 # TailRemote Client
 
-Independent native SwiftUI viewer for Apple Silicon Macs running macOS 14 or later. The viewer supports Tailscale HTTPS and trusted LAN connections, WebRTC for hardware HEVC or H.264 video and input, and AVFoundation for rendering with a Metal fallback. It opens no browser and contains no WebView. The viewer does not serve a desktop. First-party app code uses Swift with SwiftUI, AppKit and system frameworks. The embedded native WebRTC library includes Objective-C and C++. The release build checks that both Mach-O binaries contain only arm64 code.
+Independent native SwiftUI viewer for Apple Silicon Macs running macOS 14 or later. The viewer supports Tailscale HTTPS and trusted LAN connections, WebRTC for hardware HEVC or H.264 video and input, and AVFoundation for rendering with a Metal fallback. The remote session runs without a browser or WebView. The viewer does not serve a desktop. First-party app code uses Swift with SwiftUI, AppKit and system frameworks. The embedded native WebRTC library includes Objective-C and C++. The release build checks that both Mach-O binaries contain only arm64 code.
+
+## Install a release candidate
+
+1. Download the Apple silicon DMG and matching SHA-256 file from [GitHub Releases](https://github.com/mriverodorta/TailRemoteClient/releases). These are test builds. The separate [TailRemote](https://github.com/LewisOrton/tailremote) host must already be running on the remote computer.
+2. Compare the DMG with the published digest before opening it. From the download directory, run `shasum -a 256 -c TailRemoteClient-1.0.0-rc.1-arm64.dmg.sha256`, substituting the version you downloaded. The release certificate SHA-256 fingerprint is `0E:B8:98:80:4B:FB:A9:86:2D:94:59:4B:2F:69:EC:35:DB:BC:D6:92:92:AB:6A:49:C2:4C:93:7E:71:B2:9C:F1`.
+3. Copy **TailRemote Client** into Applications. If you already have a local development build, keep it and install the public copy in your personal `~/Applications` folder. Public builds use their own settings, pairing records and macOS permission identity. Eject the disk image.
+4. The app is self-signed and has no Apple notarization. macOS may block launch. Review [Apple's instructions](https://support.apple.com/en-us/102445) and proceed only if you trust the verified download. Never disable Gatekeeper. Do not open a damaged or malware-flagged download.
+
+Select **TailRemote Client → Source Code** to see the matching source. **License (AGPLv3)** opens the license bundled with the app.
 
 ## Connect
 
@@ -150,19 +159,24 @@ The build signs WebRTC and the viewer with the same Keychain identity. Before in
 
 **TailRemote Client → Check for Updates…** checks the [latest stable GitHub release](https://github.com/mriverodorta/TailRemoteClient/releases/latest). The viewer also checks once a day while running. Turn off **Settings → General → Check GitHub for updates daily** to use manual checks only. These requests contact GitHub with a generic app user agent, without credentials, saved computer names, addresses, passcodes or clipboard data. GitHub can see the public IP address of the request. The viewer downloads an image only after you choose an install option.
 
-A new stable release adds **Update** to the sidebar. The dialog shows both versions, the release notes and the download size.
+A new eligible release adds **Update** to the sidebar. The dialog shows both versions, the release notes and the download size.
 
 - **Install Now** verifies the update, quits the viewer and reopens it. Disconnect active viewer sessions first. Quitting also stops any local window and audio helpers.
 - **Install on Restart** verifies the update now and applies it on the next normal quit. Closing a window can leave the app running in the menu bar. Use **Quit TailRemote Client** to finish. Force Quit can discard the staged update.
 - **Later** dismisses the offer. After staging, use **Update ready** to cancel the update or quit and reopen immediately.
 
-The updater requires the app in `/Applications/TailRemote Client.app` and write access there. It accepts a stable `vMAJOR.MINOR.PATCH` tag with one matching `TailRemoteClient-MAJOR.MINOR.PATCH-arm64.dmg` and a GitHub SHA-256 digest. Drafts and prereleases do not trigger the button. The viewer checks the size and digest, authenticates the disk image against the installed signing certificate before mounting it read-only, then checks the app signature, nested code, bundle ID, macOS requirement, release version and build time. The viewer checks again on installation. If you use your own signing identity, continue to build from source. The updater will reject packages from another signer.
+The updater needs write access to the installed app in `/Applications` or, for public builds, `~/Applications`. It accepts a stable `vMAJOR.MINOR.PATCH` tag with one matching `TailRemoteClient-MAJOR.MINOR.PATCH-arm64.dmg` and a GitHub SHA-256 digest. Stable builds ignore prereleases. A candidate such as `1.0.0-rc.1` checks the 30 most recent GitHub releases for later numbered candidates of the same version and its final `1.0.0` release. No build accepts drafts. The viewer checks the size and digest, authenticates the disk image against the installed signing certificate before mounting it read-only, then checks the app signature, nested code, bundle ID, macOS requirement, release version and build time. The viewer checks again on installation. If you use your own signing identity, continue to build from source. The updater will reject packages from another signer.
 
-#### Preparing a release candidate locally
+#### Preparing signed releases
 
-After a signed build, run `scripts/release-image.sh`. It creates and verifies a read-only disk image, includes WebRTC notices, checks tamper rejection and installs into a disposable test copy. It writes the image and its checksum to `.build/`. It does not publish, create a tag or change the app version. Keep the signing key private. Plan signing-key recovery before public distribution. The development identity uses a non-exportable key. Losing it prevents further in-place updates with that identity.
+Use the dedicated **TailRemote Client Release Signing** identity in the login Keychain. Keep an encrypted, tested backup of the release identity. Store its password separately. Keep all private keys, credentials and export files outside the repository. A replacement certificate requires a manual installation. Ordinary development builds use a separate local signing identity.
 
-A self-signed build has no Apple notarization. macOS may block the first launch or a later update. Verify the source and checksum before opening a download. Follow [Apple’s guidance for opening downloaded apps](https://support.apple.com/en-us/102445). Keep Gatekeeper enabled. Test a browser download on a clean Mac before announcing a release.
+```sh
+scripts/build.sh --release 1.0.0-rc.1
+scripts/release-image.sh --release 1.0.0-rc.1
+```
+
+Both scripts require the same version. They use `.build/releases/<version>/` and leave the development installation alone. The packaging script verifies the disk image, includes license notices, checks tamper rejection and installs into a disposable test copy. It produces the DMG and checksum. Neither script creates a tag or publishes files. Include the matching source tag and mark each candidate as a prerelease. Attach only the intended DMG and its checksum. The original `scripts/release-image.sh` command without arguments still tests a local development build.
 
 ### Private updates
 
@@ -179,3 +193,7 @@ The client supports the primary display, full-screen virtual display matching, o
 Live Mac-to-Mac verification included 3456 × 2234 video, opening a menu with the pointer, dismissing it with Escape, toggling full screen and disconnecting. The tests do not cover every keyboard layout or network condition.
 
 Protocol references for TailRemote 2.4.0 include the [session exchange](https://github.com/LewisOrton/tailremote/blob/v2.4.0/web/session.js), [input messages](https://github.com/LewisOrton/tailremote/blob/v2.4.0/web/input-sender.js) and [native receiver tests](https://github.com/LewisOrton/tailremote/tree/v2.4.0/macos/Tests/MediaTransportTests). The client depends on these version-specific interfaces. Host upgrades can change them.
+
+## License and acknowledgments
+
+Copyright © 2026 mriverodorta. TailRemote Client is available under the [GNU Affero General Public License, version 3 only](LICENSE), without warranty. This independent viewer uses the public protocol of [TailRemote](https://github.com/LewisOrton/tailremote), also licensed under AGPLv3. The viewer does not bundle the TailRemote host. The embedded [WebRTC framework](https://github.com/stasel/WebRTC/tree/158.0.0) retains its [own notices](https://github.com/stasel/WebRTC/blob/158.0.0/LICENSE.md). The release disk image includes third-party notices and a link to the matching source and build scripts.
