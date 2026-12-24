@@ -153,7 +153,7 @@ struct DiscoveryView: View {
                 }
             }
             Divider()
-            Label("Paired computers use your trusted LAN first.", systemImage: "checkmark.shield")
+            Label("Choose connection preferences in Settings or for each saved computer.", systemImage: "checkmark.shield")
                 .foregroundStyle(.secondary).font(.callout)
         }
         .padding(24).background(Color(nsColor: .controlBackgroundColor))

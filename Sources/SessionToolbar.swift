@@ -104,17 +104,18 @@ struct SessionToolbar: View {
                     }
                 }
             } label: {
-                HStack(spacing: 6) {
-                if !narrow {
-                    Image(systemName: kind == .physical ? "display" : "rectangle.on.rectangle")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(kind == .virtual ? Color.accentColor : .primary)
+                // AppKit's menu bridge displays only the first Text in its label.
+                if narrow {
+                    Text(verbatim: resolution).font(.system(size: 10).monospacedDigit())
+                } else {
+                    Label {
+                        Text(verbatim: compact ? resolution : "\(kind.rawValue)  \(resolution)")
+                            .font(.system(size: 12).monospacedDigit())
+                    } icon: {
+                        Image(systemName: kind == .physical ? "display" : "rectangle.on.rectangle")
+                            .foregroundStyle(kind == .virtual ? Color.accentColor : .primary)
+                    }
                 }
-                if !compact { Text(kind.rawValue).fontWeight(.medium) }
-                Text(verbatim: resolution).monospacedDigit().foregroundStyle(.primary.opacity(0.82)).padding(.leading, 2)
-            }
-            .font(.system(size: narrow ? 10 : 12))
-            .fixedSize()
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .frame(width: narrow ? 78 : compact ? 115 : 172)

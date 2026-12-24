@@ -45,6 +45,7 @@ fi
 app="$work/TailRemoteClient.app"
 mkdir -p "$app/Contents/"{Frameworks,MacOS,Resources} "$work/AppIcon.iconset"
 cp Info.plist "$app/Contents/"
+plutil -insert ViewerBuildTime -integer "$(date +%s)" "$app/Contents/Info.plist"
 swiftc "${common[@]}" Sources/Artwork.swift scripts/Icon.swift -o "$work/icon"
 "$work/icon" "$work/AppIcon.iconset"
 iconutil -c icns "$work/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"

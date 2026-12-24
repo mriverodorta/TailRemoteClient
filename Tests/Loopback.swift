@@ -376,7 +376,8 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         surface.trackPointer(at: edge, dragging: true)
         guard bar.isHidden, !surface.revealed else { throw ViewerError("Unexpected toolbar during drag") }
         surface.trackPointer(at: edge, dragging: false)
-        guard surface.revealed, !bar.isHidden, !surface.barRegion.isHidden else {
+        guard surface.revealed, !bar.isHidden, !surface.barRegion.isHidden,
+              surface.barRegion.frame.width >= min(surface.bounds.width, bar.fittingSize.width) else {
             throw ViewerError("Top edge did not reveal controls immediately")
         }
         surface.trackPointer(at: row, dragging: false)
@@ -401,6 +402,18 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         }
         surface.centerToolbar()
         let originalBar = surface.barRegion.frame
+        for width in [CGFloat.zero, .nan, .infinity, -1] {
+            surface.centerToolbar(measurement: width)
+            guard surface.barRegion.frame == originalBar, bar.frame == surface.barRegion.bounds else {
+                throw ViewerError("Transient toolbar measurement clipped the controls")
+            }
+        }
+        for x in [originalBar.minX + 26, originalBar.maxX - 26] {
+            let point = NSPoint(x: x, y: originalBar.midY)
+            guard surface.covers(point), surface.hitTest(point)?.isDescendant(of: bar) == true else {
+                throw ViewerError("Floating toolbar lost a side button")
+            }
+        }
         readout.value = VideoPerformance(decodeMS: 12.4, fps: 120, rttMS: 123, mbps: 123.4)
         try await Task.sleep(for: .milliseconds(50))
         surface.centerToolbar()

@@ -59,7 +59,7 @@ import WebRTC
         options = ViewerOptions.read(computer.id)
         let tailscaleOnly = tailscaleOnly || (computer.tail != nil && options.policy == .tail)
         secureOnly = tailscaleOnly
-        let skipDirect = tailscaleOnly || (computer.tail != nil && options.policy == .encrypted && !pairLAN && pairing == nil)
+        let skipDirect = tailscaleOnly || (computer.tail != nil && options.policy == .encrypted)
         phase = .connecting("Checking the computer…")
         let token = generation
         job = Task { [self] in

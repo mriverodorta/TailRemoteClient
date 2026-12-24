@@ -48,7 +48,7 @@ import SwiftUI
     var capturesShortcuts: Bool { capture.state == .active }
     private let keyboard = KeyboardCapture()
     var canCapture: Bool {
-        guard let desktop = stage?.desktop, stage?.session?.options.resumeCapture != false else { return false }
+        guard let desktop = stage?.desktop else { return false }
         return NSApp.isActive && isKeyWindow && isVisible && parent != nil &&
             firstResponder === desktop && desktop.inputReady &&
             NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
@@ -74,6 +74,7 @@ import SwiftUI
     enum ResumeTrigger { case entry, click }
 
     func resumeCapture(on trigger: ResumeTrigger) {
+        if trigger == .entry && stage?.session?.options.resumeCapture == false { return }
         capture.resume(while: { [weak self] in
             trigger == .click || self?.pointerOverViewer == true
         }, focus: {
@@ -300,6 +301,12 @@ private final class ToolbarRegion: NSView {
         region.interactive = true
         barRegion.isHidden = false
         bar.isHidden = false
+        // SwiftUI can defer intrinsic sizing until a hidden hosting view is visible.
+        centerToolbar()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.revealed else { return }
+            self.centerToolbar()
+        }
         slide()
     }
 
@@ -327,7 +334,9 @@ private final class ToolbarRegion: NSView {
     func showShortcutMode(_ captured: Bool, failure: KeyboardCapture.Failure? = nil, limited: Bool = false,
                           paused: Bool = false) {
         let enabled = limited ? "Limited capture · Raycast may keep shortcuts" : "Remote shortcuts on"
-        let disabled = paused ? "Remote shortcuts off  ·  Move the pointer back to resume" : "Remote shortcuts off"
+        let auto = (window as? DisplayWindow)?.stage?.session?.options.resumeCapture != false
+        let resume = auto ? "Move the pointer back to resume" : "Click the viewer to resume"
+        let disabled = paused ? "Remote shortcuts off  ·  " + resume : "Remote shortcuts off"
         let title = failure?.rawValue ?? (captured ? "\(enabled)  ·  \(Keyboard.captureShortcut) to release" : disabled)
         let duration: Duration = failure == nil ? .seconds(1.8) : .seconds(5)
         noticeTimeout?.cancel()
@@ -357,9 +366,14 @@ private final class ToolbarRegion: NSView {
         bar.frame.origin = NSPoint(x: 0, y: Self.barHeight)
     }
 
-    func centerToolbar() {
-        let preferred = bar.fittingSize.width
-        let width = min(bounds.width, preferred > 0 ? ceil(preferred) : 420)
+    private var measuredWidth: CGFloat?
+
+    // An NSHostingView can transiently report zero during a tooltip, a
+    // popover or a root-view change. Keep the last actual measurement.
+    func centerToolbar(measurement: CGFloat? = nil) {
+        let preferred = measurement ?? bar.fittingSize.width
+        if preferred.isFinite, preferred > 0 { measuredWidth = ceil(preferred) }
+        let width = min(bounds.width, measuredWidth ?? bounds.width)
         barRegion.frame = NSRect(x: floor((bounds.width - width) / 2), y: bounds.height - height,
                                  width: width, height: Self.barHeight)
         bar.frame.size = barRegion.bounds.size
@@ -402,8 +416,14 @@ private final class ToolbarRegion: NSView {
         guard let host, let display else { return }
         let width = display.frame.width
         let size: ControlSize = width < 740 ? .mini : width < 890 ? .small : .regular
-        host.rootView = AnyView(toolbar(display.capture.state).controlSize(size))
-        (display.contentView as? OverlaySurface)?.centerToolbar()
+        guard let surface = display.contentView as? OverlaySurface else { return }
+        // Follow the fixed-size SwiftUI content, including optional audio controls.
+        // The hosting frame itself is constrained by the AppKit slide animation.
+        host.rootView = AnyView(toolbar(display.capture.state).controlSize(size)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { [weak surface] width in
+                surface?.centerToolbar(measurement: width)
+            })
+        surface.centerToolbar()
     }
 
     func toggleShortcuts() { display?.toggleShortcuts() }

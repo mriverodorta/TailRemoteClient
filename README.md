@@ -1,6 +1,6 @@
 # TailRemote Client
 
-Independent native SwiftUI viewer for Apple Silicon Macs running macOS 14 or later. The viewer supports Tailscale HTTPS and trusted LAN connections, WebRTC for H.264 video and input, and AVFoundation for rendering with a Metal fallback. It opens no browser and contains no WebView. The viewer does not serve a desktop. First-party app code uses Swift with SwiftUI, AppKit and system frameworks. The embedded native WebRTC library includes Objective-C and C++. The release build checks that both Mach-O binaries contain only arm64 code.
+Independent native SwiftUI viewer for Apple Silicon Macs running macOS 14 or later. The viewer supports Tailscale HTTPS and trusted LAN connections, WebRTC for hardware HEVC or H.264 video and input, and AVFoundation for rendering with a Metal fallback. It opens no browser and contains no WebView. The viewer does not serve a desktop. First-party app code uses Swift with SwiftUI, AppKit and system frameworks. The embedded native WebRTC library includes Objective-C and C++. The release build checks that both Mach-O binaries contain only arm64 code.
 
 ## Connect
 
@@ -13,11 +13,19 @@ In **Discover**, open a computer’s **…** menu and choose **Save as Computer�
 
 In **Saved Computers**, a green dot means TailRemote responds over **LAN**, **Tail** (Tailscale), or **LAN + Tail**. A gray dot shows **Checking…** during the initial check and **Offline** if neither route responds. Availability indicates that the service responds. You might still need to pair or sign in. While the sidebar is visible, the viewer checks each saved computer about every 25 seconds, when the app becomes active, and when you refresh Discover. These checks never read a passcode or start a session.
 
-In **Saved Computers**, click once to view details or double-click to connect immediately. Both the floating toolbar and window title bar show **LAN** or **Tail** beside the computer name. The badge identifies the connection the viewer used for session setup. Hover over the name for the full connection label.
+In **Saved Computers**, click once to view details or double-click to connect immediately. Both the floating toolbar and window title bar show **LAN** or **Tail** beside the computer name. The badge initially shows the setup route. Once WebRTC reports a recognized media path it shows that path. Click the measurements to compare setup and media routes.
 
 In a window, the session controls, computer name, display type and resolution share the native title bar with the three Mac window buttons. The viewer fits the window to the video's aspect ratio when you connect or finish resizing. If screen or minimum window dimensions prevent an exact fit, the viewer preserves the whole desktop with margins.
 
 During a remote session, click the green window button, use the viewer's full-screen button, or press Control-Command-F. All three open a borderless window on the current desktop. The viewer hides the local menu bar and Dock while it has focus. Exiting full screen returns the viewer to the front with keyboard focus on the remote desktop. The green button retains its standard macOS behavior on the connection screen.
+
+### Computer library and Settings
+
+Choose **File → New Window** to connect to a second computer. Each viewer owns its connection, keyboard state, preferences and playback. The client blocks duplicate connections to the same destination. Use the sidebar context menu to open a computer in another window or add a favorite. Favorites appear first, followed by the five most recently connected saved computers. Quick Connect does not add addresses to recent history. **Settings → General** clears recent history and enables menu bar access.
+
+**Settings** controls defaults for new sessions. Select a saved computer and click **Settings** to override them. **Use Defaults** removes its override. Entries with the same endpoint share playback, pairing and connection preferences. **Input** offers alternative capture and full-screen shortcuts. Turning off automatic pointer entry still permits click-to-resume. **Privacy** controls text and link transfers in each direction independently. **Manage Trusted Networks** lists encrypted pairings and lets you forget a single pairing.
+
+For **Wake on LAN**, learn the host adapter address while the computer is awake on your network. For a LAN-only computer, enter the hardware address manually. Use **Options → Wake on LAN** from the saved computer. The viewer sends a magic packet to the original local network only. The host, adapter and network must support wake requests. Sending a packet cannot confirm wake-up.
 
 ### Local network preference
 
@@ -39,11 +47,13 @@ After successful authentication the viewer encrypts each pairing using CryptoKit
 
 The viewer can use a pairing without a confirmation while this Mac is unlocked. This protects stored data against copying to another Mac. It does not isolate the files from software running as your user on this Mac. Choose **Options → Forget LAN Pairings…** to clear all locally encrypted pairings for the same destination, including aliases. Removing a sidebar entry alone preserves the pairings.
 
-The viewer tries the paired LAN connection first. When setup fails, it retries over Tailscale if available. A rejected saved passcode is discarded. The viewer never silently reconnects after a live connection ends.
+The viewer tries the paired LAN connection first. When setup fails, it retries over Tailscale if available. A rejected saved passcode is discarded. After an interruption the client releases input and can try three fresh connections, with delays of one, two and four seconds. Cancel stops recovery. The client rechecks the LAN identity during a session and before HTTP requests. It never replays input. Recovery requires network access and may leave a session on the host until its timeout. Disable automatic reconnection under **Connections** if you prefer manual recovery.
+
+For computers with a Tailscale address, **HTTPS setup · Direct media allowed** uses HTTPS for signaling and clipboard transfers while allowing a direct media route. **Tailscale only** also filters WebRTC candidate addresses in the offer and answer. This requires Tailscale on both Macs. LAN-only entries always require a trusted local network.
 
 ### Full-screen display matching
 
-Windowed sessions use the remote Mac's original display. In full screen, the client compares that display with the local screen containing the viewer, including Retina scaling. If they match, the client keeps the original display. Otherwise it switches the live session to a matching TailRemote virtual display. This extends the remote desktop. By default, windows stay on the original display.
+By default, windowed sessions use the remote Mac's original display. Click the resolution to select a display the Mac reported when the session started. Manual selection suspends matching for this session. Select **Automatic** to resume. Turn off matching in **Display** to keep the original size even in full screen. In full screen, the client compares that display with the local screen containing the viewer, including Retina scaling. If they match, the client keeps the original display. Otherwise it switches the live session to a matching TailRemote virtual display. This extends the remote desktop. By default, windows stay on the original display.
 
 On exit, the client switches back to the original display. It removes the virtual display it created or restores the previous virtual resolution on the host. It also attempts cleanup on disconnect and normal quit. The client avoids resizing physical displays or changing a virtual display shared with other sessions. If matching fails, the viewer keeps the original view and shows a notice. If the connection fails during cleanup, the remote Mac can retain a virtual display. You can remove it from the TailRemote host's display controls.
 
@@ -61,6 +71,10 @@ Both toolbars update the following readings approximately once per second. For e
 - **Mbps** shows the combined receive and send rate on that path, including active audio and control traffic. This measures actual WebRTC traffic, excluding link overhead and separate HTTP requests. It does not measure network capacity.
 
 A dash means a measurement is unavailable. The viewer resets the bandwidth interval when the network path changes. An interval without decoded frames shows **— ms | 0 FPS**.
+
+Click any measurement for the last 60 samples of latency, decoded frame rate or throughput. The panel also shows the codec, host average, jitter, loss, freezes, decoder and presentation statistics, and audio status. Displayed FPS requires macOS 14.4 or newer and the native display renderer. Missing data appears as a dash. The host average and current one-second samples use different measurement intervals.
+
+**Automatic** prefers hardware HEVC when the host advertises H.265 and the Mac supports it. A failed HEVC startup can retry H.264. Select **H.264** to skip HEVC. The **HEVC** preference also permits fallback. **Interactive** presents frames as soon as possible. **Balanced** adds a short adaptive presentation buffer. **Smooth** allows more buffering to absorb irregular delivery during video playback. The diagnostics picker saves the selected mode for this destination. No profile can supply frames that the host does not send.
 
 The viewer passes native VideoToolbox pixel buffers directly to AVFoundation for presentation. This avoids converting each frame to planar I420. WebRTC's Metal renderer handles unsupported buffers or presentation errors.
 
@@ -122,9 +136,15 @@ The build verifies the pinned [WebRTC M158 archive](https://github.com/stasel/We
 
 The build signs WebRTC and the viewer with the same Keychain identity. Before installing, it checks the bundle identifier, certificate and previous app's designated requirement. A missing or ambiguous signing identity stops the build. This keeps the viewer's macOS privacy identity stable across ordinary rebuilds. The local signature is for this Mac only. The app has no Developer ID signature or notarization.
 
+### Private updates
+
+Run \`scripts/package.sh\` after a successful build. It creates \`.build/TailRemoteClient.zip\` and a SHA-256 checksum. The script verifies the unpacked bundle and checks that the verifier rejects an altered copy. Keep these locally signed builds private.
+
+Transfer the archive over a trusted channel. Compare its SHA-256 digest with the original, then unpack it. On a Mac running a previous build with the same signing identity, open **Settings → General → Install Signed Update…** and select the unpacked app. The viewer checks its own signing requirement, nested code, bundle identity and build time before replacing the app in Applications. Quit and relaunch to use the update. An independently generated identity with the same name does not match. Build from source on that Mac instead. Updates are manual and require no public binary feed.
+
 ## Scope and verification
 
-The client supports the primary display, full-screen virtual display matching, optional window management, text clipboard sync, keyboard, pointer, drag, and scrolling. The H.264 stream requests 60 fps. The client supports receive-only audio. File transfer and HEVC are outside this build.
+The client supports the primary display, full-screen virtual display matching, optional window management, text clipboard sync, keyboard, pointer, drag, and scrolling. Both codecs request 60 FPS. The client supports receive-only audio. File transfer is outside this build.
 
 Live Mac-to-Mac verification included 3456 × 2234 video, opening a menu with the pointer, dismissing it with Escape, toggling full screen and disconnecting. The tests do not cover every keyboard layout or network condition.
 

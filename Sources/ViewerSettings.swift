@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 private struct RoutingOptions: View {
     @Binding var options: ViewerOptions
@@ -57,6 +58,25 @@ struct ViewerSettings: View {
     @AppStorage("fullShortcut") private var full = ShortcutChoice.fullF.rawValue
     @ViewState private var hostSheet = false
     @ViewState private var networks = false
+    @ViewState private var installing = false
+    @ViewState private var updateMessage = ""
+
+    private func installUpdate() {
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [.applicationBundle]
+        picker.prompt = "Verify and Install"
+        picker.message = "Choose a newer TailRemote Client signed with the same identity. Changes take effect after relaunch."
+        guard picker.runModal() == .OK, let url = picker.url else { return }
+        installing = true
+        updateMessage = "Verifying the signed app…"
+        Task {
+            do {
+                try await Task.detached { try ViewerUpdate.install(url) }.value
+                updateMessage = "Installed. Quit and reopen TailRemote Client to use the new build."
+            } catch { updateMessage = error.localizedDescription }
+            installing = false
+        }
+    }
 
     var body: some View {
         TabView {
@@ -70,6 +90,10 @@ struct ViewerSettings: View {
                         value.recent.removeAll()
                         if let data = try? JSONEncoder().encode(value) { order = data }
                     }
+                }
+                Section("Private updates") {
+                    Button("Install Signed Update…", action: installUpdate).disabled(installing)
+                    if !updateMessage.isEmpty { Text(updateMessage).foregroundStyle(.secondary) }
                 }
                 Text("These defaults apply to new sessions. Saved computers can override them in Computer Settings.")
                     .foregroundStyle(.secondary)

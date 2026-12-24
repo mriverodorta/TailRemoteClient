@@ -114,36 +114,45 @@ struct AudioPreference: Codable, Equatable {
     }
 
     private func stopTransmission(_ rtc: Receiver, api: Signaling) {
-        let stop = enqueue(false, rtc: rtc, api: api)
+        let first = enqueue(false, rtc: rtc, api: api)
         status = "Stopping audio stream"
         verification = Task { [weak self] in
-            do {
-                do { try await stop.value }
-                catch {
+            var problem = "Audio stop request failed"
+            for attempt in 0..<3 {
+                do {
+                    // Never enqueue a stale stop behind a more recent grab.
+                    if attempt > 0 { try await Task.sleep(for: .milliseconds(500 * attempt)) }
                     try Task.checkCancellation()
-                    guard let self else { return }
-                    try await self.enqueue(false, rtc: rtc, api: api).value
+                    guard let self, self.rtc === rtc, task == nil else { return }
+                    let stop = attempt == 0 ? first : enqueue(false, rtc: rtc, api: api)
+                    try await stop.value
+                    try Task.checkCancellation()
+                    // Allow delayed packets to drain before deciding to renegotiate.
+                    try await Task.sleep(for: .milliseconds(300))
+                    var before = await rtc.audioStats()
+                    for _ in 0..<2 {
+                        try await Task.sleep(for: .seconds(1))
+                        let after = await rtc.audioStats()
+                        try Task.checkCancellation()
+                        if after.packets <= before.packets {
+                            status = "Audio stream stopped"
+                            return
+                        }
+                        before = after
+                    }
+                    problem = "Audio packets still arriving"
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    problem = (error as? ViewerError)?.message ?? "Audio stop request failed"
                 }
-                // Allow in-flight packets to drain. Read actual receiver
-                // counters even after the negotiated direction is inactive.
-                try await Task.sleep(for: .milliseconds(300))
-                let before = await rtc.audioStats()
-                try await Task.sleep(for: .seconds(1))
-                let after = await rtc.audioStats()
-                try Task.checkCancellation()
-                guard after.packets <= before.packets else {
-                    throw ViewerError("Audio packets still arriving")
-                }
-                self?.status = "Audio stream stopped"
-            } catch {
-                guard !Task.isCancelled else { return }
-                self?.status = "Audio transmission unconfirmed"
-                self?.notice?("Couldn’t confirm audio stopped. Reconnect to stop the stream.")
             }
+            guard !Task.isCancelled else { return }
+            self?.status = "Audio transmission unconfirmed · " + problem
+            self?.notice?("Couldn’t confirm audio stopped. Reconnect to stop the stream.")
         }
     }
 
-    private func release(stopStream: Bool = true) {
+    private func release(stopStream: Bool = true, reportSuccess: Bool = true) {
         let started = task != nil
         verification?.cancel()
         verification = nil
@@ -158,7 +167,7 @@ struct AudioPreference: Codable, Equatable {
             if stopStream {
                 releaseCheck = Task { [weak self] in
                     let confirmed = await link.confirm(packet)
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, reportSuccess || !confirmed else { return }
                     self?.notice?(confirmed ? "Audio released · Previous mute setting restored" :
                                   "Remote output unconfirmed · Check the remote Mac")
                 }
@@ -243,7 +252,7 @@ struct AudioPreference: Codable, Equatable {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                release()
+                release(reportSuccess: false)
                 settings.setGrab(false)
                 store()
                 notice?((error as? ViewerError)?.message ?? "Couldn’t start remote audio.")
