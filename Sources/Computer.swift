@@ -31,6 +31,14 @@ struct Computer: Codable, Identifiable, Equatable {
     var tail: Endpoint? { try? Endpoint(address) }
     var pairingDestination: String? { tail?.url.absoluteString ?? lanAddress }
 
+    static func library(_ data: Data) -> [Self]? {
+        if data.isEmpty { return [] }
+        guard let list = try? JSONDecoder().decode([Self].self, from: data),
+              list.allSatisfy({ $0.id > 0 && $0.id < Int.max }),
+              Set(list.map(\.id)).count == list.count else { return nil }
+        return list
+    }
+
     func sameEntry(as other: Computer) -> Bool {
         guard name.localizedCaseInsensitiveCompare(other.name) == .orderedSame,
               address == other.address else { return false }

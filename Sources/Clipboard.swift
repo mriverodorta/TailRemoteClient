@@ -11,6 +11,8 @@ import WebRTC
     private var remoteChange: Int?
     private var pendingCopy: (count: Int, deadline: ContinuousClock.Instant)?
     private var fetch: Task<Void, Never>?
+    var allowUpload = true
+    var allowDownload = true
     var onError: ((String) -> Void)?
 
     init(board: NSPasteboard = .general, read: @escaping () async throws -> String,
@@ -26,6 +28,7 @@ import WebRTC
         // A fast remote copy/paste must use the original host clipboard, even
         // before the host's next notification or for a non-text selection.
         remoteChange = count
+        guard allowDownload else { return }
         pendingCopy = (count, .now + .seconds(3))
     }
 
@@ -36,11 +39,13 @@ import WebRTC
     }
 
     var localChange: Int? {
+        guard allowUpload else { return nil }
         let count = board.changeCount
         return count == remoteChange ? nil : count
     }
 
     func upload(change: Int) async throws {
+        guard allowUpload else { throw ViewerError("Clipboard upload disabled") }
         try Task.checkCancellation()
         cancelCopy()
         let types = board.types ?? []
@@ -67,7 +72,7 @@ import WebRTC
     }
 
     func receive(_ data: Data) {
-        guard let pendingCopy, ContinuousClock.now < pendingCopy.deadline,
+        guard allowDownload, let pendingCopy, ContinuousClock.now < pendingCopy.deadline,
               board.changeCount == pendingCopy.count else { return }
         if data.first == 0x13 { cancelCopy(); return } // File references stay on the remote Mac.
         if data.first == 0x15 || data == Data([0x12, 1, 0, 0, 0, 0]) {

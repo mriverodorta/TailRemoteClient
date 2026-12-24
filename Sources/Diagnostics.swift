@@ -1,0 +1,104 @@
+import SwiftUI
+import Charts
+private typealias DiagnosticState<Value> = SwiftUI.State<Value>
+
+@MainActor final class VideoReadout: ObservableObject {
+    @Published var value = VideoPerformance()
+    @Published var history = [VideoPerformance]()
+    @Published var mode = PlaybackMode.balanced
+    @Published var serverFPS: Double?
+    @Published var stalled = false
+    @Published var displays = [Host.Display]()
+    @Published var manual: String?
+    var chooseDisplay: ((String?) -> Void)?
+    var changeMode: ((PlaybackMode) -> Void)?
+    var refreshHost: (() async -> Void)?
+    var diagnosticsVisible = false
+
+    func record(_ next: VideoPerformance) {
+        value = next
+        if history.count >= 60 { history.removeFirst() }
+        history.append(next)
+    }
+
+    func reset() {
+        value = VideoPerformance()
+        history.removeAll()
+        serverFPS = nil
+        stalled = false
+        manual = nil
+        displays = []
+        chooseDisplay = nil
+        changeMode = nil
+        refreshHost = nil
+        diagnosticsVisible = false
+    }
+}
+
+struct Diagnostics: View {
+    @ObservedObject var readout: VideoReadout
+    @ObservedObject var playback: Playback
+    let setup: String
+    @DiagnosticState private var chart = 0
+
+    private var data: VideoPerformance { readout.value }
+    private var history: [(index: Int, value: Double)] {
+        readout.history.enumerated().compactMap { i, sample in
+            let v = [sample.rttMS, sample.fps, sample.mbps][chart]
+            return v.map { (i, $0) }
+        }
+    }
+
+    private func row(_ name: String, _ value: String?) -> some View {
+        LabeledContent(name) { Text(value ?? "—").foregroundStyle(.primary).monospacedDigit() }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Connection details", systemImage: "waveform.path.ecg").font(.headline)
+            Picker("History", selection: $chart) {
+                Text("RTT · ms").tag(0)
+                Text("FPS").tag(1)
+                Text("Mbps").tag(2)
+            }.labelsHidden().pickerStyle(.segmented)
+            Chart(history, id: \.index) { point in
+                LineMark(x: .value("Sample", point.index), y: .value("Reading", point.value))
+                    .foregroundStyle(Color.accentColor)
+                AreaMark(x: .value("Sample", point.index), y: .value("Reading", point.value))
+                    .foregroundStyle(LinearGradient(colors: [.accentColor.opacity(0.24), .clear],
+                                                    startPoint: .top, endPoint: .bottom))
+            }
+            .chartXAxis(.hidden).chartXScale(domain: 0...59).frame(height: 86)
+            VStack(spacing: 6) {
+                row("Session setup", setup)
+                row("Media route", data.mediaRoute)
+                row("Video codec", data.codec)
+                row("Host average", readout.serverFPS.map { String(format: "%.1f FPS", $0) })
+                row("Decoded", data.fpsLabel)
+                row("Displayed", data.displayedFPS.map { String(format: "%.0f FPS", $0) })
+                row("Decoding", data.decodeLabel)
+                row("Presentation buffer", data.delayMS.map { String(format: "%.1f ms", $0) })
+                row("Network round trip", data.latencyLabel)
+                row("Jitter", data.jitterMS.map { String(format: "%.1f ms", $0) })
+                row("Packet loss", data.loss.map { String(format: "%.2f%%", $0) })
+                row("Stream / renderer drops", "\(data.dropped.map(String.init) ?? "—") / \(data.rendererDrops.map(String.init) ?? "—")")
+                row("Freezes", data.freezes.map(String.init))
+                row("Bandwidth", data.bandwidthLabel)
+                row("Audio", playback.status.isEmpty ? "Off" : playback.status)
+            }.font(.callout)
+            Divider()
+            Picker("Playback", selection: Binding(get: { readout.mode }, set: { readout.changeMode?($0) })) {
+                ForEach(PlaybackMode.allCases, id: \.self) { Text($0.rawValue) }
+            }
+            Text(readout.mode.detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }.padding(18).frame(width: 324)
+        .task {
+            readout.diagnosticsVisible = true
+            defer { readout.diagnosticsVisible = false }
+            while !Task.isCancelled {
+                await readout.refreshHost?()
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            }
+        }
+    }
+}

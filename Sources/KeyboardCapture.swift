@@ -26,7 +26,7 @@ struct CapturedKeyboard {
     mutating func route(_ type: CGEventType, code: UInt16, flags: NSEvent.ModifierFlags,
                         repeated: Bool = false) -> Action {
         let mods = flags.intersection([.control, .command, .option, .shift])
-        if type == .keyDown && code == 5 && mods == [.control, .option, .shift] && !hyper {
+        if type == .keyDown && code == ShortcutChoice.capture.code && mods == [.control, .option, .shift] && !hyper {
             return repeated ? .send([]) : .release
         }
         // Preserve the system's emergency exit.

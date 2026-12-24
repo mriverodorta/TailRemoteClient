@@ -1,5 +1,7 @@
 import SwiftUI
 
+private typealias ToolState<Value> = SwiftUI.State<Value>
+
 // The title bar and the floating full-screen controls share labels and actions.
 struct SessionToolbar: View {
     static let inset: CGFloat = 8
@@ -15,11 +17,15 @@ struct SessionToolbar: View {
     }
     var route: Route = .tailscale
     @ObservedObject var readout: VideoReadout
+    @ToolState private var showStats = false
+    private var media: Route {
+        readout.value.mediaRoute.flatMap(Route.init(rawValue:)) ?? route
+    }
     @ObservedObject var playback: Playback
     @Environment(\.controlSize) private var controlSize
     private var narrow: Bool { controlSize == .mini }
     private var compact: Bool { narrow || controlSize == .small }
-    private var spacing: CGFloat { narrow ? 3 : compact ? 6 : 10 }
+    private var spacing: CGFloat { narrow ? 2 : compact ? 6 : 8 }
     let shortcuts, toggle, disconnect: () -> Void
 
     private var resolution: String { "\(Int(dimensions.width)) × \(Int(dimensions.height))" }
@@ -66,22 +72,39 @@ struct SessionToolbar: View {
         HStack(spacing: spacing) {
             HStack(spacing: compact ? 4 : 7) {
                 if !narrow {
-                    Circle().fill(.green).frame(width: 7, height: 7).accessibilityHidden(true)
+                    Circle().fill(readout.stalled ? Color.orange : Color.green).frame(width: 7, height: 7).accessibilityHidden(true)
                     Text(verbatim: name).font(.system(size: 13, weight: .semibold))
                         .lineLimit(1).truncationMode(.middle).frame(maxWidth: compact ? 56 : 100, alignment: .leading)
                 }
-                Text(verbatim: route.rawValue)
+                Text(verbatim: media.rawValue)
                     .font(.system(size: 10, weight: .bold, design: .rounded))
                     .padding(.horizontal, narrow ? 3 : 6).padding(.vertical, 2)
-                    .background((route == .lan ? Color.green : .blue).opacity(0.18), in: Capsule())
+                    .background((media == .lan ? Color.green : .blue).opacity(0.18), in: Capsule())
                     .fixedSize()
             }
-            .help("Connected to \(name) via \(route.description)")
+            .help("Connected to \(name) via \(media.description)")
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Connected to \(name) via \(route.description)")
+            .accessibilityLabel("Connected to \(name) via \(media.description)")
 
             separator
-            HStack(spacing: 6) {
+            Menu {
+                Button {
+                    readout.chooseDisplay?(nil)
+                } label: {
+                    Label("Automatic", systemImage: readout.manual == nil ? "checkmark" : "display")
+                }
+                Divider()
+                ForEach(Array(readout.displays.enumerated()), id: \.offset) { i, screen in
+                    Button {
+                        readout.chooseDisplay?(screen.id)
+                    } label: {
+                        let label = "\(screen.kind.rawValue) \(i + 1)" + (screen.primary == true ? " · Main" : "")
+                        let size = screen.pixelWidth.flatMap { w in screen.pixelHeight.map { " · \(w) × \($0)" } }
+                        Label(label + (size ?? ""), systemImage: screen.id == readout.manual ? "checkmark" : "display")
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
                 if !narrow {
                     Image(systemName: kind == .physical ? "display" : "rectangle.on.rectangle")
                         .font(.system(size: 13, weight: .medium))
@@ -92,22 +115,30 @@ struct SessionToolbar: View {
             }
             .font(.system(size: narrow ? 10 : 12))
             .fixedSize()
-            .help(screenHelp)
-            .accessibilityElement(children: .ignore)
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .frame(width: narrow ? 78 : compact ? 115 : 172)
+            .disabled(readout.displays.isEmpty)
+            .help(screenHelp + " · Select a remote display")
             .accessibilityLabel(screenHelp)
 
             separator
-            metric(readout.value.decodeLabel,
-                   help: "Average decoding time per video frame on this Mac")
-            separator
-            metric(readout.value.fpsLabel,
-                   help: "Video frames decoded per second on this Mac")
-            separator
-            metric(readout.value.latencyLabel + " RTT", width: narrow ? 58 : 72,
-                   help: "Network round-trip time to \(name) over the active WebRTC connection")
-            separator
-            metric(readout.value.bandwidthLabel, width: narrow ? 59 : 76,
-                   help: "WebRTC bandwidth used by this session, download and upload combined")
+            HStack(spacing: spacing) {
+                metric(readout.value.decodeLabel, help: "Average decoding time per video frame on this Mac")
+                separator
+                metric(readout.value.fpsLabel, help: "Video frames decoded per second on this Mac")
+                separator
+                metric(readout.value.latencyLabel + " RTT", width: narrow ? 58 : 72,
+                       help: "Network round-trip time to \(name) over the active WebRTC connection")
+                separator
+                metric(readout.value.bandwidthLabel, width: narrow ? 59 : 76,
+                       help: "WebRTC bandwidth used by this session, download and upload combined")
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { showStats.toggle() }
+            .popover(isPresented: $showStats, arrowEdge: .bottom) {
+                Diagnostics(readout: readout, playback: playback, setup: route.description)
+            }
         }
     }
 
@@ -118,10 +149,11 @@ struct SessionToolbar: View {
             .foregroundStyle(.primary.opacity(0.85))
             .lineLimit(1).minimumScaleFactor(0.75)
             .frame(width: width ?? (narrow ? 39 : 48))
-            .help(help)
+            .help(help + " · Click for connection details")
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(help)
             .accessibilityValue(label)
+            .accessibilityAction(named: "Connection details") { showStats.toggle() }
     }
 
     private var buttons: some View {

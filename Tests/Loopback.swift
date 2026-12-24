@@ -65,6 +65,15 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         let remote = "Hello 🌎\nhttps://example.org/á"
         let frame = Data([18, 0, UInt8(remote.utf8.count), 0, 0, 0] + Array(remote.utf8))
         set("original")
+        sync.allowUpload = false
+        sync.allowDownload = false
+        sync.expectCopy()
+        sync.receive(frame)
+        guard sync.localChange == nil, board.string(forType: .string) == "original" else {
+            throw ViewerError("Clipboard privacy settings ignored")
+        }
+        sync.allowUpload = true
+        sync.allowDownload = true
         try server.send(frame)
         try await Task.sleep(for: .milliseconds(80))
         guard board.string(forType: .string) == "original" else { throw ViewerError("Unsolicited clipboard write") }
@@ -274,7 +283,7 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
             }
             window.setFrame(originalFrame, display: false)
             NotificationCenter.default.post(name: NSWindow.didResizeNotification, object: window)
-            guard item.view.frame.width == regularWidth else { throw ViewerError("Title bar did not expand") }
+            guard item.view.frame.width == regularWidth else { throw ViewerError("Title bar did not expand \(regularWidth) to \(item.view.frame.width) at \(window.frame.width)") }
             if fullSize {
                 var taller = window.frame
                 taller.size.height += 45
@@ -626,6 +635,79 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         print("Held Command, forward/reverse Tab, Hyper, focus loss, release and normal typing passed")
     }
 
+    @MainActor static func checkLibrary() throws {
+        let suite = "test.viewer." + UUID().uuidString
+        let store = UserDefaults(suiteName: suite)!
+        defer { store.removePersistentDomain(forName: suite) }
+        let a = Computer(id: 1, name: "A", address: "a.example.ts.net")
+        let b = Computer(id: 2, name: "B", address: "b.example.ts.net")
+        let bad = try JSONEncoder().encode([a, a])
+        guard Computer.library(bad) == nil, Computer.library(Data([1])) == nil else { throw ViewerError("Invalid library accepted") }
+        var options = ViewerOptions()
+        options.policy = .tail
+        options.save(store: store)
+        options.mode = .smooth
+        options.save(a.address, store: store)
+        guard ViewerOptions.read(a.address, store: store).mode == .smooth,
+              ViewerOptions.read(b.address, store: store).mode == .balanced,
+              ViewerOptions.read(b.address, store: store).policy == .tail else { throw ViewerError("Settings leaked") }
+        var order = LibraryOrder()
+        for i in 1...7 { order.visit(i) }
+        order.visit(2)
+        order.visit(2)
+        guard order.recent == [2,7,6,5,4], order.sorted([a,b]) == [b,a] else { throw ViewerError("Incorrect recent order") }
+        order.favorites.insert(1)
+        guard order.sorted([b,a]) == [a,b] else { throw ViewerError("Favorite order failed") }
+        order.remove(1)
+        let sessions = ViewerSessions()
+        let first = Session(), second = Session()
+        sessions.add(first)
+        sessions.add(second)
+        let token = sessions.prepare(a)
+        first.connect(a.destination())
+        defer { first.disconnect() }
+        guard sessions.take(token) == a, sessions.take(token) == nil,
+              sessions.busy(a.destination().id, except: second), !sessions.busy(b.destination().id, except: second),
+              !sessions.busy(a.destination().id, except: first) else { throw ViewerError("Window isolation failed") }
+        let subnet = LocalSubnet(interface: "en0", address: 0x0a000001, mask: 0xffffff00)
+        let lan = LANAddress("10.0.0.2", port: 7444, networks: [subnet])!
+        let pair = LANPair(address: lan, tail: nil, networkID: "synthetic")
+        guard let wake = WakeTarget.make(hardware: "02:01:02:03:04:05", pair: pair),
+              wake.packet == Data([UInt8](repeating: 255, count: 6) + Array(repeating: [2,1,2,3,4,5] as [UInt8], count: 16).flatMap { $0 }),
+              WakeTarget.make(hardware: "ff:ff:ff:ff:ff:ff", pair: pair) == nil,
+              Set(ShortcutChoice.allCases.map(\.code)).count == ShortcutChoice.allCases.count
+        else { throw ViewerError("Wake packet or shortcut mapping failed") }
+        print("Preferences, favorites, recent order, window isolation, wake packet and shortcuts passed")
+    }
+
+    @MainActor static func checkVideoOptions() throws {
+        // Synthetic candidate addresses and malformed bitstreams only.
+        let overlay = "a=candidate:1 1 UDP 1 fd7a:115c:a1e0::1 1234 typ host"
+        let other = "a=candidate:2 1 UDP 2 192.0.2.1 1234 typ host"
+        let filtered = try MediaPath.tailOnly("v=0\r\n" + overlay + "\r\n" + other)
+        guard filtered.contains(overlay), !filtered.contains(other), (try? MediaPath.tailOnly(other)) == nil else {
+            throw ViewerError("Tailscale media restriction failed")
+        }
+        let bytes: [UInt8] = [0,0,1,64,1,5,0,0,0,1,66,1,7,0,0,1,68,1,8,0,0,1,38,1,9]
+        guard let frame = HEVCAccessUnit(Data(bytes)), frame.randomAccess, frame.configuration.count == 3,
+              frame.picture == Data([0,0,0,3,38,1,9]), HEVCAccessUnit(Data([0,0,1,0,0])) == nil else {
+            throw ViewerError("HEVC configuration parsing failed")
+        }
+        var timing = FramePacing()
+        guard timing.schedule(source: 0, now: 1, mode: .interactive, jitter: 0.3) == 1 else {
+            throw ViewerError("Interactive mode buffered a frame")
+        }
+        let smooth = timing.schedule(source: 1, now: 2, mode: .smooth, jitter: 0.1)
+        let next = timing.schedule(source: 1.017, now: 2.003, mode: .smooth, jitter: 0.1)
+        guard abs(smooth - 2.1) < 0.001, abs(next - smooth - 0.017) < 0.002 else {
+            throw ViewerError("Playback timing failed")
+        }
+        let readout = VideoReadout()
+        for i in 0..<75 { readout.record(VideoPerformance(fps: Double(i))) }
+        guard readout.history.count == 60, readout.history.first?.fps == 15 else { throw ViewerError("Unbounded history") }
+        print("Media route policy, HEVC access units, pacing, and bounded history passed")
+    }
+
     @MainActor static func check() async throws {
         if CommandLine.arguments.contains("--check-host") {
             let process = Process()
@@ -640,6 +722,8 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
             guard host.sameDevice == true, !host.displays.isEmpty else { throw ViewerError("Unexpected host metadata") }
             print("Local host HTTPS and same-device detection passed")
         }
+        try checkLibrary()
+        try checkVideoOptions()
         let session = Session()
         let destination = FoundComputer(name: "test", system: "", tail: nil, direct: nil, nearby: false)
         session.connect(destination, tailscaleOnly: true)

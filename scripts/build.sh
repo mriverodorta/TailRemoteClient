@@ -31,7 +31,10 @@ swiftc "${common[@]}" Sources/{Protocol,LocalNetwork,LANPasscodes}.swift Tests/P
 "$work/passcodes" verify "$work/pairings"
 sources=()
 for file in Sources/*.swift; do
-    [[ "$file" == Sources/App.swift ]] || sources+=("$file")
+    case "$file" in
+        Sources/App.swift|Sources/ConnectionViews.swift|Sources/ViewerSettings.swift) continue ;;
+    esac
+    sources+=("$file")
 done
 swiftc "${common[@]}" "${rtc[@]}" "${sources[@]}" Tests/{DiscoveryTests,DisplayTests,Loopback}.swift -o "$work/loop"
 "$work/loop" "$@" 2>"$work/rtc.log"

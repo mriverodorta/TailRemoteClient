@@ -91,12 +91,31 @@ struct LANPasscodes {
         _ = unlink(file(pair).path)
     }
 
-    func records(for destination: String) throws -> [URL] {
+    func recordURL(_ pair: LANPair) -> URL { file(pair) }
+
+    func allRecords() throws -> [URL] {
         guard files.fileExists(atPath: directory.path) else { return [] }
-        let prefix = Self.digest(destination) + "."
-        return try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).filter {
-            $0.lastPathComponent.hasPrefix(prefix) && $0.pathExtension == "pair"
+        let directoryInfo = try files.attributesOfItem(atPath: directory.path)
+        guard directoryInfo[.type] as? FileAttributeType == .typeDirectory,
+              (directoryInfo[.ownerAccountID] as? NSNumber)?.uint32Value == geteuid() else {
+            throw ViewerError("Invalid LAN pairing directory.")
         }
+        return try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).filter {
+            guard $0.lastPathComponent.range(of: #"^[0-9a-f]{64}\.[0-9a-f]{64}\.pair$"#, options: .regularExpression) != nil
+            else { return false }
+            return try files.attributesOfItem(atPath: $0.path)[.type] as? FileAttributeType == .typeRegular
+        }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    func removeRecord(_ url: URL) throws {
+        guard try allRecords().contains(url), unlink(url.path) == 0 else {
+            throw ViewerError("Could not remove this LAN pairing.")
+        }
+    }
+
+    func records(for destination: String) throws -> [URL] {
+        let prefix = Self.digest(destination) + "."
+        return try allRecords().filter { $0.lastPathComponent.hasPrefix(prefix) }
     }
 
     func forgetAll(for destination: String) throws {

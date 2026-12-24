@@ -102,6 +102,21 @@ import Foundation
     guard let existing = host.virtual, standard.matches(existing) else {
         throw ViewerError("Changed an existing virtual display permanently")
     }
+    host.calls.removeAll()
+    matcher.choose("virtual")
+    await matcher.waitForChanges()
+    try await update(external, [])
+    guard matcher.manual == "virtual", selected.last == "virtual" else { throw ViewerError("Manual selection failed") }
+    matcher.choose("panel")
+    await matcher.waitForChanges()
+    guard selected.last == "panel", host.virtual != nil else { throw ViewerError("Physical display selection failed") }
+    matcher.choose(nil)
+    await matcher.waitForChanges()
+    guard selected.last == "virtual" else { throw ViewerError("Automatic matching did not resume") }
+    try await update(nil, ["panel", "restore"])
+    matcher.choose("missing")
+    await matcher.waitForChanges()
+    guard matcher.manual == nil else { throw ViewerError("Unavailable display selected") }
     host.virtual = nil
     try await update(external, ["create", "virtual"])
     await matcher.finish()

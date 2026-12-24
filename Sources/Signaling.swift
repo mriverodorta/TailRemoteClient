@@ -88,9 +88,14 @@ final class Signaling: DisplayAPI {
         try JSONDecoder().decode([TailPeer].self, from: await request("api/peers", timeout: 4))
     }
 
+    func validNetwork() async -> Bool {
+        guard let pair else { return true }
+        return await LANPair.resolve(pair.address, tail: pair.tail) == pair
+    }
+
     private func request(_ path: String, method: String = "GET", body: Data? = nil,
                          timeout: TimeInterval = 12) async throws -> Data {
-        if let pair, await LANPair.resolve(pair.address, tail: pair.tail) != pair {
+        if !(await validNetwork()) {
             throw ViewerError("The local network changed. Reconnect to the computer.")
         }
         var request = URLRequest(url: base.appendingPathComponent(path), timeoutInterval: timeout)

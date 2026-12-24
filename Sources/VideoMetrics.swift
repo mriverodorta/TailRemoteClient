@@ -1,0 +1,91 @@
+import Foundation
+
+// WebRTC reports cumulative per-stream counters. Compare adjacent samples
+// so startup, earlier resolutions and old sessions don't skew the readout.
+struct VideoSample {
+    let stream: String
+    let timestamp: TimeInterval
+    let frames: Int
+    let decodeSeconds: Double?
+    var path: String?
+    var roundTripSeconds: Double?
+    var receivedBytes: UInt64?
+    var sentBytes: UInt64?
+    var codec: String?
+    var mediaRoute: String?
+    var jitter: Double?
+    var packets: Int?
+    var lost: Int?
+    var dropped: Int?
+    var freezes: Int?
+    var displayed: Int?
+    var rendererDrops: Int?
+    var queuedDelay: Double?
+
+    func performance(since previous: VideoSample?) -> VideoPerformance {
+        guard let previous, stream == previous.stream, frames >= previous.frames,
+              timestamp > previous.timestamp else { return VideoPerformance() }
+        let count = frames - previous.frames
+        let fps = Double(count) / (timestamp - previous.timestamp)
+        var milliseconds: Double?
+        if count > 0, let decodeSeconds, let earlier = previous.decodeSeconds,
+           decodeSeconds.isFinite, earlier.isFinite, decodeSeconds >= earlier {
+            milliseconds = (decodeSeconds - earlier) * 1000 / Double(count)
+        }
+        var result = VideoPerformance(decodeMS: milliseconds, fps: fps)
+        if let roundTripSeconds, roundTripSeconds.isFinite, roundTripSeconds >= 0 {
+            result.rttMS = roundTripSeconds * 1000
+        }
+        // ICE can change paths during a call. Never subtract unrelated counters.
+        if let path, previous.path == path,
+           let receivedBytes, let rx = previous.receivedBytes, receivedBytes >= rx,
+           let sentBytes, let tx = previous.sentBytes, sentBytes >= tx {
+            let bytes = Double(receivedBytes - rx) + Double(sentBytes - tx)
+            result.mbps = bytes * 8 / (timestamp - previous.timestamp) / 1_000_000
+        }
+        result.codec = codec
+        result.mediaRoute = mediaRoute
+        result.jitterMS = jitter.map { $0 * 1000 }
+        result.delayMS = queuedDelay.map { $0 * 1000 }
+        result.dropped = dropped
+        result.freezes = freezes
+        result.rendererDrops = rendererDrops
+        if let displayed, let before = previous.displayed, displayed >= before {
+            result.displayedFPS = Double(displayed - before) / (timestamp - previous.timestamp)
+        }
+        if let packets, let before = previous.packets, packets >= before,
+           let lost, let prior = previous.lost {
+            let missing = max(0, lost - prior)
+            let total = packets - before + missing
+            if total > 0 { result.loss = Double(missing) * 100 / Double(total) }
+        }
+        return result
+    }
+}
+
+struct VideoPerformance: Equatable {
+    var decodeMS: Double?
+    var fps: Double?
+    var rttMS: Double?
+    var mbps: Double?
+    var codec, mediaRoute: String?
+    var jitterMS, delayMS, loss, displayedFPS: Double?
+    var dropped, freezes, rendererDrops: Int?
+
+    var decodeLabel: String {
+        let number = decodeMS.map { String(format: "%.1f", $0) } ?? "—"
+        return number + " ms"
+    }
+    var fpsLabel: String {
+        let number = fps.map { String(format: "%.0f", $0) } ?? "—"
+        return number + " FPS"
+    }
+    var latencyLabel: String {
+        let number = rttMS.map { String(format: "%.0f", $0) } ?? "—"
+        return number + " ms"
+    }
+    var bandwidthLabel: String {
+        let number = mbps.map { String(format: $0 < 0.1 ? "%.2f" : "%.1f", $0) } ?? "—"
+        return number + " Mbps"
+    }
+}

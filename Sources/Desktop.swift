@@ -26,61 +26,17 @@ struct Desktop: NSViewRepresentable {
     }
 }
 
-// WebRTC already schedules decoded frames. Pass VideoToolbox surfaces straight
-// to AVFoundation instead of converting each frame to I420 and uploading it.
-final class DesktopRenderer: NSObject, RTCVideoRenderer {
-    private let output: AVSampleBufferVideoRenderer
-    private var format: CMVideoFormatDescription?
-    private var fallback: ((RTCVideoFrame) -> Void)?
-
-    init(output: AVSampleBufferVideoRenderer, fallback: @escaping (RTCVideoFrame) -> Void) {
-        self.output = output
-        self.fallback = fallback
-    }
-
-    func setSize(_ size: CGSize) {}
-
-    // A single video track delivers frames serially, outside the main thread.
-    func renderFrame(_ frame: RTCVideoFrame?) {
-        guard let frame, let fallback else { return }
-        guard frame.rotation == ._0, let buffer = frame.buffer as? RTCCVPixelBuffer,
-              !buffer.requiresCropping(),
-              frame.width == CVPixelBufferGetWidth(buffer.pixelBuffer),
-              frame.height == CVPixelBufferGetHeight(buffer.pixelBuffer),
-              output.status != .failed else {
-            self.fallback = nil
-            fallback(frame)
-            return
-        }
-        // Don't queue stale frames if the display can't keep up.
-        guard output.isReadyForMoreMediaData else { return }
-        let image = buffer.pixelBuffer
-        do {
-            let description: CMVideoFormatDescription
-            if let format, format.matchesImageBuffer(image) {
-                description = format
-            } else {
-                description = try CMVideoFormatDescription(imageBuffer: image)
-                format = description
-            }
-            let timing = CMSampleTimingInfo(duration: .invalid,
-                presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
-            let sample = try CMSampleBuffer(imageBuffer: image, formatDescription: description, sampleTiming: timing)
-            sample.sampleAttachments[0][.displayImmediately] = true
-            output.enqueue(sample)
-        } catch {
-            self.fallback = nil
-            fallback(frame)
-        }
-    }
-}
-
 final class DesktopView: NSView {
     weak var stage: StageView?
     private var video = NSView(frame: .zero)
     private var renderer: RTCVideoRenderer?
     private var receiver: Receiver?
-    var inputReady: Bool { receiver?.ready == true }
+    var inputReady: Bool { receiver?.ready == true && stage?.session?.readout.stalled != true }
+    func suspendInput() {
+        (window as? DisplayWindow)?.stopCapture()
+        releaseInput()
+        receiver?.clipboard?.cancelCopy()
+    }
     private var keys = Set<UInt16>()
     private var paste: Task<Void, Never>?
     private var deferredKeys = [CapturedKeyboard.Stroke]()
@@ -96,6 +52,15 @@ final class DesktopView: NSView {
         super.hitTest(point) == nil ? nil : self
     }
 
+    func presentationCounts() async -> (displayed: Int, dropped: Int)? {
+        if #available(macOS 14.4, *), let display = video.layer as? AVSampleBufferDisplayLayer,
+           let metrics = await display.sampleBufferRenderer.videoPerformanceMetrics {
+            return (max(0, metrics.totalNumberOfFrames - metrics.numberOfDroppedFrames),
+                    metrics.numberOfDroppedFrames)
+        }
+        return nil
+    }
+
     func attach(_ rtc: Receiver?) {
         receiver = rtc
         rtc?.clipboard?.onError = { [weak self] in self?.showNotice($0) }
@@ -105,7 +70,7 @@ final class DesktopView: NSView {
         display.videoGravity = .resizeAspect
         video.layer = display
         video.wantsLayer = true
-        let direct = DesktopRenderer(output: display.sampleBufferRenderer) { [weak self, weak rtc] frame in
+        let direct = DesktopRenderer(output: display.sampleBufferRenderer, meter: rtc.renderMeter) { [weak self, weak rtc] frame in
             DispatchQueue.main.async { [weak self, weak rtc] in
                 guard let self, let rtc, self.receiver === rtc,
                       let current = self.renderer as? DesktopRenderer else { return }
@@ -186,6 +151,7 @@ final class DesktopView: NSView {
     }
 
     func sendKey(_ stroke: CapturedKeyboard.Stroke) {
+        guard stage?.session?.readout.stalled != true else { return }
         if paste != nil {
             deferredKeys.append(stroke)
             return
@@ -281,7 +247,7 @@ final class DesktopView: NSView {
         guard window?.firstResponder === self, event.type == .keyDown,
               event.modifierFlags.contains(.command), Keyboard.keys[event.keyCode] != nil else { return false }
         // Keep Quit, Close and full-screen controls on the viewing Mac.
-        if event.keyCode == 3 && event.modifierFlags.contains(.control) {
+        if Keyboard.route(event.keyCode, flags: event.modifierFlags, capture: false) == .exit {
             stage?.toggleDisplay()
             return true
         }
@@ -297,6 +263,7 @@ final class DesktopView: NSView {
     }
 
     private func pointer(_ event: NSEvent, down: Bool? = nil) {
+        if down != nil && !inputReady { return }
         if buttons.isEmpty, (superview as? OverlaySurface)?.covers(event.locationInWindow) == true { return }
         let location = convert(event.locationInWindow, from: nil)
         guard let p = Geometry.point(location, video.frame, clamp: !buttons.isEmpty) else { return }
@@ -335,7 +302,7 @@ final class DesktopView: NSView {
     override func otherMouseDown(with event: NSEvent) { pointer(event, down: true) }
     override func otherMouseUp(with event: NSEvent) { pointer(event, down: false) }
     override func scrollWheel(with event: NSEvent) {
-        guard window?.isKeyWindow == true,
+        guard inputReady, window?.isKeyWindow == true,
               (superview as? OverlaySurface)?.covers(event.locationInWindow) != true,
               let p = Geometry.point(convert(event.locationInWindow, from: nil), video.frame) else { return }
         receiver?.send(Wire.wheel(p, dx: -Float(event.scrollingDeltaX), dy: -Float(event.scrollingDeltaY),

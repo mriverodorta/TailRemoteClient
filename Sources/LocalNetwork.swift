@@ -63,6 +63,30 @@ struct LocalSubnet: Equatable {
     }
 }
 
+enum MediaPath {
+    static func classify(_ address: String, networks: [LocalSubnet] = LocalSubnet.current) -> String? {
+        if address.lowercased().hasPrefix("fd7a:115c:a1e0:") { return "Tail" }
+        guard let ip = LocalSubnet.number(address) else { return nil }
+        if ip >> 22 == 0x191 { return "Tail" }
+        return networks.contains(where: { $0.contains(ip) }) ? "LAN" : nil
+    }
+
+    // Restrict both the offer sent to the host and its answer to overlay candidates.
+    static func tailOnly(_ sdp: String) throws -> String {
+        let eol = sdp.contains("\r\n") ? "\r\n" : "\n"
+        var found = false
+        let lines = sdp.components(separatedBy: eol).filter { line in
+            guard line.hasPrefix("a=candidate:") else { return true }
+            let parts = line.split(separator: " ")
+            guard parts.count >= 8, classify(String(parts[4]), networks: []) == "Tail" else { return false }
+            found = true
+            return true
+        }
+        guard found else { throw ViewerError("No Tailscale media route. Check Tailscale on both Macs.") }
+        return lines.joined(separator: eol)
+    }
+}
+
 enum LocalCommand {
     static func output(_ executable: String, _ arguments: [String]) -> String? {
         let process = Process(), pipe = Pipe()

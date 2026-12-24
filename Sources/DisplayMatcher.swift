@@ -24,6 +24,7 @@ private extension Host.Display {
     private let original: String
     private var switched = false
     private var change: (applied: Host.Display, created: Bool)?
+    private(set) var manual: String?
     private var requested: ScreenMode?
     private var revision = 0
     private var closing = false
@@ -44,6 +45,18 @@ private extension Host.Display {
     func update(_ mode: ScreenMode?) {
         guard !closing, mode != requested else { return }
         requested = mode
+        if manual == nil { schedule() }
+    }
+
+    func choose(_ display: String?) {
+        guard !closing, manual != display else { return }
+        manual = display
+        schedule()
+    }
+
+    private func schedule() {
+        let mode = requested
+        let choice = manual
         revision += 1
         let token = revision
         let previous = work
@@ -51,13 +64,29 @@ private extension Host.Display {
             await previous?.value
             guard revision == token else { return }
             do {
-                if let mode {
+                if choice != nil || (switched && change == nil) {
+                    try await restore()
+                    guard revision == token else { return }
+                }
+                if let choice {
+                    let host = try await api.status()
+                    guard revision == token else { return }
+                    guard host.displays.contains(where: { $0.id == choice }) else {
+                        throw ViewerError("This display is no longer available.")
+                    }
+                    if choice != original {
+                        switched = true
+                        try await api.selectDisplay(choice, session: session)
+                    }
+                    onSelection?(choice)
+                } else if let mode {
                     try await match(mode, token: token)
                 } else {
                     try await restore()
                 }
             } catch {
                 guard revision == token else { return }
+                manual = nil
                 requested = nil
                 do {
                     try await restore()

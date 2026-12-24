@@ -1,22 +1,21 @@
 import SwiftUI
 
 // Use the property wrapper on command-line toolchains without SwiftUIMacros.
-private typealias ViewState<Value> = SwiftUI.State<Value>
+typealias ViewState<Value> = SwiftUI.State<Value>
 
 @MainActor final class ViewerDelegate: NSObject, NSApplicationDelegate {
-    let session = Session()
+    private var showMenu: Bool { UserDefaults.standard.bool(forKey: "showViewerMenu") }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        !HostWindows.shared.running
+        !HostWindows.shared.running && !showMenu
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        session.disconnect()
-        let cleanup = session.cleanup
-        guard cleanup != nil || HostWindows.shared.running else { return .terminateNow }
+        let cleanup = ViewerSessions.shared.stop()
+        guard !cleanup.isEmpty || HostWindows.shared.running else { return .terminateNow }
         Task {
             await HostWindows.shared.stop()
-            await cleanup?.value
+            for task in cleanup { await task.value }
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
@@ -37,14 +36,16 @@ private typealias ViewState<Value> = SwiftUI.State<Value>
 struct TailRemoteClient: App {
     @NSApplicationDelegateAdaptor(ViewerDelegate.self) private var delegate
     @StateObject private var windows = HostWindows.shared
+    @AppStorage("showViewerMenu") private var showMenu = false
     var body: some Scene {
-        Window("TailRemote Client", id: "viewer") {
-            ViewerWindow(session: delegate.session)
+        WindowGroup("TailRemote Client", id: "viewer", for: UUID.self) { token in
+            ViewerWindow(launchToken: token.wrappedValue)
         }
         .defaultSize(width: 880, height: 560)
         .windowResizability(.contentMinSize)
+        Settings { ViewerSettings(windows: windows) }
         MenuBarExtra("TailRemote Client", systemImage: "macwindow.on.rectangle",
-                     isInserted: .constant(windows.running)) {
+                     isInserted: .constant(windows.running || showMenu)) {
             WindowMenu(windows: windows)
         }
     }
@@ -53,8 +54,23 @@ struct TailRemoteClient: App {
 private struct WindowMenu: View {
     @ObservedObject var windows: HostWindows
     @Environment(\.openWindow) private var openWindow
+    @AppStorage("computers") private var saved = Data()
+    @AppStorage(LibraryOrder.key) private var order = Data()
     var body: some View {
-        Text(windows.status)
+        if windows.running { Text(windows.status) }
+        let computers = Computer.library(saved) ?? []
+        if !computers.isEmpty {
+            Section("Connect") {
+                ForEach(LibraryOrder.decode(order).sorted(computers)) { computer in
+                    Button(computer.name) {
+                        let token = ViewerSessions.shared.prepare(computer)
+                        NSApp.activate()
+                        openWindow(id: "viewer", value: token)
+                    }
+                }
+            }
+        }
+        SettingsLink { Text("Settings…") }
         Button("Show TailRemote Client") {
             NSApp.activate()
             openWindow(id: "viewer")
@@ -66,7 +82,7 @@ private struct WindowMenu: View {
     }
 }
 
-private struct WindowSettings: View {
+struct WindowSettings: View {
     @ObservedObject var windows: HostWindows
     @Environment(\.dismiss) private var dismiss
     @ViewState private var audioPeers = [FoundComputer]()
@@ -108,7 +124,12 @@ private struct WindowSettings: View {
 }
 
 struct ViewerWindow: View {
-    @ObservedObject var session: Session
+    @StateObject private var session = Session()
+    let launchToken: UUID?
+    @AppStorage(LibraryOrder.key) private var order = Data()
+    @Environment(\.openWindow) private var openWindow
+    @ViewState private var configuring = false
+    @ViewState private var wakeMessage: String?
     @AppStorage("computers") private var saved = Data()
     @ViewState private var selected: Int?
     @ViewState private var discovering = true
@@ -126,7 +147,7 @@ struct ViewerWindow: View {
     @FocusState private var focused: Bool
 
     private var computers: [Computer] {
-        (try? JSONDecoder().decode([Computer].self, from: saved)) ?? []
+        Computer.library(saved) ?? []
     }
     private var current: Computer? { computers.first { $0.id == selected } }
     private var endpoint: Endpoint? { try? Endpoint(address) }
@@ -141,7 +162,10 @@ struct ViewerWindow: View {
                             availabilityRefresh += 1
                         }
                     Divider()
-                    if discovering {
+                    if Computer.library(saved) == nil {
+                        ContentUnavailableView("Saved computers unavailable", systemImage: "exclamationmark.triangle",
+                            description: Text("The saved list could not be read. The original data is still on this Mac."))
+                    } else if discovering {
                         DiscoveryView(saved: computers, refreshSaved: { availabilityRefresh += 1 },
                                       save: { saving = $0 }, connect: { device, secureOnly in
                             session.connect(device, tailscaleOnly: secureOnly)
@@ -181,7 +205,24 @@ struct ViewerWindow: View {
         }
         .frame(minWidth: session.phase == .live ? SessionTitleBar.minimumWidth : 720,
                minHeight: session.phase == .live ? 180 : 490)
+        .onAppear {
+            ViewerSessions.shared.add(session)
+            if let launchToken, let computer = ViewerSessions.shared.take(launchToken) {
+                choose(computer)
+                session.connect(computer.destination())
+            }
+        }
+        .onChange(of: session.phase) { _, phase in
+            guard phase == .live, let profile = session.target?.profile else { return }
+            changeOrder { $0.visit(profile.id) }
+        }
         .onDisappear { session.disconnect() }
+        .sheet(isPresented: $configuring) {
+            if let current { ComputerSettings(computer: current) }
+        }
+        .alert("Wake-on-LAN", isPresented: Binding(get: { wakeMessage != nil },
+            set: { if !$0 { wakeMessage = nil } })) { Button("OK") { wakeMessage = nil } }
+            message: { Text(wakeMessage ?? "") }
         .onChange(of: session.learnedProfile) { _, update in
             if let update, let original = session.target?.profile { learn(update, from: original) }
         }
@@ -197,6 +238,7 @@ struct ViewerWindow: View {
         .alert("Remove this computer?", isPresented: $removing) {
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) {
+                if let selected { changeOrder { $0.remove(selected) } }
                 store(computers.filter { $0.id != selected })
                 choose(nil)
             }
@@ -228,6 +270,18 @@ struct ViewerWindow: View {
                        disconnect: { session.disconnect() })
     }
 
+    private func changeOrder(_ edit: (inout LibraryOrder) -> Void) {
+        var value = LibraryOrder.decode(order)
+        edit(&value)
+        if let encoded = try? JSONEncoder().encode(value) { order = encoded }
+    }
+
+    private func favorite(_ id: Int) {
+        changeOrder { value in
+            if !value.favorites.insert(id).inserted { value.favorites.remove(id) }
+        }
+    }
+
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 9) {
@@ -246,12 +300,24 @@ struct ViewerWindow: View {
             }
             ScrollView {
                 VStack(spacing: 3) {
-                    ForEach(computers) { computer in
+                    let ordering = LibraryOrder.decode(order)
+                    ForEach(ordering.sorted(computers)) { computer in
                         SavedComputerRow(computer: computer, active: selected == computer.id,
+                                         favorite: ordering.favorites.contains(computer.id),
+                                         recent: ordering.recent.contains(computer.id),
                                          refresh: availabilityRefresh, select: { choose(computer) }) {
                             guard session.phase == .idle else { return }
                             choose(computer)
                             session.connect(computer.destination())
+                        }
+                        .contextMenu {
+                            Button("Connect in New Window") {
+                                openWindow(id: "viewer", value: ViewerSessions.shared.prepare(computer))
+                            }
+                            Button(ordering.favorites.contains(computer.id) ? "Remove from Favorites" : "Add to Favorites") {
+                                favorite(computer.id)
+                            }
+                            Button("Computer Settings…") { choose(computer); configuring = true }
                         }
                     }
                 }
@@ -263,6 +329,8 @@ struct ViewerWindow: View {
             } label: {
                 Label("Add Computer", systemImage: "plus.circle").frame(maxWidth: .infinity, alignment: .leading)
             }.buttonStyle(.plain).padding(8).keyboardShortcut("n", modifiers: .command)
+            SettingsLink { Label("Settings", systemImage: "gearshape").frame(maxWidth: .infinity, alignment: .leading) }
+                .buttonStyle(.plain).padding(8)
             Button { windowSettings = true } label: {
                 Label("Window Management", systemImage: "macwindow.on.rectangle")
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -295,7 +363,7 @@ struct ViewerWindow: View {
                 }
             }
             .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
-            Label(computer.tail == nil ? "Local network only" : "Automatic · Trusted LAN first, then Tailscale",
+            Label(computer.tail == nil ? "Local network only" : ViewerOptions.read(computer.pairingDestination).policy.rawValue,
                   systemImage: computer.tail == nil ? "network" : "arrow.triangle.swap")
                 .font(.callout).foregroundStyle(.secondary)
             Button { connect() } label: {
@@ -303,12 +371,28 @@ struct ViewerWindow: View {
                     .fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 27)
             }.buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
             HStack(spacing: 18) {
-                Button { edit = true } label: { Label("Edit Computer", systemImage: "pencil") }
+                Button { edit = true } label: { Label("Edit", systemImage: "pencil") }
+                Button { configuring = true } label: { Label("Settings", systemImage: "slider.horizontal.3") }
                 Menu {
                     if computer.tail != nil {
                         Button("Use Tailscale Only") { connect(tailscaleOnly: true) }
                     }
-                    Button("Pair with LAN…") { connect(tailscaleOnly: false, pairLAN: true) }
+                    if let key = computer.pairingDestination, ViewerOptions.read(key).policy == .automatic || computer.tail == nil {
+                        Button("Pair with LAN…") { connect(tailscaleOnly: false, pairLAN: true) }
+                    }
+                    if let key = computer.pairingDestination,
+                       let data = UserDefaults.standard.data(forKey: WakeTarget.key(key)),
+                       let target = try? JSONDecoder().decode(WakeTarget.self, from: data) {
+                        Button("Wake on LAN") {
+                            Task {
+                                do { try await target.send(); wakeMessage = "Wake request sent. The computer may need a moment." }
+                                catch { wakeMessage = error.localizedDescription }
+                            }
+                        }
+                    }
+                    Button(LibraryOrder.decode(order).favorites.contains(computer.id) ? "Remove from Favorites" : "Add to Favorites") {
+                        favorite(computer.id)
+                    }
                     if hasPairings {
                         Button("Forget LAN Pairings…", role: .destructive) { forgetting = true }
                     }
@@ -422,6 +506,7 @@ struct ViewerWindow: View {
     }
 
     private func store(_ computers: [Computer]) {
+        guard Computer.library(saved) != nil else { return }
         if let data = try? JSONEncoder().encode(computers) { saved = data }
     }
     private func choose(_ computer: Computer?) {
@@ -445,243 +530,5 @@ struct ViewerWindow: View {
                 system: "", tail: target, direct: nil, nearby: false)
             session.connect(computer, tailscaleOnly: tailscaleOnly, pairLAN: pairLAN)
         } catch { validation = error.localizedDescription }
-    }
-}
-
-private struct SavedComputerRow: View {
-    let computer: Computer
-    let active: Bool
-    let refresh: Int
-    let select, connect: () -> Void
-    @ViewState private var availability = ComputerAvailability.checking
-
-    private struct Check: Equatable {
-        let computer: Computer
-        let refresh: Int
-    }
-
-    var body: some View {
-        Button(action: select) {
-            HStack(spacing: 9) {
-                Image(systemName: "desktopcomputer").frame(width: 18).foregroundStyle(Color.accentColor)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: computer.name).lineLimit(1).truncationMode(.middle)
-                        .fontWeight(active ? .semibold : .medium)
-                    HStack(spacing: 5) {
-                        Circle().fill(availability.online ? Color.green : .gray).frame(width: 7, height: 7)
-                        Text(verbatim: availability.rawValue).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(9)
-            .background(Color.accentColor.opacity(active ? 0.13 : 0), in: RoundedRectangle(cornerRadius: 8))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .simultaneousGesture(TapGesture(count: 2).onEnded { connect() })
-        .help("\(availability.description) · Double-click to connect to \(computer.name)")
-        .accessibilityLabel(Text(verbatim: computer.name))
-        .accessibilityValue(Text(verbatim: availability.description))
-        .accessibilityAction(named: "Connect", connect)
-        .onChange(of: computer) { availability = .checking }
-        .task(id: Check(computer: computer, refresh: refresh)) {
-            while !Task.isCancelled {
-                let result = await computer.availability()
-                guard !Task.isCancelled else { return }
-                availability = result
-                do { try await Task.sleep(for: .seconds(25)) } catch { return }
-            }
-        }
-    }
-}
-
-private struct Editor: View {
-    @ViewState var name: String
-    @ViewState var address: String
-    @ViewState var local: String
-    let editing: Bool
-    let save: (String, String, String?) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @ViewState private var error = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(editing ? "Edit Computer" : "Save Computer").font(.title2.bold())
-            TextField("Computer name", text: $name)
-            VStack(alignment: .leading, spacing: 6) {
-                Label("Tailscale", systemImage: "lock.shield").fontWeight(.medium)
-                TextField("computer.example.ts.net", text: $address).accessibilityLabel("Tailscale address")
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Label("Local network", systemImage: "network").fontWeight(.medium)
-                TextField("Detect automatically", text: $local).accessibilityLabel("LAN address")
-                Text("Leave blank to detect changes automatically. Enter a private IPv4 address to use a specific listener. The default port is 7444.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            if !error.isEmpty { Text(error).foregroundStyle(.red).font(.callout) }
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") {
-                    do {
-                        let lan = try Computer.localURL(local)
-                        let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !text.isEmpty || lan != nil else { throw ViewerError("Enter a Tailscale or LAN address.") }
-                        let link = text.isEmpty ? "" : try Endpoint(text).url.absoluteString
-                        save(name.trimmingCharacters(in: .whitespacesAndNewlines), link, lan)
-                    } catch { self.error = error.localizedDescription }
-                }.keyboardShortcut(.defaultAction).disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }.textFieldStyle(.roundedBorder).controlSize(.large).padding(24).frame(width: 410)
-    }
-}
-
-private struct DiscoveryView: View {
-    let saved: [Computer]
-    let refreshSaved: () -> Void
-    let save: (FoundComputer) -> Void
-    let connect: (FoundComputer, Bool) -> Void
-    @StateObject private var discovery = Discovery()
-    @ViewState private var search = ""
-
-    private func profile(_ device: FoundComputer) -> Computer? {
-        saved.first { $0.matches(device) }
-    }
-
-    private func label(_ device: FoundComputer) -> String {
-        if let match = profile(device) { return match.name }
-        return device.name.isEmpty ? (device.tail?.url.host ?? "Computer") : device.name
-    }
-
-    private var matches: [FoundComputer] {
-        discovery.computers.filter { item in
-            search.isEmpty || [label(item), item.name, item.system, item.tail?.url.host ?? "", item.route]
-                .contains { $0.localizedCaseInsensitiveContains(search) }
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Discover").font(.system(size: 24, weight: .semibold))
-                Spacer()
-                if discovery.loading { ProgressView().controlSize(.small) }
-                Button {
-                    refreshSaved()
-                    Task { await discovery.refresh() }
-                } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.borderless).disabled(discovery.loading)
-                    .help("Refresh computers").accessibilityLabel("Refresh computers")
-            }
-            HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Find a computer", text: $search).textFieldStyle(.plain)
-                if !search.isEmpty {
-                    Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Clear search")
-                }
-            }
-            .padding(9).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 9))
-            if !discovery.warning.isEmpty { Text(discovery.warning).font(.callout).foregroundStyle(.secondary) }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 6) {
-                    let hosts = matches
-                    if !hosts.isEmpty {
-                        heading("TailRemote", count: hosts.count)
-                        ForEach(hosts) { device in deviceRow(device) }
-                    } else if !discovery.loading {
-                        ContentUnavailableView(search.isEmpty ? "No computers found" : "No matching computers",
-                            systemImage: "network", description: Text(search.isEmpty ?
-                                "Start TailRemote on another computer or use Quick Connect." : "Try a different name."))
-                    }
-                }
-            }
-            Divider()
-            Label("Paired computers use your trusted LAN first.", systemImage: "checkmark.shield")
-                .foregroundStyle(.secondary).font(.callout)
-        }
-        .padding(24).background(Color(nsColor: .controlBackgroundColor))
-        .task { await discovery.run() }
-    }
-
-    private func heading(_ title: String, count: Int) -> some View {
-        HStack {
-            Text(title).font(.headline)
-            Text("\(count)").foregroundStyle(.secondary).font(.callout.monospacedDigit())
-        }.padding(.bottom, 3)
-    }
-
-    private func deviceRow(_ item: FoundComputer) -> some View {
-        let system = item.system.lowercased()
-        let icon = system.contains("ios") ? "iphone" : system.contains("android") ? "smartphone" :
-            system.contains("mac") ? "laptopcomputer" : "desktopcomputer"
-        let device = FoundComputer(name: label(item), system: item.system, tail: item.tail, direct: item.direct,
-            nearby: item.nearby, profile: profile(item))
-        return HStack(spacing: 12) {
-            HStack(spacing: 12) {
-                Image(systemName: icon).font(.system(size: 20)).frame(width: 32)
-                    .foregroundStyle(Color.accentColor)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: device.name).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
-                    HStack(spacing: 5) {
-                        Circle().fill(item.nearby ? Color.green : .blue).frame(width: 6, height: 6)
-                        Text([item.system, item.route].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.leading, 12).padding(.vertical, 10)
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2) { connect(device, false) }
-            .help("Double-click to connect to \(device.name)")
-            Button("Connect") { connect(device, false) }
-                .help("Connect to \(device.name)")
-            Menu {
-                Button("Save as Computer…") { save(device) }
-                if device.tail != nil {
-                    Button("Use Tailscale Only") { connect(device, true) }
-                }
-            } label: { Image(systemName: "ellipsis.circle") }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .accessibilityLabel("Connection options for \(device.name)")
-        }
-        .padding(.trailing, 12)
-        .background(.quaternary.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
-    }
-}
-
-private struct PairComputer: View {
-    let pair: LANPair
-    let message: String
-    @ObservedObject var session: Session
-    @ViewState private var passcode = ""
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            Image(systemName: "network.badge.shield.half.filled").font(.largeTitle).foregroundStyle(Color.accentColor)
-            Text("Pair with " + (session.target?.name ?? "this computer")).font(.title2.bold()).lineLimit(2)
-            Text(verbatim: pair.address.url.absoluteString).font(.body.monospaced()).foregroundStyle(.secondary)
-            Text("Enter the Direct Network passcode from TailRemote on the other computer. Only pair on a trusted LAN. HTTP exposes the passcode and clipboard to anyone monitoring this connection.")
-                .fixedSize(horizontal: false, vertical: true)
-            SecureField("Direct Network passcode", text: $passcode).textFieldStyle(.roundedBorder)
-                .controlSize(.large).focused($focused).onAppear { focused = true }
-            Text(pair.networkID == nil ? "This network has no recognizable gateway. Use the passcode once." :
-                    "This Mac encrypts the LAN passcode locally with its Secure Enclave. The pairing applies only to this network.")
-                .font(.callout).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if !message.isEmpty { Text(message).foregroundStyle(.red) }
-            HStack {
-                Button("Cancel") { session.disconnect() }.keyboardShortcut(.cancelAction)
-                Spacer()
-                if pair.tail != nil { Button("Use Tailscale") { session.retry(tailscaleOnly: true) } }
-                Button(pair.networkID == nil ? "Connect" : "Pair & Connect") {
-                    session.pair(pair, code: passcode.trimmingCharacters(in: .whitespacesAndNewlines))
-                    passcode = ""
-                }.keyboardShortcut(.defaultAction).disabled(passcode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }.frame(maxWidth: 430).padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

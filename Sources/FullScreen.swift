@@ -48,7 +48,7 @@ import SwiftUI
     var capturesShortcuts: Bool { capture.state == .active }
     private let keyboard = KeyboardCapture()
     var canCapture: Bool {
-        guard let desktop = stage?.desktop else { return false }
+        guard let desktop = stage?.desktop, stage?.session?.options.resumeCapture != false else { return false }
         return NSApp.isActive && isKeyWindow && isVisible && parent != nil &&
             firstResponder === desktop && desktop.inputReady &&
             NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
@@ -304,7 +304,7 @@ private final class ToolbarRegion: NSView {
     }
 
     private func hide() {
-        guard revealed else { return }
+        guard revealed, (window as? DisplayWindow)?.stage?.session?.readout.diagnosticsVisible != true else { return }
         revealed = false
         region.interactive = false
         slide()
@@ -348,6 +348,7 @@ private final class ToolbarRegion: NSView {
     }
 
     @objc func cancel() {
+        guard (window as? DisplayWindow)?.stage?.session?.readout.diagnosticsVisible != true else { return }
         revealed = false
         region.interactive = false
         bar.isHidden = true
@@ -431,6 +432,12 @@ private final class ToolbarRegion: NSView {
         center.addObserver(self, selector: #selector(fitScreen), name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
         if window.styleMask.contains(.fullScreen) {
             DispatchQueue.main.async { [weak self] in self?.enterSpace() }
+        } else if session?.resumeFullScreen == true {
+            session?.resumeFullScreen = false
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window?.isKeyWindow == true, self.session?.phase == .live else { return }
+                self.enter()
+            }
         }
     }
 

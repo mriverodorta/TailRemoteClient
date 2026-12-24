@@ -41,6 +41,7 @@ struct Host: Decodable {
         let port: Int
         let addresses: [Address]
     }
+    var codecs: [String]?
     var lan: [LAN]?
     var direct: Direct?
     var url: String?
@@ -53,6 +54,7 @@ struct Host: Decodable {
     struct Connection: Decodable {
         let id: String
         var width, height: Int?
+        var fps: Double?
     }
     let platform: String?
     let sessions: [Connection]?
@@ -105,7 +107,8 @@ struct Offer: Encodable {
     let fps = 60
     let audio = false
     let showCursor = false
-    let codec = "H264"
+    var codec = "H264"
+    var hevcLevel: Int?
 }
 struct Answer: Decodable { let sessionID, sdp: String }
 

@@ -14,14 +14,14 @@ extension NSEvent.ModifierFlags {
 
 enum Keyboard {
     enum Route { case standard, toggle, exit, remote }
-    static let captureShortcut = "⌃⌥⇧G"
+    static var captureShortcut: String { ShortcutChoice.capture.rawValue }
 
     static func route(_ code: UInt16, flags: NSEvent.ModifierFlags, capture: Bool) -> Route {
         let modifiers = flags.intersection([.control, .command, .option, .shift])
         // Rectangle uses Control-Option-G to move a window to the last third.
-        if code == 5, modifiers == [.control, .option, .shift] { return .toggle }
+        if code == ShortcutChoice.capture.code, modifiers == [.control, .option, .shift] { return .toggle }
         if capture, keys[code] != nil { return .remote }
-        if code == 3, modifiers == [.control, .command] { return .exit }
+        if code == ShortcutChoice.full.code, modifiers == [.control, .command] { return .exit }
         return .standard
     }
 

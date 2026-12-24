@@ -8,7 +8,8 @@ import VideoToolbox
 private final class MacDecoder: NSObject, RTCVideoDecoderFactory {
     private let decoder = RTCDefaultVideoDecoderFactory()
     func createDecoder(_ info: RTCVideoCodecInfo) -> RTCVideoDecoder? {
-        decoder.createDecoder(info)
+        if info.name.uppercased() == "H265" { return HEVCDecoder() }
+        return decoder.createDecoder(info)
     }
     func supportedCodecs() -> [RTCVideoCodecInfo] {
         let standard = decoder.supportedCodecs()
@@ -18,7 +19,10 @@ private final class MacDecoder: NSObject, RTCVideoDecoderFactory {
                 "packetization-mode": "1", "level-asymmetry-allowed": "1", "profile-level-id": profile
             ])
         }
-        return profiles + standard.filter { $0.name.uppercased() != "H264" }
+        let hevc = HEVCDecoder.available ? [RTCVideoCodecInfo(name: "H265", parameters: [
+            "profile-id": "1", "tier-flag": "0", "level-id": "156", "tx-mode": "SRST"
+        ])] : []
+        return profiles + hevc + standard.filter { $0.name.uppercased() != "H264" }
     }
 }
 
@@ -37,67 +41,6 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
             dimensions = CGSize(width: Int(frame.width), height: Int(frame.height))
             frames += 1
         }
-    }
-}
-
-// WebRTC reports cumulative per-stream counters. Compare adjacent samples
-// so startup, earlier resolutions and old sessions don't skew the readout.
-struct VideoSample {
-    let stream: String
-    let timestamp: TimeInterval
-    let frames: Int
-    let decodeSeconds: Double?
-    var path: String?
-    var roundTripSeconds: Double?
-    var receivedBytes: UInt64?
-    var sentBytes: UInt64?
-
-    func performance(since previous: VideoSample?) -> VideoPerformance {
-        guard let previous, stream == previous.stream, frames >= previous.frames,
-              timestamp > previous.timestamp else { return VideoPerformance() }
-        let count = frames - previous.frames
-        let fps = Double(count) / (timestamp - previous.timestamp)
-        var milliseconds: Double?
-        if count > 0, let decodeSeconds, let earlier = previous.decodeSeconds,
-           decodeSeconds.isFinite, earlier.isFinite, decodeSeconds >= earlier {
-            milliseconds = (decodeSeconds - earlier) * 1000 / Double(count)
-        }
-        var result = VideoPerformance(decodeMS: milliseconds, fps: fps)
-        if let roundTripSeconds, roundTripSeconds.isFinite, roundTripSeconds >= 0 {
-            result.rttMS = roundTripSeconds * 1000
-        }
-        // ICE can change paths during a call. Never subtract unrelated counters.
-        if let path, previous.path == path,
-           let receivedBytes, let rx = previous.receivedBytes, receivedBytes >= rx,
-           let sentBytes, let tx = previous.sentBytes, sentBytes >= tx {
-            let bytes = Double(receivedBytes - rx) + Double(sentBytes - tx)
-            result.mbps = bytes * 8 / (timestamp - previous.timestamp) / 1_000_000
-        }
-        return result
-    }
-}
-
-struct VideoPerformance: Equatable {
-    var decodeMS: Double?
-    var fps: Double?
-    var rttMS: Double?
-    var mbps: Double?
-
-    var decodeLabel: String {
-        let number = decodeMS.map { String(format: "%.1f", $0) } ?? "—"
-        return number + " ms"
-    }
-    var fpsLabel: String {
-        let number = fps.map { String(format: "%.0f", $0) } ?? "—"
-        return number + " FPS"
-    }
-    var latencyLabel: String {
-        let number = rttMS.map { String(format: "%.0f", $0) } ?? "—"
-        return number + " ms"
-    }
-    var bandwidthLabel: String {
-        let number = mbps.map { String(format: $0 < 0.1 ? "%.2f" : "%.1f", $0) } ?? "—"
-        return number + " Mbps"
     }
 }
 
@@ -130,13 +73,16 @@ struct VideoPerformance: Equatable {
     private var audio: RTCRtpTransceiver?
     private(set) var receivingAudio = false
     let meter = FrameMeter()
+    let renderMeter = RenderMeter()
     let clipboard: ClipboardSync?
     private let input: RTCDataChannel
     private let mouse: RTCDataChannel?
     private var closed = false
+    private let restrictMedia: Bool
     var ready: Bool { input.readyState == .open && meter.snapshot.count > 0 }
 
-    init(clipboard: ClipboardSync? = nil) throws {
+    init(clipboard: ClipboardSync? = nil, hevc: Bool = false, restrictMedia: Bool = false) throws {
+        self.restrictMedia = restrictMedia
         let pc = try Self.makePeer()
         let direction = RTCRtpTransceiverInit()
         direction.direction = .recvOnly
@@ -145,7 +91,8 @@ struct VideoPerformance: Equatable {
               let reliable = pc.dataChannel(forLabel: "input", configuration: RTCDataChannelConfiguration())
         else { throw ViewerError("Cannot create the video or input channel.") }
         let codecs = Self.factory.rtpReceiverCapabilities(forKind: "video").codecs
-        let selected = codecs.filter { ["h264","rtx"].contains($0.name.lowercased()) }
+        let hevcCodecs = codecs.filter { $0.name.uppercased() == "H265" }
+        let selected = (hevc ? hevcCodecs : []) + codecs.filter { ["h264","rtx"].contains($0.name.lowercased()) }
         guard selected.contains(where: { $0.name.uppercased() == "H264" }) else {
             throw ViewerError("H.264 decoding is unavailable on this Mac.")
         }
@@ -173,11 +120,12 @@ struct VideoPerformance: Equatable {
 
     func offer() async throws -> String {
         let description = try await peer.offer(for: Self.constraints)
-        return try await Self.localSDP(description, on: peer)
+        let sdp = try await Self.localSDP(description, on: peer)
+        return restrictMedia ? try MediaPath.tailOnly(sdp) : sdp
     }
 
     func accept(_ sdp: String) async throws {
-        try await peer.setRemoteDescription(RTCSessionDescription(type: .answer, sdp: sdp))
+        try await peer.setRemoteDescription(RTCSessionDescription(type: .answer, sdp: restrictMedia ? try MediaPath.tailOnly(sdp) : sdp))
     }
 
     // Match the TailRemote viewer's stereo Opus negotiation. Do not add a
@@ -229,7 +177,7 @@ struct VideoPerformance: Equatable {
             let offer = RTCSessionDescription(type: .offer, sdp: Self.stereoOffer(proposal.sdp))
             let sdp = try await Self.localSDP(offer, on: peer)
             guard !closed else { throw CancellationError() }
-            let reply = try await exchange(sdp)
+            let reply = try await exchange(restrictMedia ? MediaPath.tailOnly(sdp) : sdp)
             guard !closed else { throw CancellationError() }
             try await accept(reply)
             var direction = RTCRtpTransceiverDirection.inactive
@@ -263,13 +211,25 @@ struct VideoPerformance: Equatable {
             let transport = (stat.values["transportId"] as? String).flatMap { stats[$0] }
             let path = transport?.values["selectedCandidatePairId"] as? String
             let pair = path.flatMap { stats[$0] }
+            let codec = (stat.values["codecId"] as? String).flatMap { stats[$0]?.values["mimeType"] as? String }
+            let remote = (pair?.values["remoteCandidateId"] as? String).flatMap { stats[$0] }
+            let address = (remote?.values["address"] ?? remote?.values["ip"]) as? String
+            let media = address.flatMap { MediaPath.classify($0) }
+            let render = renderMeter.snapshot
             return VideoSample(stream: id, timestamp: stat.timestamp_us / 1_000_000,
                                frames: frames.intValue,
                                decodeSeconds: (stat.values["totalDecodeTime"] as? NSNumber)?.doubleValue,
                                path: path,
                                roundTripSeconds: (pair?.values["currentRoundTripTime"] as? NSNumber)?.doubleValue,
                                receivedBytes: (pair?.values["bytesReceived"] as? NSNumber)?.uint64Value,
-                               sentBytes: (pair?.values["bytesSent"] as? NSNumber)?.uint64Value)
+                               sentBytes: (pair?.values["bytesSent"] as? NSNumber)?.uint64Value,
+                               codec: codec?.components(separatedBy: "/").last, mediaRoute: media,
+                               jitter: (stat.values["jitter"] as? NSNumber)?.doubleValue,
+                               packets: (stat.values["packetsReceived"] as? NSNumber)?.intValue,
+                               lost: (stat.values["packetsLost"] as? NSNumber)?.intValue,
+                               dropped: (stat.values["framesDropped"] as? NSNumber)?.intValue,
+                               freezes: (stat.values["freezeCount"] as? NSNumber)?.intValue,
+                               rendererDrops: render.skips, queuedDelay: render.delay)
         }
         return nil
     }
