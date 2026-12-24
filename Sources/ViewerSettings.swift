@@ -48,6 +48,71 @@ private struct ClipboardOptions: View {
     }
 }
 
+private enum SettingsPage: String, CaseIterable {
+    case general = "General", connections = "Connections", display = "Display"
+    case input = "Input", audio = "Audio", privacy = "Privacy"
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .connections: "network"
+        case .display: "display"
+        case .input: "keyboard"
+        case .audio: "headphones"
+        case .privacy: "hand.raised"
+        }
+    }
+}
+
+// Keep a single, opaque header mounted while the form changes underneath it.
+// The selection tint follows the system accent in both appearances.
+private struct SettingsHeader: View {
+    @Binding var selection: SettingsPage
+    @FocusState private var focus: SettingsPage?
+    @ViewState private var hover: SettingsPage?
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(SettingsPage.allCases, id: \.self) { page in
+                let selected = selection == page
+                Button { selection = page } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: page.symbol).font(.system(size: 19)).frame(height: 22)
+                        Text(page.rawValue).font(.system(size: 11, weight: .medium))
+                    }
+                    .frame(width: 80, height: 52)
+                    .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                    .background {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(selected ? Color.accentColor.opacity(0.14)
+                                  : Color.primary.opacity(hover == page ? 0.06 : 0))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focused($focus, equals: page)
+                .accessibilityLabel(page.rawValue)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .onHover { inside in
+                    if inside { hover = page } else if hover == page { hover = nil }
+                }
+                .onMoveCommand { direction in
+                    guard direction == .left || direction == .right,
+                          let index = SettingsPage.allCases.firstIndex(of: page) else { return }
+                    let next = index + (direction == .right ? 1 : -1)
+                    guard SettingsPage.allCases.indices.contains(next) else { return }
+                    selection = SettingsPage.allCases[next]
+                    focus = selection
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 7)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .transaction { $0.animation = nil }
+    }
+}
+
 struct ViewerSettings: View {
     @ObservedObject var windows: HostWindows
     @ViewState private var options = ViewerOptions.read()
@@ -56,7 +121,8 @@ struct ViewerSettings: View {
     @AppStorage(LibraryOrder.key) private var order = Data()
     @AppStorage("captureShortcut") private var capture = ShortcutChoice.grabG.rawValue
     @AppStorage("fullShortcut") private var full = ShortcutChoice.fullF.rawValue
-    @ViewState private var hostSheet = false
+    @AppStorage("settingsPage") private var page = SettingsPage.general
+    @ViewState private var audioPeers = [FoundComputer]()
     @ViewState private var networks = false
     @ViewState private var installing = false
     @ViewState private var updateMessage = ""
@@ -79,66 +145,98 @@ struct ViewerSettings: View {
     }
 
     var body: some View {
-        TabView {
+        VStack(spacing: 0) {
+            SettingsHeader(selection: $page)
+            Divider()
             Form {
-                Section("TailRemote Client") {
-                    Toggle("Show saved computers in the menu bar", isOn: $menu)
-                    Toggle("Open at login", isOn: Binding(get: { windows.login }, set: windows.setLogin))
-                    if let error = windows.loginError { Text(error).foregroundStyle(.red) }
-                    Button("Clear recent connections") {
-                        var value = LibraryOrder.decode(order)
-                        value.recent.removeAll()
-                        if let data = try? JSONEncoder().encode(value) { order = data }
-                    }
-                }
-                Section("Private updates") {
-                    Button("Install Signed Update…", action: installUpdate).disabled(installing)
-                    if !updateMessage.isEmpty { Text(updateMessage).foregroundStyle(.secondary) }
-                }
-                Text("These defaults apply to new sessions. Saved computers can override them in Computer Settings.")
-                    .foregroundStyle(.secondary)
-            }.tabItem { Label("General", systemImage: "gearshape") }
-            Form {
-                Section("Computers with Tailscale") { RoutingOptions(options: $options) }
-                Button("Manage Trusted Networks…") { networks = true }
-            }.tabItem { Label("Connections", systemImage: "network") }
-            Form {
-                Section("Video") { VideoOptions(options: $options) }
-                Button("Window Management…") { hostSheet = true }
-            }.tabItem { Label("Display", systemImage: "display") }
-            Form {
-                Section("Shortcuts") {
-                    Picker("Capture or release shortcuts", selection: $capture) {
-                        ForEach(ShortcutChoice.captureChoices, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
-                    }
-                    Picker("Toggle full screen", selection: $full) {
-                        ForEach(ShortcutChoice.fullChoices, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
-                    }
-                    Toggle("Resume capture on pointer entry", isOn: $options.resumeCapture)
-                    Text("Capture always starts manually. When capture is active, release it before using the full-screen shortcut.")
-                        .foregroundStyle(.secondary)
-                }
-            }.tabItem { Label("Input", systemImage: "keyboard") }
-            Form {
-                Section("Playback") {
-                    Text("Use the headphones in the viewer to grab audio. Use the speaker to mute playback. System volume stays local.")
-                    Text("Server-only connections support normal audio playback. Grab Audio requires the client on the remote Mac.")
-                        .foregroundStyle(.secondary)
-                }
-                Section("On this Mac") {
-                    LabeledContent("Allowed viewer", value: windows.audioPeer.isEmpty ? "Nobody" : "One computer")
-                    Button("Configure Grab Audio…") { hostSheet = true }
-                }
-            }.tabItem { Label("Audio", systemImage: "headphones") }
-            Form {
-                Section("Clipboard") { ClipboardOptions(options: $options) }
-                Button("Manage Trusted Networks…") { networks = true }
-            }.tabItem { Label("Privacy", systemImage: "hand.raised") }
+                content
+            }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .transaction { $0.animation = nil }
         }
-        .formStyle(.grouped).frame(width: 550, height: 415)
+        .frame(width: 550, height: 518)
+        .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
+        .navigationTitle("Settings")
         .onChange(of: options) { _, value in value.save() }
-        .sheet(isPresented: $hostSheet) { WindowSettings(windows: windows) }
         .sheet(isPresented: $networks) { TrustedNetworks(saved: saved) }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch page {
+        case .general:
+            Section("TailRemote Client") {
+                Toggle("Show saved computers in the menu bar", isOn: $menu)
+                Toggle("Open at login", isOn: Binding(get: { windows.login }, set: windows.setLogin))
+                if let error = windows.loginError { Text(error).foregroundStyle(.red) }
+                Button("Clear recent connections") {
+                    var value = LibraryOrder.decode(order)
+                    value.recent.removeAll()
+                    if let data = try? JSONEncoder().encode(value) { order = data }
+                }
+            }
+            Section("Private updates") {
+                Button("Install Signed Update…", action: installUpdate).disabled(installing)
+                if !updateMessage.isEmpty { Text(updateMessage).foregroundStyle(.secondary) }
+            }
+            Text("These defaults apply to new sessions. Saved computers can override them in Computer Settings.")
+                .foregroundStyle(.secondary)
+        case .connections:
+            Section("Computers with Tailscale") { RoutingOptions(options: $options) }
+            Button("Manage Trusted Networks…") { networks = true }
+        case .display:
+            Section("Video") { VideoOptions(options: $options) }
+            Section("Window Management") {
+                Toggle("Move windows on this Mac", isOn: Binding(get: { windows.enabled }, set: windows.setEnabled))
+                Text("When another Mac uses a virtual display here, move windows to it. Restore their positions when the session returns to the original display.")
+                    .foregroundStyle(.secondary)
+                if windows.enabled {
+                    Label(windows.status, systemImage: windows.trusted ? "checkmark.circle" : "lock")
+                    if !windows.trusted {
+                        Button("Allow Accessibility…") { windows.requestAccess() }
+                    }
+                }
+            }
+        case .input:
+            Section("Shortcuts") {
+                Picker("Capture or release shortcuts", selection: $capture) {
+                    ForEach(ShortcutChoice.captureChoices, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
+                }
+                Picker("Toggle full screen", selection: $full) {
+                    ForEach(ShortcutChoice.fullChoices, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
+                }
+                Toggle("Resume capture on pointer entry", isOn: $options.resumeCapture)
+                Text("Capture always starts manually. When capture is active, release it before using the full-screen shortcut.")
+                    .foregroundStyle(.secondary)
+            }
+        case .audio:
+            Section("Playback") {
+                Text("Use the headphones in the viewer to grab audio. Use the speaker to mute playback. System volume stays local.")
+                Text("Server-only connections support normal audio playback. Grab Audio requires the client on the remote Mac.")
+                    .foregroundStyle(.secondary)
+            }
+            Section("On this Mac") {
+                Picker("Allow Grab Audio from", selection: Binding(get: { windows.audioPeer }, set: windows.allowAudio)) {
+                    Text("Nobody").tag("")
+                    if !windows.audioPeer.isEmpty && !audioPeers.contains(where: { $0.id == windows.audioPeer }) {
+                        Text((try? Endpoint(windows.audioPeer))?.url.host ?? "Saved viewer").tag(windows.audioPeer)
+                    }
+                    ForEach(audioPeers) { peer in
+                        Text(verbatim: peer.name + " · " + (peer.tail?.url.host ?? "")).tag(peer.id)
+                    }
+                }
+                .task {
+                    let peers = await NetworkPeers.read()
+                    guard !Task.isCancelled else { return }
+                    audioPeers = peers.merged(with: []).filter { $0.tail != nil }
+                }
+                Text("During a session, this viewer can silence this Mac’s speakers. Releasing audio or disconnecting restores their previous mute setting.")
+                    .foregroundStyle(.secondary)
+            }
+        case .privacy:
+            Section("Clipboard") { ClipboardOptions(options: $options) }
+            Button("Manage Trusted Networks…") { networks = true }
+        }
     }
 }
 

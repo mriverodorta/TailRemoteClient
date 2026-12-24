@@ -82,47 +82,6 @@ private struct WindowMenu: View {
     }
 }
 
-struct WindowSettings: View {
-    @ObservedObject var windows: HostWindows
-    @Environment(\.dismiss) private var dismiss
-    @ViewState private var audioPeers = [FoundComputer]()
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Label("Window Management", systemImage: "macwindow.on.rectangle").font(.title2.bold())
-            Text("Enable this on the remote Mac. When a viewer uses its TailRemote virtual display, movable windows follow it. The app restores their positions when the session returns to the original screen.")
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Toggle("Move windows on this Mac", isOn: Binding(get: { windows.enabled }, set: windows.setEnabled))
-            if windows.enabled {
-                Label(windows.status, systemImage: windows.trusted ? "checkmark.circle" : "lock")
-                if !windows.trusted {
-                    Button("Allow Accessibility…") { windows.requestAccess() }
-                }
-            }
-            Group {
-                Divider()
-                Picker("Allow Grab Audio from", selection: Binding(get: { windows.audioPeer }, set: windows.allowAudio)) {
-                    Text("Nobody").tag("")
-                    if !windows.audioPeer.isEmpty && !audioPeers.contains(where: { $0.id == windows.audioPeer }) {
-                        Text((try? Endpoint(windows.audioPeer))?.url.host ?? "Saved viewer").tag(windows.audioPeer)
-                    }
-                    ForEach(audioPeers) { peer in
-                        Text(verbatim: peer.name + " · " + (peer.tail?.url.host ?? "")).tag(peer.id)
-                    }
-                }
-                .task {
-                    let peers = await NetworkPeers.read()
-                    audioPeers = peers.merged(with: []).filter { $0.tail != nil }
-                }
-                Text("During a session, this viewer can silence this Mac’s output and play sound on its own speakers. Releasing audio or disconnecting restores this Mac’s previous mute setting.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            Toggle("Open TailRemote Client at login", isOn: Binding(get: { windows.login }, set: windows.setLogin))
-            if let error = windows.loginError { Text(error).foregroundStyle(.red) }
-            HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }
-        }.padding(24).frame(width: 430)
-    }
-}
-
 struct ViewerWindow: View {
     @StateObject private var session = Session()
     let launchToken: UUID?
@@ -143,7 +102,6 @@ struct ViewerWindow: View {
     @ViewState private var hasPairings = false
     @ViewState private var forgetting = false
     @ViewState private var forgetError = false
-    @ViewState private var windowSettings = false
     @FocusState private var focused: Bool
 
     private var computers: [Computer] {
@@ -234,7 +192,6 @@ struct ViewerWindow: View {
                 saving = nil
             }
         }
-        .sheet(isPresented: $windowSettings) { WindowSettings(windows: HostWindows.shared) }
         .alert("Remove this computer?", isPresented: $removing) {
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) {
@@ -331,10 +288,6 @@ struct ViewerWindow: View {
             }.buttonStyle(.plain).padding(8).keyboardShortcut("n", modifiers: [.command, .shift])
             SettingsLink { Label("Settings", systemImage: "gearshape").frame(maxWidth: .infinity, alignment: .leading) }
                 .buttonStyle(.plain).padding(8)
-            Button { windowSettings = true } label: {
-                Label("Window Management", systemImage: "macwindow.on.rectangle")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }.buttonStyle(.plain).padding(8)
         }
         .padding(.horizontal, 13).padding(.top, 22).padding(.bottom, 10)
         .background(Color(nsColor: .windowBackgroundColor))
