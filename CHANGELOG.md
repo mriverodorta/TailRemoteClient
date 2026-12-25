@@ -2,14 +2,17 @@
 
 ## Unreleased
 
-- Keep a second desktop open when switching to **Single** or closing the extra window. Its video stops until you return. Disconnecting removes the temporary display.
-- Remember **Combined** or **Separate Windows** per computer. Reconnect to reopen the layout, including a virtual second screen, when the remote displays are compatible.
-- Restore still-open windows to their previous positions on a recreated virtual display. This requires an approved remote client with Window Management enabled. Adjust all three preferences in **Displays → Workspace for this Mac**.
+## [1.3.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.3.0) · Virtual displays and workspaces
 
-- Drag windows between remote desktops in **Combined** and **Separate Windows**. Enable Window Management on the remote Mac and approve the viewer in Audio. Server-only connections retain single-screen dragging.
-- Extend a Mac with one physical display. Choose **Separate Windows** to put its main desktop and a virtual desktop on different local monitors, or **Combined** to view both together. No server changes are required.
-- Match the new virtual display to a second local monitor, including Retina scaling. A full-screen viewer can open the second window full screen automatically. Existing virtual displays keep their settings.
-- Fix additional windows opening on the main monitor. Wait for temporary display cleanup before closing the main connection or quitting.
+- Choose **Combined** to see both desktops together or **Separate Windows** to put each desktop on its own local monitor.
+- Match the new virtual display to the second local monitor’s size and Retina scaling. Start in full screen to open both windows full screen. Existing virtual displays keep their settings.
+- Drag supported windows between desktops in either layout with the optional remote client.
+- Switch to **Single** or close the extra window to stop its video while keeping the desktop and its windows available. A normal disconnect removes the temporary display and returns its windows to the main screen.
+- Reopen the last compatible layout on reconnect, even after quitting the viewer. The viewer can recreate the virtual display automatically.
+- Restore still-open windows to the recreated desktop with the optional remote client. Positions adapt to a different monitor size. Manage all three preferences independently under **Displays → Workspace for this Mac**.
+- Fix extra windows opening on the main monitor. Wait for temporary display cleanup before closing the connection or quitting.
+
+[Compare with 1.2.0](https://github.com/mriverodorta/TailRemoteClient/compare/v1.2.0...v1.3.0)
 
 ## [1.2.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.2.0) · Simultaneous displays
 

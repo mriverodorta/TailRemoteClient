@@ -3,10 +3,11 @@ const views = [...document.querySelectorAll('.switch button')];
 const screens = [...document.querySelectorAll('.screens button')];
 const layouts = [...document.querySelectorAll('.layouts button')];
 const hints = {
-  single: 'Choose a numbered monitor to see one display at full resolution.',
-  combined: 'All three screens share one canvas. Click a screen to control it or a toolbar number to view it alone.',
-  windows: 'Each screen has its own window. Choose a number to bring that window forward.'
+  single: 'The other desktop stays open while its video pauses. Choose Combined to bring it back.',
+  combined: 'One Mac, two desktops. Choose a number in the toolbar to see that display alone.',
+  windows: 'Each desktop has its own window. Select a display to bring it forward.'
 };
+const savedLayouts = new Map();
 let layout = 'combined';
 let activeScreen = 0;
 const captions = [
@@ -20,7 +21,9 @@ function preview(index, computer) {
   if (computer) {
     select('#hostname').textContent = computer;
     select('#route').textContent = computer === 'Studio Mini' ? 'LAN' : 'Tail';
-    chooseScreen(0, 'single');
+    const saved = savedLayouts.get(computer);
+    chooseScreen(0, saved || 'single');
+    if (saved) index = 2;
   }
   select('#discover').hidden = index !== 0;
   select('#desktop').hidden = index === 0;
@@ -39,6 +42,9 @@ const monitors = screens.map((screen, index) => {
   button.title = screen.dataset.name;
   const icon = document.createElement('span');
   icon.textContent = screen.textContent;
+  const name = document.createElement('span');
+  name.textContent = screen.dataset.name;
+  screen.append(name);
   const size = document.createElement('span');
   size.textContent = screen.dataset.size;
   button.append(icon, size);
@@ -54,6 +60,7 @@ const monitors = screens.map((screen, index) => {
 function chooseScreen(index, mode = layout) {
   activeScreen = index;
   layout = mode;
+  if (mode !== 'single') savedLayouts.set(select('#hostname').textContent, mode);
   select('#display-map').dataset.layout = mode;
   layouts.forEach(button => button.setAttribute('aria-pressed', button.dataset.layout === mode));
   if (!select('#display-map').hidden) select('#caption').textContent = hints[mode];
@@ -110,7 +117,7 @@ if (navigator.clipboard?.writeText) {
   });
 }
 function openQuestion() {
-  if (['#privacy', '#displays'].includes(location.hash)) select(location.hash).open = true;
+  if (['#privacy', '#displays', '#workspace'].includes(location.hash)) select(location.hash).open = true;
 }
 window.addEventListener('hashchange', openQuestion);
 openQuestion();

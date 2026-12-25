@@ -1,17 +1,17 @@
 # TailRemote Client
 
-[Download for Mac](https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.2.0/TailRemoteClient-1.2.0-arm64.dmg) · [What’s new in 1.2.0](CHANGELOG.md) · [Feature tour](https://mriverodorta.github.io/TailRemoteClient/) · [Installation guide](https://mriverodorta.github.io/TailRemoteClient/#install)
+[Download for Mac](https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.3.0/TailRemoteClient-1.3.0-arm64.dmg) · [What’s new in 1.3.0](CHANGELOG.md) · [Feature tour](https://mriverodorta.github.io/TailRemoteClient/) · [Installation guide](https://mriverodorta.github.io/TailRemoteClient/#install)
 
-**New in 1.2.0** · [View all remote displays at once](#simultaneous-viewing). Choose **Combined** for one canvas or **Separate Windows** to put each remote screen on its own local display.
+**New in 1.3.0** · [Add a virtual second display](#extend-a-mac-with-one-display) to a Mac with one screen. Drag windows between desktops and [restore your workspace](#remember-a-workspace) when you reconnect.
 
 Independent native SwiftUI viewer for Apple Silicon Macs running macOS 14 or later. The viewer supports Tailscale HTTPS and trusted LAN connections, WebRTC for hardware HEVC or H.264 video and input, and AVFoundation for rendering with a Metal fallback. The remote session runs without a browser or WebView. The viewer does not serve a desktop. First-party app code uses Swift with SwiftUI, AppKit and system frameworks. The embedded native WebRTC library includes Objective-C and C++. The release build checks that both Mach-O binaries contain only arm64 code.
 
 ## Install the stable release
 
-**Updating from 1.0.0 or 1.1.0?** Choose **TailRemote Client → Check for Updates…**. Select **Install Now** to quit and reopen the viewer, or **Install on Restart** to apply the update when you next quit. Stable builds receive only stable updates. From RC1 or RC2, update to 1.0.0 first, then check again for 1.2.0.
+**Updating from 1.0.0, 1.1.0 or 1.2.0?** Choose **TailRemote Client → Check for Updates…**. Select **Install Now** to quit and reopen the viewer, or **Install on Restart** to apply the update when you next quit. Stable builds receive only stable updates. From RC1 or RC2, update to 1.0.0 first, then check again for 1.3.0.
 
 1. Download the Apple silicon DMG and matching SHA-256 file from the [latest stable release](https://github.com/mriverodorta/TailRemoteClient/releases/latest). Run the separate [TailRemote](https://github.com/LewisOrton/tailremote) host on the remote computer.
-2. Compare the DMG with the published digest before opening it. From the download directory, run `shasum -a 256 -c TailRemoteClient-1.2.0-arm64.dmg.sha256`, substituting the version you downloaded. The release certificate SHA-256 fingerprint is `0E:B8:98:80:4B:FB:A9:86:2D:94:59:4B:2F:69:EC:35:DB:BC:D6:92:92:AB:6A:49:C2:4C:93:7E:71:B2:9C:F1`.
+2. Compare the DMG with the published digest before opening it. From the download directory, run `shasum -a 256 -c TailRemoteClient-1.3.0-arm64.dmg.sha256`, substituting the version you downloaded. The release certificate SHA-256 fingerprint is `0E:B8:98:80:4B:FB:A9:86:2D:94:59:4B:2F:69:EC:35:DB:BC:D6:92:92:AB:6A:49:C2:4C:93:7E:71:B2:9C:F1`.
 3. Copy **TailRemote Client** into Applications. If you already have a local development build, keep it and install the public copy in your personal `~/Applications` folder. Public builds use their own settings, pairing records and macOS permission identity. Eject the disk image.
 4. The app is self-signed and has no Apple notarization. macOS may block launch. Review [Apple's instructions](https://support.apple.com/en-us/102445) and proceed only if you trust the verified download. Never disable Gatekeeper. Do not open a damaged or malware-flagged download.
 
@@ -97,7 +97,7 @@ Each additional screen has its own WebRTC network and processing threads. Openin
 
 Multiple streams use more network bandwidth and decoding power. Both layouts pause automatic virtual display matching and release Grab Audio. Speaker control requires a single session. The optional remote client manages windows during an approved extended desktop session. Standard playback uses one audio stream across the windows and leaves the remote speakers unchanged. No changes to TailRemote Server are required.
 
-### Extend a Mac with one display (development builds after 1.2.0)
+### Extend a Mac with one display
 
 A remote Mac with only its built-in panel can supply a second, independent desktop. Use the existing TailRemote Server on that Mac. The remote client companion is optional.
 
@@ -230,13 +230,13 @@ The updater needs write access to the installed app in `/Applications` or, for p
 Use the dedicated **TailRemote Client Release Signing** identity in the login Keychain. Keep an encrypted, tested backup of the release identity. Store its password separately. Keep all private keys, credentials and export files outside the repository. A replacement certificate requires a manual installation. Ordinary development builds use a separate local signing identity.
 
 ```sh
-scripts/build.sh --release 1.2.0
-scripts/release-image.sh --release 1.2.0
+scripts/build.sh --release 1.3.0
+scripts/release-image.sh --release 1.3.0
 ```
 
 Both scripts require the same version. They use `.build/releases/<version>/` and leave the development installation alone. The packaging script verifies the disk image, includes license notices, checks tamper rejection and installs into a disposable test copy. It produces the DMG and checksum. Neither script creates a tag or publishes files. Include the matching source tag and mark each candidate as a prerelease. Attach only the intended DMG and its checksum. The original `scripts/release-image.sh` command without arguments still tests a local development build.
 
-After publication, run `scripts/test-hosted-upgrade.sh 1.1.0 1.2.0` on the signing Mac. It downloads the first image, verifies the release signature and uses the viewer’s GitHub updater to install and launch the expected next version in a temporary directory. The test leaves installed viewers alone. Run this while the target version is the newest eligible offer.
+After publication, run `scripts/test-hosted-upgrade.sh 1.2.0 1.3.0` on the signing Mac. It downloads the first image, verifies the release signature and uses the viewer’s GitHub updater to install and launch the expected next version in a temporary directory. The test leaves installed viewers alone. Run this while the target version is the newest eligible offer.
 
 ### Private updates
 

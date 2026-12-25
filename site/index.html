@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TailRemote Client — Remote desktop for Apple silicon Macs</title>
-  <meta name="description" content="Download TailRemote Client for macOS. View multiple remote displays at once in one window or separate Mac windows over Tailscale or your trusted LAN.">
+  <meta name="description" content="Download TailRemote Client for macOS. Add a virtual second display, drag windows between desktops and restore your workspace over Tailscale or your trusted LAN.">
   <meta name="theme-color" content="#eef7ff">
   <link rel="canonical" href="https://mriverodorta.github.io/TailRemoteClient/">
   <link rel="icon" href="assets/icon.png">
   <link rel="preload" href="assets/fonts/manrope-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=1.2.0">
-  <script src="app.js?v=1.2.0-1" defer></script>
+  <link rel="stylesheet" href="style.css?v=1.3.0">
+  <script src="app.js?v=1.3.0" defer></script>
 </head>
 <body>
 <svg aria-hidden="true" style="position:absolute;width:0;height:0" xmlns="http://www.w3.org/2000/svg">
@@ -40,11 +40,11 @@
 <main id="main">
   <section class="hero">
     <h1>Your other Mac,<wbr> right here.</h1>
-    <p>View all remote displays at once in one window or separate windows.<br class="wide"> Connect over Tailscale or your trusted LAN.</p>
-    <a class="download" href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.2.0/TailRemoteClient-1.2.0-arm64.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a>
-    <div class="compat"><a href="https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.2.0">v1.2.0</a> · 7.9 MB · Apple silicon · macOS 14+</div>
+    <p>Give a single-screen Mac a second desktop.<br class="wide"> Reconnect over Tailscale or your trusted LAN and pick up where you left off.</p>
+    <a class="download" href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.3.0/TailRemoteClient-1.3.0-arm64.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a>
+    <div class="compat"><a href="https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.3.0">v1.3.0</a> · 8.0 MB · Apple silicon · macOS 14+</div>
     <a class="guide" href="#install">First install? Verify the self-signed app</a>
-    <a class="release" href="#displays">New in 1.2.0 · View all displays at once <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    <a class="release" href="#displays">New in 1.3.0 · Virtual displays and workspaces <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     <figure id="preview" aria-label="Interactive client preview">
       <div class="window">
         <div id="discover">
@@ -94,8 +94,7 @@
             </div>
             <div class="screens" role="group" aria-label="Choose a display in the preview">
               <button data-size="2560 × 1440" data-name="Main display">1</button>
-              <button data-size="3840 × 2160" data-name="Studio monitor">2</button>
-              <button data-size="2732 × 2048" data-name="iPad via Sidecar">3</button>
+              <button data-size="3840 × 2160" data-name="Virtual display">2</button>
             </div>
             <div id="screen-name" aria-live="polite"></div>
           </div>
@@ -122,12 +121,21 @@
     <div class="split">
       <div class="topics">
         <details id="displays" open>
-          <summary>See all displays at once</summary>
-          <p>Open the arrow beside the numbered monitors in either toolbar. You can include an iPad that extends the remote Mac through Sidecar.</p>
-          <p><b>Combined</b> fits every display into one window or full screen. Click inside a display to control it. Drags stay on the screen where they started.</p>
-          <p><b>Separate Windows</b> gives each display its own Mac window. Move them to different local monitors or take each one full screen. Switch between these two layouts without reconnecting.</p>
-          <p><b>Single</b> shows one screen at full resolution. Press Control-Command-0 to resume automatic display matching.</p>
-          <p><a href="#preview" id="try-displays" hidden>Try all three layouts</a> <a href="https://github.com/mriverodorta/TailRemoteClient/blob/main/CHANGELOG.md">Read the changelog</a></p>
+          <summary>Add a virtual second display</summary>
+          <p>Even a MacBook with only its built-in display can fill two monitors at your desk. Open the arrow beside the resolution and look for <b>Add Virtual Display</b>. Your existing TailRemote Server supplies the extra desktop.</p>
+          <p><b>Separate Windows</b> keeps the main desktop on your current monitor. The new desktop matches your other monitor’s size and Retina scaling. Start in full screen to open both windows full screen. An existing virtual display keeps its size.</p>
+          <p><b>Combined</b> fits both desktops in one window. Click either screen to control it. With <a href="#companion">window management</a>, drag windows between desktops in either layout.</p>
+          <p>Both layouts also work with physical displays and an iPad extending the remote desktop through Sidecar. Choose <b>Automatic</b> to end the extension and resume full-screen matching.</p>
+          <p><a href="#preview" id="try-displays" hidden>Try all three layouts</a> <a href="#workspace">Remember your workspace</a></p>
+        </details>
+        <details id="workspace">
+          <summary>Keep your workspace between sessions</summary>
+          <p>In the main viewer, open the display menu and expand <b>Workspace for this Mac</b>. All three options start on. Change each one separately for each Mac.</p>
+          <p><b>Keep virtual display until disconnect.</b> Choose Single on the main screen or close the extra window. Its video stops, but its windows stay on the second desktop. Switch back to see them again. A normal disconnect removes the temporary display and brings its windows back to the main screen.</p>
+          <p><b>Remember display layout.</b> Reconnect to reopen Combined or Separate Windows, even after quitting the viewer. The viewer recreates the virtual display. If the physical screens no longer fit the layout, it opens one screen.</p>
+          <p><b>Restore window positions on reconnect.</b> The <a href="#companion">remote client</a> moves still-open windows back to the new desktop and fits them to its size. It remembers positions in memory only. It never reads window titles or reopens closed apps.</p>
+          <p>If a connection drops during cleanup, check the remote Mac’s display controls for a leftover virtual display.</p>
+          <p><a href="https://github.com/mriverodorta/TailRemoteClient/blob/main/CHANGELOG.md">Read the changelog</a></p>
         </details>
         <details>
           <summary>Motion, detail and audio across displays</summary>
@@ -195,11 +203,11 @@
   <section class="setup" id="install">
     <div class="section split">
       <div><h2>Set up both Macs.</h2><p>Install the client on the Mac in front of you. Run the separate TailRemote server on the computer you want to control.</p>
-      <a class="download" href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.2.0/TailRemoteClient-1.2.0-arm64.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a></div>
+      <a class="download" href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.3.0/TailRemoteClient-1.3.0-arm64.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a></div>
       <ol>
         <li><h3>Verify the download</h3>
-          <p>Save the disk image and its <a href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.2.0/TailRemoteClient-1.2.0-arm64.dmg.sha256">SHA-256 file</a> in Downloads. Run this command in Terminal. Continue only if the result says <b>OK</b>.</p>
-          <div class="command"><code>cd ~/Downloads &amp;&amp; shasum -a 256 -c TailRemoteClient-1.2.0-arm64.dmg.sha256</code><button id="copy" aria-live="polite" hidden>Copy command</button></div>
+          <p>Save the disk image and its <a href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.3.0/TailRemoteClient-1.3.0-arm64.dmg.sha256">SHA-256 file</a> in Downloads. Run this command in Terminal. Continue only if the result says <b>OK</b>.</p>
+          <div class="command"><code>cd ~/Downloads &amp;&amp; shasum -a 256 -c TailRemoteClient-1.3.0-arm64.dmg.sha256</code><button id="copy" aria-live="polite" hidden>Copy command</button></div>
         </li>
         <li><h3>Install the viewer</h3>
           <p>Open the disk image, drag TailRemote Client to Applications, eject the image and launch the app.</p>
@@ -218,18 +226,18 @@
     <h2>Bring your windows and audio with you.</h2>
     <p>These two optional controls need a copy of TailRemote Client running alongside the server on the remote Mac. Enable either one independently. The server stays unchanged.</p>
     <div class="pair">
-      <div><svg aria-hidden="true"><use href="#screen"/></svg><h3>Move windows</h3><p>On the remote Mac, open <b>Settings → Display → Window Management</b>. Enable <b>Move windows on this Mac</b> and grant the client Accessibility access.</p><p>Supported windows move to the matching virtual display. Maximized windows resize to fit. The client restores their positions and sizes on exit. Apps and Spaces can restrict movement.</p></div>
+      <div><svg aria-hidden="true"><use href="#screen"/></svg><h3>Move windows</h3><p>On the remote Mac, open <b>Settings → Display → Window Management</b>. Enable <b>Move windows on this Mac</b> and grant the client Accessibility access.</p><p>For cross-display dragging and window restoration, also approve your viewer under <b>Settings → Audio → Allow Grab Audio from</b>. Keep both Macs on Tailscale, even with LAN video. Grab Audio can stay off.</p><p>Maximized windows resize to fit. Apps, full-screen windows and Spaces can restrict movement.</p></div>
       <div><svg aria-hidden="true"><use href="#audio"/></svg><h3>Grab Audio</h3><p>On the remote Mac, choose your viewer in <b>Settings → Audio → Allow Grab Audio from</b>. Both Macs need Tailscale and a local TailRemote address. The remote output must support mute.</p><p>Click the headphones to silence that output for everyone and listen here. The speaker now mutes local playback. Click the headphones again to restore remote output at its previous volume and stop streaming audio.</p></div>
     </div>
   </section>
   <section class="section split faq" id="faq">
     <h2>Common questions</h2>
     <div class="topics">
-      <details><summary>Do I need the client on both Macs?</summary><p>Only for Grab Audio, window management and automatic screen positions. The separate TailRemote host provides the desktop, input, clipboard, supported display changes and standard audio. The viewer requires an Apple silicon Mac running macOS Sonoma 14 or later.</p></details>
+      <details><summary>Do I need the client on both Macs?</summary><p>You can add a virtual display and remember the layout with just the viewer and server. Run the client on both Macs for cross-display dragging, window restoration, automatic screen positions and Grab Audio. The separate TailRemote host provides the desktop, input, clipboard, supported display changes and standard audio. The viewer requires an Apple silicon Mac running macOS Sonoma 14 or later.</p></details>
       <details id="privacy"><summary>When should I use Tailscale only?</summary><p>Use Tailscale only on untrusted networks. LAN pairing encrypts the saved passcode on your Mac, but Direct Network uses HTTP in transit. Forget old pairings in <b>Manage Trusted Networks</b>. A Tailscale HTTPS setup can still use a direct media path. Select <b>Use Tailscale Only</b> to restrict both.</p></details>
       <details><summary>What if a computer disappears?</summary><p>Check that TailRemote is running and reachable. Refresh Discover or try Quick Connect. Confirm Local Network permission and the host’s HTTPS or Direct Network settings. Saved computers stay in the sidebar even when offline. After an unexpected interruption the viewer releases input and can retry up to three times.</p></details>
-      <details><summary>How do I update to 1.2.0?</summary><p>From 1.0.0 or 1.1.0, select <b>TailRemote Client → Check for Updates…</b>. Choose <b>Install Now</b> to quit and reopen, or <b>Install on Restart</b> to update on the next normal quit. From RC1 or RC2, update to 1.0.0 first and check again. You can turn daily GitHub checks off in General settings.</p></details>
-      <details><summary>Can I build it from source?</summary><p>Yes. This independent SwiftUI and AppKit client uses the public TailRemote protocol. Read the <a href="https://github.com/mriverodorta/TailRemoteClient/tree/v1.2.0#build-locally">build instructions</a> and <a href="https://github.com/mriverodorta/TailRemoteClient/blob/v1.2.0/LICENSE">AGPLv3 license</a>. The release includes the native WebRTC library and third-party notices.</p></details>
+      <details><summary>How do I update to 1.3.0?</summary><p>From 1.0.0, 1.1.0 or 1.2.0, select <b>TailRemote Client → Check for Updates…</b>. Choose <b>Install Now</b> to quit and reopen, or <b>Install on Restart</b> to update on the next normal quit. From RC1 or RC2, update to 1.0.0 first and check again. You can turn daily GitHub checks off in General settings.</p></details>
+      <details><summary>Can I build it from source?</summary><p>Yes. This independent SwiftUI and AppKit client uses the public TailRemote protocol. Read the <a href="https://github.com/mriverodorta/TailRemoteClient/tree/v1.3.0#build-locally">build instructions</a> and <a href="https://github.com/mriverodorta/TailRemoteClient/blob/v1.3.0/LICENSE">AGPLv3 license</a>. The release includes the native WebRTC library and third-party notices.</p></details>
     </div>
   </section>
 </main>
