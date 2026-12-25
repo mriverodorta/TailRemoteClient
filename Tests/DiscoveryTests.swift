@@ -15,6 +15,29 @@ func checkDiscovery() async throws {
                     "203.0.113.7", "bad.example", "10.0.0.2\u{0}.example", "10.0.0.2/path"] {
         if candidate(invalid) != nil { throw ViewerError("Unsafe LAN address accepted") }
     }
+    let origin = lan.url.absoluteString
+    let token = "Ab2Xy9"
+    for value in [token, " \(token)\n", "\(origin)/t/\(token)", "\n\(origin)/t/\(token)/  "] {
+        guard try lan.pairingPasscode(from: value) == token else { throw ViewerError("LAN token changed") }
+    }
+    guard let custom = candidate(lan.ip, 8999),
+          try custom.pairingPasscode(from: "\(custom.url)/t/a-B_23") == "a-B_23" else {
+        throw ViewerError("Custom port link rejected")
+    }
+    for invalid in ["", "  ", origin, "\(origin)/t/", "\(origin)/t//", "\(origin)/other/\(token)",
+                    "\(origin)/t/\(token)/extra", "\(origin)/t/\(token)?next=1", "\(origin)/t/\(token)#more",
+                    "\(origin)/t/a%2Fb", "\(origin)/t/\(token)\nother", "\(custom.url)/t/\(token)",
+                    "http://10.0.0.3:7444/t/\(token)", "http://user@10.0.0.2:7444/t/\(token)",
+                    "https://10.0.0.2:7444/t/\(token)", "http://example.org:7444/t/\(token)"] {
+        do {
+            _ = try lan.pairingPasscode(from: invalid)
+        } catch {
+            guard !error.message.contains(token) else { throw ViewerError("LAN error disclosed a token") }
+            continue
+        }
+        throw ViewerError("Invalid LAN pairing input accepted")
+    }
+    print("Direct Network links, plain passcodes, address binding and private error messages passed")
     let config = Data(#"{"direct":{"enabled":true,"listening":true,"port":7444,"addresses":[{"address":"10.0.0.2"}]},"lan":[{"ip":"10.0.0.2"}],"displays":[]}"#.utf8)
     var host = try JSONDecoder().decode(Host.self, from: config)
     guard LANAddress.preferred(for: host, networks: networks) == lan,

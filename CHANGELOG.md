@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## [1.5.1](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.5.1) · Direct Network links and LAN recovery
+
+- Paste the complete Direct Network link from TailRemote or enter just the passcode. The viewer checks the link against the selected computer’s address and port before sending the passcode. Existing pairings still work.
+- If WebRTC stalls while checking network paths, the viewer can retry LAN once before switching to Tailscale. Both attempts share the original 15-second wait for video and controls. The retry does not resend your passcode.
+- Click a toolbar measurement to open **Connection details**. The viewer reports a LAN retry and distinguishes connection, video and control timeouts.
+
 ## [1.5.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.5.0) · Remote Spaces and virtual display controls
 
 ### Remote Spaces and input

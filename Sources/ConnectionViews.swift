@@ -236,9 +236,9 @@ struct PairComputer: View {
             Image(systemName: "network.badge.shield.half.filled").font(.largeTitle).foregroundStyle(Color.accentColor)
             Text("Pair with " + (session.target?.name ?? "this computer")).font(.title2.bold()).lineLimit(2)
             Text(verbatim: pair.address.url.absoluteString).font(.body.monospaced()).foregroundStyle(.secondary)
-            Text("Enter the Direct Network passcode from TailRemote on the other computer. Only pair on a trusted LAN. HTTP exposes the passcode and clipboard to anyone monitoring this connection.")
+            Text("Enter the passcode or paste the Direct Network link from TailRemote on the other Mac. Only pair on a trusted LAN. HTTP exposes the passcode and clipboard to anyone monitoring this connection.")
                 .fixedSize(horizontal: false, vertical: true)
-            SecureField("Direct Network passcode", text: $passcode).textFieldStyle(.roundedBorder)
+            SecureField("Passcode or Direct Network link", text: $passcode).textFieldStyle(.roundedBorder)
                 .controlSize(.large).focused($focused).onAppear { focused = true }
             Text(pair.networkID == nil ? "This network has no recognizable gateway. Use the passcode once." :
                     "This Mac encrypts the LAN passcode locally with its Secure Enclave. The pairing applies only to this network.")
@@ -250,7 +250,7 @@ struct PairComputer: View {
                 Spacer()
                 if pair.tail != nil { Button("Use Tailscale") { session.retry(tailscaleOnly: true) } }
                 Button(pair.networkID == nil ? "Connect" : "Pair & Connect") {
-                    session.pair(pair, code: passcode.trimmingCharacters(in: .whitespacesAndNewlines))
+                    session.pair(pair, input: passcode)
                     passcode = ""
                 }.keyboardShortcut(.defaultAction).disabled(passcode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

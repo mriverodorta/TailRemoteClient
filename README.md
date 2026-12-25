@@ -1,17 +1,17 @@
 # TailRemote Client
 
-[Download for Mac](https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.5.0/TailRemoteClient-1.5.0-arm64.dmg) · [What’s new in 1.5.0](CHANGELOG.md) · [Feature tour](https://mriverodorta.github.io/TailRemoteClient/) · [Installation guide](https://mriverodorta.github.io/TailRemoteClient/#install)
+[Download for Mac](https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.5.1/TailRemoteClient-1.5.1-arm64.dmg) · [What’s new in 1.5.1](CHANGELOG.md) · [Feature tour](https://tailremoteclient.com/) · [Installation guide](https://tailremoteclient.com/#install)
 
-**New in 1.5.0** · Switch remote Spaces with a swipe and capture shortcuts in a regular window. Add a virtual display, resize it without recreating it, or remove it from the viewer. [See all changes](https://mriverodorta.github.io/TailRemoteClient/#whats-new).
+**New in 1.5.1** · Paste a complete Direct Network link to pair on a trusted LAN. The viewer now retries a stalled WebRTC connection once before switching to Tailscale. [See all changes](https://tailremoteclient.com/#whats-new).
 
 Independent native SwiftUI viewer for Apple Silicon Macs running macOS 14 or later. The viewer supports Tailscale HTTPS and trusted LAN connections, WebRTC for hardware HEVC or H.264 video and input, and AVFoundation for rendering with a Metal fallback. The remote session runs without a browser or WebView. The viewer does not serve a desktop. First-party app code uses Swift with SwiftUI, AppKit and system frameworks. The embedded native WebRTC library includes Objective-C and C++. The release build checks that both Mach-O binaries contain only arm64 code.
 
 ## Install the stable release
 
-**Updating from 1.0.0 through 1.4.0?** Choose **TailRemote Client → Check for Updates…**. Select **Install Now** to quit and reopen the viewer, or **Install on Restart** to apply the update when you next quit. Stable builds receive only stable updates. From RC1 or RC2, update to 1.0.0 first, then check again for 1.5.0.
+**Updating from 1.0.0 through 1.5.0?** Choose **TailRemote Client → Check for Updates…**. Select **Install Now** to quit and reopen the viewer, or **Install on Restart** to apply the update when you next quit. Stable builds receive only stable updates. From RC1 or RC2, update to 1.0.0 first, then check again for 1.5.1.
 
 1. Download the Apple silicon DMG and matching SHA-256 file from the [latest stable release](https://github.com/mriverodorta/TailRemoteClient/releases/latest). Run the separate [TailRemote](https://github.com/LewisOrton/tailremote) host on the remote computer.
-2. Compare the DMG with the published digest before opening it. From the download directory, run `shasum -a 256 -c TailRemoteClient-1.5.0-arm64.dmg.sha256`, substituting the version you downloaded. The release certificate SHA-256 fingerprint is `0E:B8:98:80:4B:FB:A9:86:2D:94:59:4B:2F:69:EC:35:DB:BC:D6:92:92:AB:6A:49:C2:4C:93:7E:71:B2:9C:F1`.
+2. Compare the DMG with the published digest before opening it. From the download directory, run `shasum -a 256 -c TailRemoteClient-1.5.1-arm64.dmg.sha256`, substituting the version you downloaded. The release certificate SHA-256 fingerprint is `0E:B8:98:80:4B:FB:A9:86:2D:94:59:4B:2F:69:EC:35:DB:BC:D6:92:92:AB:6A:49:C2:4C:93:7E:71:B2:9C:F1`.
 3. Copy **TailRemote Client** into Applications. If you already have a local development build, keep it and install the public copy in your personal `~/Applications` folder. Public builds use their own settings, pairing records and macOS permission identity. Eject the disk image.
 4. The app is self-signed and has no Apple notarization. macOS may block launch. Review [Apple's instructions](https://support.apple.com/en-us/102445) and proceed only if you trust the verified download. Never disable Gatekeeper. Do not open a damaged or malware-flagged download.
 
@@ -56,7 +56,9 @@ Select a saved computer to see both addresses. The viewer learns the local addre
 
 On a trusted LAN, a saved computer can connect without contacting Tailscale first. The viewer checks the current subnet, gateway-scoped local pairing, TailRemote listener and local neighbor table. The network interface and a fingerprint of the host hardware address must match the saved destination. If those checks fail, the viewer checks the current addresses over Tailscale HTTPS. The viewer updates automatically learned addresses when the host changes IP. These checks help prevent reuse after a DHCP address change. They do not protect against a hostile network.
 
-**Only pair on a trusted LAN.** TailRemote Direct Network uses plain HTTP for the passcode, session setup and clipboard. Anyone monitoring that traffic could read them. Choose **Use Tailscale** on the pairing screen or **Use Tailscale Only** in connection options for encrypted signaling. Enter the host's Direct Network passcode directly in the secure field. Without a recognizable gateway, the passcode lasts for one session. A gateway fingerprint helps prevent accidental reuse, but cannot authenticate a hostile LAN.
+**Only pair on a trusted LAN.** TailRemote Direct Network uses plain HTTP for the passcode, session setup and clipboard. Anyone monitoring that traffic could read them. Choose **Use Tailscale** on the pairing screen or **Use Tailscale Only** in connection options for encrypted signaling. Without a recognizable gateway, the passcode lasts for one session. A gateway fingerprint helps prevent accidental reuse, but cannot authenticate a hostile LAN.
+
+In the pairing window, enter the passcode or paste the full Direct Network link copied from TailRemote on the other Mac. The link must match the displayed IP address and port. The client extracts the passcode locally without opening the link or saving the URL. Treat the link like a password.
 
 Saved computer details separate a responding LAN service from a saved pairing. The check uses record metadata only. Connecting can still require Tailscale verification when the trusted route changes or the passcode cannot be read. Click a toolbar measurement to see any fallback reason, the setup route and the actual media path.
 
@@ -68,7 +70,7 @@ After successful authentication the viewer encrypts each pairing using CryptoKit
 
 The viewer can use a pairing without a confirmation while this Mac is unlocked. This protects stored data against copying to another Mac. It does not isolate the files from software running as your user on this Mac. Choose **Options → Forget LAN Pairings…** to clear all locally encrypted pairings for the same destination, including aliases. Removing a sidebar entry alone preserves the pairings.
 
-The viewer tries the paired LAN connection first. When setup fails, it retries over Tailscale if available. A rejected saved passcode is discarded. After an interruption the client releases input and can try three fresh connections, with delays of one, two and four seconds. Cancel stops recovery. The client rechecks the LAN identity during a session and before HTTP requests. It never replays input. Recovery requires network access and may leave a session on the host until its timeout. Disable automatic reconnection under **Connections** if you prefer manual recovery.
+The viewer tries the paired LAN connection first. If WebRTC is still checking network paths after seven seconds and neither video nor controls have started, the viewer can make one more LAN attempt. Both attempts share the original 15-second wait for video and controls. The viewer reuses the authenticated session without resending your passcode. If LAN setup fails, it tries Tailscale when available. A rejected saved passcode is discarded. After an interruption the client releases input and can try three fresh connections, with delays of one, two and four seconds. Cancel stops recovery. The client rechecks the LAN identity during a session and before HTTP requests. It never replays input. Recovery requires network access and may leave a session on the host until its timeout. Disable automatic reconnection under **Connections** if you prefer manual recovery.
 
 For computers with a Tailscale address, **HTTPS setup · Direct media allowed** uses HTTPS for signaling and clipboard transfers while allowing a direct media route. **Tailscale only** also filters WebRTC candidate addresses in the offer and answer. This requires Tailscale on both Macs. LAN-only entries always require a trusted local network.
 
@@ -259,13 +261,13 @@ The updater needs write access to the installed app in `/Applications` or, for p
 Use the dedicated **TailRemote Client Release Signing** identity in the login Keychain. Keep an encrypted, tested backup of the release identity. Store its password separately. Keep all private keys, credentials and export files outside the repository. A replacement certificate requires a manual installation. Ordinary development builds use a separate local signing identity.
 
 ```sh
-scripts/build.sh --release 1.5.0
-scripts/release-image.sh --release 1.5.0
+scripts/build.sh --release 1.5.1
+scripts/release-image.sh --release 1.5.1
 ```
 
 Both scripts require the same version. They use `.build/releases/<version>/` and leave the development installation alone. The packaging script verifies the disk image, includes license notices, checks tamper rejection and installs into a disposable test copy. It produces the DMG and checksum. Neither script creates a tag or publishes files. Include the matching source tag and mark each candidate as a prerelease. Attach only the intended DMG and its checksum. The original `scripts/release-image.sh` command without arguments still tests a local development build.
 
-After publication, run `scripts/test-hosted-upgrade.sh 1.4.0 1.5.0` on the signing Mac. It downloads the first image, verifies the release signature and uses the viewer’s GitHub updater to install and launch the expected next version in a temporary directory. The test leaves installed viewers alone. Run this while the target version is the newest eligible offer.
+After publication, run `scripts/test-hosted-upgrade.sh 1.5.0 1.5.1` on the signing Mac. It downloads the first image, verifies the release signature and uses the viewer’s GitHub updater to install and launch the expected next version in a temporary directory. The test leaves installed viewers alone. Run this while the target version is the newest eligible offer.
 
 ### Private updates
 

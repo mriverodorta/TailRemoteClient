@@ -1,6 +1,24 @@
 import SwiftUI
 import WebRTC
 
+// One fresh peer can recover a stalled ICE check without re-sending a
+// passcode. Both attempts share the original video and controls deadline.
+struct StreamStartup {
+    enum Action: Equatable { case wait, retryLAN, timeout }
+    let start: ContinuousClock.Instant
+    let canRetry: Bool
+
+    func action(at now: ContinuousClock.Instant, checking: Bool, video: Bool, controls: Bool) -> Action {
+        if video && controls { return .wait }
+        let elapsed = now - start
+        if elapsed >= .seconds(15) { return .timeout }
+        if canRetry && checking && !video && !controls && elapsed >= .seconds(7) && elapsed < .seconds(11) {
+            return .retryLAN
+        }
+        return .wait
+    }
+}
+
 @MainActor final class Session: ObservableObject {
     enum Phase: Equatable {
         case idle, connecting(String), pairing(LANPair, String), live, failed(String)
@@ -79,9 +97,14 @@ import WebRTC
         connect(target, tailscaleOnly: tailscaleOnly ?? secureOnly)
     }
 
-    func pair(_ pair: LANPair, code: String) {
+    func pair(_ pair: LANPair, input: String) {
         guard let target, case .pairing(let pending, _) = phase, pair == pending else { return }
-        connect(target, pairing: (pair, code))
+        do {
+            let code = try pair.address.pairingPasscode(from: input)
+            connect(target, pairing: (pair, code))
+        } catch {
+            phase = .pairing(pair, error.message)
+        }
     }
 
     func connect(_ computer: FoundComputer, tailscaleOnly: Bool = false, pairLAN: Bool = false, pairing: (LANPair, String)? = nil,
@@ -193,7 +216,20 @@ import WebRTC
                                 return
                             }
                         }
-                        try await open(lan, host: host, token: token)
+                        do {
+                            try await open(lan, host: host, token: token)
+                        } catch let stall as StalledLAN {
+                            guard generation == token else { return }
+                            closeTransport()
+                            phase = .connecting("Retrying the LAN connection…")
+                            await cleanup?.value
+                            guard generation == token else { return }
+                            guard ContinuousClock.now - stall.start < .seconds(13) else {
+                                throw StartupTimeout.transport
+                            }
+                            readout.routeNote = "Retried LAN after the first WebRTC connection stalled."
+                            try await open(lan, host: host, token: token, retryStart: stall.start)
+                        }
                         return
                     } catch is Signaling.InvalidPasscode {
                         fallback = "The LAN passcode changed. Pair again to use LAN setup."
@@ -206,7 +242,11 @@ import WebRTC
                     } catch {
                         guard generation == token else { return }
                         if secure == nil || phase == .live || error is DuplicateSession { throw error }
-                        fallback = "LAN setup failed. Using verified Tailscale setup."
+                        if let timeout = error as? StartupTimeout {
+                            fallback = "LAN pairing succeeded. " + timeout.rawValue + " Using verified Tailscale setup."
+                        } else {
+                            fallback = "LAN setup failed. Using verified Tailscale setup."
+                        }
                     }
                     // This fallback handles setup failures. Live recovery starts a fresh session without replaying input.
                     guard generation == token else { return }
@@ -253,7 +293,7 @@ import WebRTC
         }
     }
 
-    private func open(_ api: Signaling, host: Host, token: Int) async throws {
+    private func open(_ api: Signaling, host: Host, token: Int, retryStart: ContinuousClock.Instant? = nil) async throws {
         guard generation == token else { throw CancellationError() }
         let display = try host.selectedDisplay(preferred: displayStart?.display ?? options.screens.preferred)
         if displayStart == nil, host.platform == "macos", options.screens.lastExtended != true,
@@ -406,7 +446,7 @@ import WebRTC
         try await rtc.accept(answer.sdp)
         guard generation == token else { return }
         phase = .connecting("Waiting for video and controls…")
-        try await monitor(rtc)
+        try await monitor(rtc, startup: StreamStartup(start: retryStart ?? .now, canRetry: api.isLAN && retryStart == nil))
     }
 
     private func offer(_ api: Signaling, display: String, hevc: Bool, token: Int) async throws -> (Receiver, Answer) {
@@ -684,7 +724,16 @@ import WebRTC
         readout.manual = matcher.manual
     }
 
-    private func monitor(_ rtc: Receiver) async throws {
+    private struct StalledLAN: Error { let start: ContinuousClock.Instant }
+    private enum StartupTimeout: String, LocalizedError {
+        case transport = "WebRTC did not connect in time."
+        case channels = "Video and controls did not start in time."
+        case video = "Video did not start in time."
+        case controls = "Controls did not start in time."
+        var errorDescription: String? { rawValue + " Check screen access and UDP connectivity on the remote computer." }
+    }
+
+    private func monitor(_ rtc: Receiver, startup: StreamStartup = .init(start: .now, canRetry: false)) async throws {
         let token = generation
         let start = ContinuousClock.now
         var unavailable: ContinuousClock.Instant?
@@ -860,8 +909,18 @@ import WebRTC
                     previous = sample
                     nextSample = now + .seconds(1)
                 }
-            } else if phase != .live && now - start > .seconds(15) {
-                throw ViewerError("No video or input channel. Check screen access and UDP connectivity on the remote computer.")
+            } else if phase != .live {
+                let video = rtc.meter.snapshot.count > 0
+                let controls = rtc.controlsReady
+                let checking = state == .connecting && rtc.peer.iceConnectionState == .checking
+                switch startup.action(at: now, checking: checking, video: video, controls: controls) {
+                case .wait: break
+                case .retryLAN: throw StalledLAN(start: startup.start)
+                case .timeout:
+                    if video { throw StartupTimeout.controls }
+                    if controls { throw StartupTimeout.video }
+                    throw state == .connected ? StartupTimeout.channels : StartupTimeout.transport
+                }
             }
             try await Task.sleep(for: .milliseconds(200))
         }

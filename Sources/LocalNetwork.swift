@@ -139,6 +139,28 @@ struct LANAddress: Equatable {
         self.subnet = subnet
     }
 
+    // The selected computer determines where authentication goes. A pasted
+    // Direct Network link supplies only its token, never a new destination.
+    func pairingPasscode(from input: String) throws(ViewerError) -> String {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let invalid = ViewerError("Enter a passcode or paste the complete Direct Network link from TailRemote.")
+        guard !text.isEmpty, text.rangeOfCharacter(from: .controlCharacters) == nil else { throw invalid }
+        if !text.contains("/") && !text.contains(":") && !text.contains("\\") { return text }
+
+        guard let link = URLComponents(string: text, encodingInvalidCharacters: false),
+              link.scheme?.lowercased() == "http", link.user == nil, link.password == nil,
+              link.query == nil, link.fragment == nil, link.host != nil, link.port != nil,
+              link.percentEncodedPath.hasPrefix("/t/") else { throw invalid }
+        guard link.percentEncodedHost == ip, link.port == port else {
+            throw ViewerError("This link has a different address or port. Copy the link for the computer shown above.")
+        }
+        var token = link.percentEncodedPath.dropFirst(3)
+        if token.last == "/" { token = token.dropLast() }
+        guard !token.isEmpty, token.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") })
+        else { throw invalid }
+        return String(token)
+    }
+
     // Both an authenticated host status and a matching local subnet are
     // required before switching a Tailscale destination to its LAN listener.
     static func preferred(for host: Host, matching url: String? = nil, networks: [LocalSubnet] = LocalSubnet.current) -> Self? {

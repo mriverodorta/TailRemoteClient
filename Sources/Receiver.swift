@@ -92,7 +92,8 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
     private let mouse: RTCDataChannel?
     private var closed = false
     private let restrictMedia: Bool
-    var ready: Bool { input.readyState == .open && meter.snapshot.count > 0 }
+    var controlsReady: Bool { input.readyState == .open }
+    var ready: Bool { controlsReady && meter.snapshot.count > 0 }
 
     init(clipboard: ClipboardSync? = nil, hevc: Bool = false, restrictMedia: Bool = false, linked: Bool = false) throws {
         self.restrictMedia = restrictMedia

@@ -888,6 +888,25 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         try checkLibrary()
         try await checkReview()
         try checkVideoOptions()
+        let clock = ContinuousClock.now
+        let initial = StreamStartup(start: clock, canRetry: true)
+        let other = StreamStartup(start: clock, canRetry: false)
+        for time in [0, 6, 7, 10, 11, 14, 15, 16] {
+            for checking in [true, false] {
+                for video in [true, false] {
+                    for controls in [true, false] {
+                        let expired = time >= 15 && !(video && controls)
+                        let retry = (7...10).contains(time) && checking && !video && !controls
+                        let now = clock + .seconds(time)
+                        guard initial.action(at: now, checking: checking, video: video, controls: controls) ==
+                                (expired ? .timeout : retry ? .retryLAN : .wait),
+                              other.action(at: now, checking: checking, video: video, controls: controls) ==
+                                (expired ? .timeout : .wait) else { throw ViewerError("Unsafe LAN startup retry") }
+                    }
+                }
+            }
+        }
+        print("Single LAN retry, partial readiness and shared startup deadline passed")
         let session = Session()
         let destination = FoundComputer(name: "test", system: "", tail: nil, direct: nil, nearby: false)
         session.connect(destination, tailscaleOnly: true)
