@@ -78,7 +78,8 @@ tryDisplays.hidden = false;
 tryDisplays.addEventListener('click', () => {
   chooseScreen(0, 'combined');
   preview(2);
-  layouts[1].focus({preventScroll: true});
+  // Move focus after the browser follows the preview anchor.
+  requestAnimationFrame(() => layouts[1].focus({preventScroll: true}));
 });
 document.querySelectorAll('[data-host]').forEach(button => {
   button.hidden = false;
