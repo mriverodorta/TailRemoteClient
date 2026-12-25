@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TailRemote Client — Remote desktop for Apple silicon Macs</title>
-  <meta name="description" content="Download TailRemote Client for macOS. Discover computers on Tailscale or your trusted LAN, control a remote desktop in full screen, and stream audio to your Mac.">
+  <meta name="description" content="Download TailRemote Client for macOS. Discover computers on Tailscale or your trusted LAN, switch between remote displays, and stream audio to your Mac.">
   <meta name="theme-color" content="#eef7ff">
   <link rel="canonical" href="https://mriverodorta.github.io/TailRemoteClient/">
   <link rel="icon" href="assets/icon.png">
   <link rel="preload" href="assets/fonts/manrope-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css">
-  <script src="app.js" defer></script>
+  <link rel="stylesheet" href="style.css?v=1.1.0">
+  <script src="app.js?v=1.1.0" defer></script>
 </head>
 <body>
 <svg aria-hidden="true" style="position:absolute;width:0;height:0" xmlns="http://www.w3.org/2000/svg">
@@ -23,6 +23,7 @@
 <symbol id="plus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M7 12h10M12 7v10"/></symbol>
 <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7.5"/><path d="m16 16 6 6"/></symbol>
 <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 16h6v-6M4 4l6 6m4 4 6 6"/></symbol>
+<symbol id="pulse" viewBox="0 0 24 24"><path d="M2 13h5l3-10 4 18 3-8h5"/></symbol>
 <symbol id="power" viewBox="0 0 24 24"><path d="M12 2v10M7 5a9 9 0 1 0 10 0"/></symbol>
 <symbol id="keys" viewBox="0 0 24 24"><rect x="1" y="5" width="22" height="14" rx="2"/><path d="M5 9h.3M10 9h.3M15 9h.3M19 9h.3M5 12h.3M10 12h.3M15 12h.3M19 12h.3M8 15h8"/></symbol>
 <symbol id="audio" viewBox="0 0 24 24"><path d="M3 16v-5a9 9 0 0 1 18 0v5"/><rect x="3" y="12" width="5" height="9" rx="2"/><rect x="16" y="12" width="5" height="9" rx="2"/></symbol>
@@ -39,11 +40,12 @@
 <main id="main">
   <section class="hero">
     <h1>Your other Mac,<wbr> right here.</h1>
-    <p>Control a remote desktop over Tailscale or your trusted LAN<br class="wide"> with a native Mac app. No browser required.</p>
-    <a class="download" href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.0.0/TailRemoteClient-1.0.0-arm64.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a>
-    <div class="compat"><a href="https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.0.0">v1.0.0</a> · 7.8 MB · Apple silicon · macOS 14+</div>
+    <p>Switch between remote displays in a native Mac app.<br class="wide"> Connect over Tailscale or your trusted LAN.</p>
+    <a class="download" href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.1.0/TailRemoteClient-1.1.0-arm64.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a>
+    <div class="compat"><a href="https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.1.0">v1.1.0</a> · 7.9 MB · Apple silicon · macOS 14+</div>
     <a class="guide" href="#install">First install? Verify the self-signed app</a>
-    <figure aria-label="Interactive client preview">
+    <a class="release" href="#displays">New in 1.1.0 · Explore multiple displays <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    <figure id="preview" aria-label="Interactive client preview">
       <div class="window">
         <div id="discover">
           <div class="chrome" aria-hidden="true"><i></i><i></i><i></i>TailRemote Client<small>Interactive preview</small></div>
@@ -79,10 +81,19 @@
         <div id="desktop" hidden>
           <div class="toolbar">
             <b><i></i><span id="hostname">Studio Mini</span></b><span id="route">LAN</span>
-            <span class="resolution">Physical &nbsp;2560 × 1440</span>
+            <div id="monitors" role="group" aria-label="Switch remote display"></div>
             <button id="stats" aria-label="60 FPS, 6 ms RTT — toggle example diagnostics" aria-pressed="false">60 FPS<span class="resolution"> &nbsp; 6 ms RTT</span></button>
             <svg aria-hidden="true"><use href="#keys"/></svg><svg aria-hidden="true"><use href="#audio"/></svg>
             <button id="disconnect" aria-label="Return to Discover"><svg aria-hidden="true"><use href="#power"/></svg></button>
+          </div>
+          <div id="display-map" hidden>
+            <strong>Displays</strong>
+            <div class="screens" role="group" aria-label="Example display arrangement">
+              <button data-size="2560 × 1440" data-name="Main display">1</button>
+              <button data-size="3840 × 2160" data-name="Studio monitor">2</button>
+              <button data-size="2732 × 2048" data-name="iPad via Sidecar">3</button>
+            </div>
+            <div id="screen-name" aria-live="polite"></div>
           </div>
           <div id="diagnostics" hidden>
             <strong>Session diagnostics</strong>
@@ -94,7 +105,8 @@
         <div class="switch" role="group" aria-label="Preview a feature" hidden>
           <button aria-pressed="true"><svg aria-hidden="true"><use href="#globe"/></svg>Discover</button>
           <button aria-pressed="false"><svg aria-hidden="true"><use href="#expand"/></svg>Full screen</button>
-          <button aria-pressed="false"><svg aria-hidden="true"><use href="#screen"/></svg>Diagnostics</button>
+          <button aria-pressed="false"><svg aria-hidden="true"><use href="#screen"/></svg>Displays</button>
+          <button aria-pressed="false"><svg aria-hidden="true"><use href="#pulse"/></svg>Diagnostics</button>
         </div>
         <p aria-live="polite" id="caption">Discover shows computers running TailRemote. Double-click a computer in the app to connect.</p>
         <small>Illustrative preview with sample computers and readings.</small>
@@ -105,7 +117,15 @@
     <h2>From first connection to full screen.</h2>
     <div class="split">
       <div class="topics">
-        <details open>
+        <details id="displays" open>
+          <summary>Switch between remote displays</summary>
+          <p>Click a numbered monitor in either toolbar to switch screens. Only the selected monitor shows its resolution. You see one screen at a time, including an iPad that extends the remote Mac through Sidecar.</p>
+          <p>Open the arrow beside the monitors to see their names and layout. Use <b>Arrange</b> to drag the screens into place without changing the remote Mac’s settings.</p>
+          <p>Choose a preferred screen under <b>Start on</b> for each Mac. If that display is unavailable, the main screen opens. Your preference stays saved.</p>
+          <p>For automatic positions, run the client on both Macs. On the remote Mac, <a href="#companion">approve the viewer for Grab Audio</a>, then enable <b>Settings → Display → Share screen positions with the approved viewer</b>. Sharing positions does not start audio.</p>
+          <p><a href="#preview" id="try-displays" hidden>Try the display switcher</a> <a href="https://github.com/mriverodorta/TailRemoteClient/blob/main/CHANGELOG.md">Read the changelog</a></p>
+        </details>
+        <details>
           <summary>One computer, two routes</summary>
           <p>Discover finds responding TailRemote hosts through Bonjour and the TailRemote peer list. Choose <b>Save as Computer…</b> from the three-dot menu to keep both addresses. Green means reachable. Gray means checking or offline.</p>
           <p>On a trusted network, enable Direct Network on the host and select <b>Options → Pair with LAN…</b> in the viewer. The app prefers a verified local pairing and can fall back to Tailscale. Check the LAN or Tail badge for the media route.</p>
@@ -147,20 +167,22 @@
           <dt>New window</dt><dd><kbd>⌘</kbd><kbd>N</kbd></dd>
           <dt>Add computer</dt><dd><kbd>⇧</kbd><kbd>⌘</kbd><kbd>N</kbd></dd>
           <dt>Full screen</dt><dd><kbd>⌃</kbd><kbd>⌘</kbd><kbd>F</kbd></dd>
+          <dt>Switch display</dt><dd><kbd>⌃</kbd><kbd>⌘</kbd><kbd>1–9</kbd></dd>
+          <dt>Automatic display</dt><dd><kbd>⌃</kbd><kbd>⌘</kbd><kbd>0</kbd></dd>
           <dt>Capture or release</dt><dd><kbd>⌃</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>G</kbd></dd>
         </dl>
-        <p>Change full-screen and capture shortcuts in Settings → Input.</p>
+        <p>Control-Command-1 through 9 switch screens even during keyboard capture. Control-Command-0 resumes automatic matching. Change full-screen and capture shortcuts in Settings → Input.</p>
       </aside>
     </div>
   </section>
   <section class="setup" id="install">
     <div class="section split">
       <div><h2>Set up both Macs.</h2><p>Install the client on the Mac in front of you. Run the separate TailRemote server on the computer you want to control.</p>
-      <a class="download" href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.0.0/TailRemoteClient-1.0.0-arm64.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a></div>
+      <a class="download" href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.1.0/TailRemoteClient-1.1.0-arm64.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a></div>
       <ol>
         <li><h3>Verify the download</h3>
-          <p>Save the disk image and its <a href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.0.0/TailRemoteClient-1.0.0-arm64.dmg.sha256">SHA-256 file</a> in Downloads. Run this command in Terminal. Continue only if the result says <b>OK</b>.</p>
-          <div class="command"><code>cd ~/Downloads &amp;&amp; shasum -a 256 -c TailRemoteClient-1.0.0-arm64.dmg.sha256</code><button id="copy" aria-live="polite" hidden>Copy command</button></div>
+          <p>Save the disk image and its <a href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.1.0/TailRemoteClient-1.1.0-arm64.dmg.sha256">SHA-256 file</a> in Downloads. Run this command in Terminal. Continue only if the result says <b>OK</b>.</p>
+          <div class="command"><code>cd ~/Downloads &amp;&amp; shasum -a 256 -c TailRemoteClient-1.1.0-arm64.dmg.sha256</code><button id="copy" aria-live="polite" hidden>Copy command</button></div>
         </li>
         <li><h3>Install the viewer</h3>
           <p>Open the disk image, drag TailRemote Client to Applications, eject the image and launch the app.</p>
@@ -186,11 +208,11 @@
   <section class="section split faq" id="faq">
     <h2>Common questions</h2>
     <div class="topics">
-      <details><summary>Do I need the client on both Macs?</summary><p>Only for Grab Audio and window management. The separate TailRemote host provides the desktop, input, clipboard, supported display changes and standard audio. The viewer requires an Apple silicon Mac running macOS Sonoma 14 or later.</p></details>
+      <details><summary>Do I need the client on both Macs?</summary><p>Only for Grab Audio, window management and automatic screen positions. The separate TailRemote host provides the desktop, input, clipboard, supported display changes and standard audio. The viewer requires an Apple silicon Mac running macOS Sonoma 14 or later.</p></details>
       <details id="privacy"><summary>When should I use Tailscale only?</summary><p>Use Tailscale only on untrusted networks. LAN pairing encrypts the saved passcode on your Mac, but Direct Network uses HTTP in transit. Forget old pairings in <b>Manage Trusted Networks</b>. A Tailscale HTTPS setup can still use a direct media path. Select <b>Use Tailscale Only</b> to restrict both.</p></details>
       <details><summary>What if a computer disappears?</summary><p>Check that TailRemote is running and reachable. Refresh Discover or try Quick Connect. Confirm Local Network permission and the host’s HTTPS or Direct Network settings. Saved computers stay in the sidebar even when offline. After an unexpected interruption the viewer releases input and can retry up to three times.</p></details>
-      <details><summary>How do I update from a release candidate?</summary><p>In RC1 or RC2, select <b>TailRemote Client → Check for Updates…</b>. Choose <b>Install Now</b> to quit and reopen, or <b>Install on Restart</b> to update on the next normal quit. Stable versions follow stable releases. You can turn daily GitHub checks off in General settings.</p></details>
-      <details><summary>Can I build it from source?</summary><p>Yes. This independent SwiftUI and AppKit client uses the public TailRemote protocol. Read the <a href="https://github.com/mriverodorta/TailRemoteClient/tree/v1.0.0#build-locally">build instructions</a> and <a href="https://github.com/mriverodorta/TailRemoteClient/blob/v1.0.0/LICENSE">AGPLv3 license</a>. The release includes the native WebRTC library and third-party notices.</p></details>
+      <details><summary>How do I update to 1.1.0?</summary><p>From 1.0.0, select <b>TailRemote Client → Check for Updates…</b>. Choose <b>Install Now</b> to quit and reopen, or <b>Install on Restart</b> to update on the next normal quit. From RC1 or RC2, update to 1.0.0 first and check again. You can turn daily GitHub checks off in General settings.</p></details>
+      <details><summary>Can I build it from source?</summary><p>Yes. This independent SwiftUI and AppKit client uses the public TailRemote protocol. Read the <a href="https://github.com/mriverodorta/TailRemoteClient/tree/v1.1.0#build-locally">build instructions</a> and <a href="https://github.com/mriverodorta/TailRemoteClient/blob/v1.1.0/LICENSE">AGPLv3 license</a>. The release includes the native WebRTC library and third-party notices.</p></details>
     </div>
   </section>
 </main>

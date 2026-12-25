@@ -1,0 +1,20 @@
+# TailRemote Client changelog
+
+## [1.1.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.1.0) · Multiple displays
+
+- **Switch screens from either toolbar.** Click a numbered monitor in a window or in full screen. The resolution moves to the selected screen with a short animation. The viewer respects Reduce Motion.
+- **Find the right screen.** Open the arrow beside the monitors to see names, the main display and a clickable diagram. An iPad extending the remote Mac through Sidecar can appear here too.
+- **Use the keyboard.** Control-Command-1 through 9 select a display, even during keyboard capture. Control-Command-0 resumes automatic display matching. The viewer pauses remote input until a new frame arrives.
+- **Choose where to start.** Use **Start on** to save a preferred physical display per computer. If that screen is missing, the viewer opens the main display and keeps your preference. Switching screens during a session leaves that preference alone.
+- **Match your desk.** Drag screens in **Arrange** to save a local diagram without changing the remote Mac’s settings. For automatic positions, run 1.1.0 on both Macs. On the remote Mac, approve the viewer for Grab Audio under **Settings → Audio**, then enable **Settings → Display → Share screen positions with the approved viewer**. Sharing is off by default and does not start audio.
+
+The viewer shows one remote screen at a time. Switching works with TailRemote Server alone. No server changes are required.
+
+[Compare with 1.0.0](https://github.com/mriverodorta/TailRemoteClient/compare/v1.0.0...v1.1.0)
+
+## [1.0.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.0.0) · First stable release
+
+- Discover and save Macs over Tailscale and trusted local networks.
+- Control a native remote desktop in a window or full screen, with keyboard capture and text clipboard sync.
+- Use automatic virtual display matching, audio playback, stream diagnostics and signed updates.
+- Optionally install the client on the remote Mac for window management and Grab Audio.
