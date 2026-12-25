@@ -68,6 +68,9 @@ nav a:not(.brand)[aria-current=location]::after {
   width:20px; height:2.5px; background:var(--blue); border-radius:2px;
 }
 nav svg { width:.98em }
+nav .support { width:44px; justify-content:center; border-radius:50%; margin-inline:-8px }
+.support svg { width:22px; height:22px }
+.support:is(:hover,:focus-visible) { background:var(--selected) }
 .brand { margin-right:auto; font:720 18px/1.12 var(--face); gap:9px; letter-spacing:-.03em }
 .brand img { width:39px; height:39px }
 nav::before {
@@ -318,8 +321,6 @@ footer .support {
   gap:8px; padding:7px 15px; color:var(--blue); font-weight:600;
   border-radius:24px; background:var(--tint); text-wrap:balance;
 }
-footer .support svg { width:22px; height:22px }
-footer .support:is(:hover,:focus-visible) { background:var(--selected) }
 @media (max-width:960px) {
   footer { justify-content:center; row-gap:6px }
   footer .brand { width:100%; justify-content:center; margin:0 }
@@ -333,9 +334,9 @@ footer .support:is(:hover,:focus-visible) { background:var(--selected) }
 .setup :focus-visible, #whats-new :focus-visible { outline-color:var(--link) }
 .setup .download { width:fit-content }
 @media (prefers-reduced-motion:no-preference) {
-  footer .support { transition:background-color .2s ease }
-  footer .support svg { transition:transform .2s ease }
-  footer .support:is(:hover,:focus-visible) svg { transform:rotate(-8deg) }
+  .support { transition:background-color .2s ease, color .2s ease }
+  .support svg { transition:transform .2s ease }
+  .support:is(:hover,:focus-visible) svg { transform:rotate(-8deg) }
   :root { scroll-behavior:smooth }
   .hero-intro::after { transition:transform .2s ease-out }
   .buffering::before { animation:load-video .8s linear infinite }
@@ -368,16 +369,23 @@ footer .support:is(:hover,:focus-visible) { background:var(--selected) }
   .lesson-view article:not([hidden]) { animation:arrive .24s cubic-bezier(.16,1,.3,1) }
   @keyframes arrive { from { transform:translateY(5px); opacity:.5 } }
 }
+@media (max-width:1000px) {
+  nav { column-gap:16px }
+  .nav-download span { display:none }
+}
 @media (max-width:920px) {
   .movie { width:94% }
   nav,footer { gap:16px; font-size:14px }
-  .nav-download span { display:none }
   .brand { font-size:17px; gap:6px }
   .brand img { width:37px; height:37px }
   .lesson-layout { grid-template-columns:minmax(0,1.35fr) minmax(280px,1fr) }
   #lesson-list button { gap:9px; font-size:15px }
   #lesson-list button img { width:54px; height:auto }
   .lesson-steps { gap:4px }
+}
+@media (760px < width <= 850px) {
+  nav { width:94%; gap:12px; font-size:13px }
+  .nav-download { padding-inline:12px }
 }
 @media (max-width:760px) {
   .get-client .section { flex-direction:column; text-align:center; gap:16px }
@@ -409,7 +417,7 @@ footer .support:is(:hover,:focus-visible) { background:var(--selected) }
   nav .brand,footer .brand { width:100%; margin:0; justify-content:center }
   nav .brand { margin-bottom:10px }
   header.pinned:has(.brand:focus-visible) { top:0; background:var(--paper) }
-  nav svg { display:none }
+  nav .github svg { display:none }
   footer { padding-block:20px }
   .movie { width:100%; border-radius:14px }
   .setup h2 { max-width:none }
@@ -427,9 +435,12 @@ footer .support:is(:hover,:focus-visible) { background:var(--selected) }
   summary { font-size:1.08rem }
 }
 
+@media (max-width:410px) {
+  nav { column-gap:2.4vw }
+}
 @media (max-width:378px) {
   .hero .download,#playback { padding-inline:10px; font-size:13px; gap:4px }
-  nav { column-gap:2.4vw }
+  nav:has(.nav-download:not([hidden])) .support { display:none }
   .keycaps { font-size:17px }
 }
 @media (max-width:345px) {

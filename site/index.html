@@ -22,7 +22,7 @@
   <meta name="twitter:image" content="https://tailremoteclient.com/assets/share.png">
   <meta name="twitter:image:alt" content="Two Mac displays showing Alpine field notes and a sunset above blue mountain ridges.">
   <link rel="icon" href="assets/icon.png">
-  <link rel="stylesheet" href="style.css?v=1.5.0-9">
+  <link rel="stylesheet" href="style.css?v=1.5.0-10">
   <script src="video/pitch-timing.js" defer></script>
   <script src="video/tutorials.js?v=1.5.0-3" defer></script>
   <script src="app.js?v=1.5.0-9" defer></script>
@@ -37,6 +37,10 @@
 <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 4a1 1 0 0 1 1.52-.85l13 8a1 1 0 0 1 0 1.7l-13 8A1 1 0 0 1 6 20Z"/></symbol>
 <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
 <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+<symbol id="kofi" viewBox="0 0 24 24">
+  <path d="M3 5h14v9a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6ZM17 7h1.5a3.5 3.5 0 0 1 0 7H17"/>
+  <path fill="#ff5362" stroke="none" d="M10 16 6.5 12.4C4.3 10 7.6 6.8 10 9.4c2.4-2.6 5.7.6 3.5 3Z"/>
+</symbol>
 <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7.5"/><path d="m16 16 6 6"/></symbol>
 <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 16h6v-6M4 4l6 6m4 4 6 6"/></symbol>
 </svg>
@@ -47,6 +51,7 @@
     <a class="brand" href="#main"><img alt="" src="assets/icon.png" width="46" height="46">TailRemote Client</a>
     <a href="#whats-new">What’s new</a><a href="#tutorials">Tutorials</a><a href="#install">Setup</a><a href="#faq">FAQ</a>
     <a class="github" href="https://github.com/mriverodorta/TailRemoteClient">GitHub <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    <a class="support" href="https://ko-fi.com/maikeldorta" rel="noreferrer" aria-label="Support the developer on Ko-fi" title="Support the developer on Ko-fi"><svg aria-hidden="true"><use href="#kofi"/></svg></a>
     <a class="nav-download" href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.5.0/TailRemoteClient-1.5.0-arm64.dmg" hidden>Download<span> for Mac</span></a>
   </nav>
 </header>
@@ -326,10 +331,7 @@
   <a href="https://github.com/mriverodorta/TailRemoteClient/releases">Releases</a>
   <a href="https://github.com/mriverodorta/TailRemoteClient/issues">Report an issue</a>
   <a class="support" href="https://ko-fi.com/maikeldorta" rel="noreferrer">
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M3 5h14v9a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6ZM17 7h1.5a3.5 3.5 0 0 1 0 7H17"/>
-      <path fill="#ff5362" stroke="none" d="M10 16 6.5 12.4C4.3 10 7.6 6.8 10 9.4c2.4-2.6 5.7.6 3.5 3Z"/>
-    </svg>
+    <svg aria-hidden="true"><use href="#kofi"/></svg>
     Support the developer on Ko-fi
   </a>
 </footer>
