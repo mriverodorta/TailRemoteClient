@@ -81,6 +81,8 @@ const movie = select('.movie');
 const video = movie.querySelector('video');
 const pitch = window.pitchTimeline || {duration:216, chapters:[[0,'find','connections','Find your Mac']], cues:[]};
 const playback = select('#playback');
+// Resolve both formats beside the tour's direct MP4 link. Posters and captions stay on Pages.
+const videoBase = new URL('.', playback.href);
 const tutorials = window.tutorials || {};
 const groups = [
   ['Connect to a Mac', ['discover','quick','pair','routes','recovery','wake']],
@@ -332,7 +334,7 @@ function playFilm(player, name) {
     const sources = ['webm', 'mp4'].map(format => {
       const source = document.createElement('source');
       source.type = 'video/' + format;
-      source.src = 'video/' + (name === 'virtual' ? 'loop' : name) + '.' + format;
+      source.src = new URL((name === 'virtual' ? 'loop' : name) + '.' + format, videoBase).href;
       return source;
     });
     sources[1].addEventListener('error', () => {
