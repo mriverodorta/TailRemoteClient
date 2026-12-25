@@ -210,6 +210,14 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         host = Host(platform: "macos", sessions: [.init(id: "sample"), .init(id: "other")], sameDevice: true,
                     screenRecording: nil, accessibility: nil, displays: [])
         guard !request.matches(host) else { throw ViewerError("Accepted ambiguous speaker session") }
+        var drag = AudioLease.dragRequest(["other", "sample"])
+        guard drag.matchesDrag(host), !drag.matches(host), !request.matchesDrag(host),
+              !AudioLease.dragRequest(["other", "stale"]).matchesDrag(host),
+              !AudioLease.dragRequest(["sample"]).matchesDrag(host) else {
+            throw ViewerError("Invalid display drag handshake")
+        }
+        drag.layout = nil
+        guard !drag.matchesDrag(host) else { throw ViewerError("Drag accepted without compatible probe") }
         var attempted = false
         do {
             try await viewer.negotiateAudio(true) { sdp in
@@ -1002,7 +1010,7 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
     let answer = try await peer.answer(for: Receiver.constraints)
     try await second.accept(Receiver.localSDP(answer, on: peer))
     let rect = CGRect(x: 0, y: 0, width: 960, height: 480)
-    let window = InputFixture(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+    let window = InputFixture(contentRect: rect, styleMask: .titled, backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     let root = DesktopView(frame: rect)
     let tile = DesktopView(frame: .zero)
@@ -1045,10 +1053,67 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
     guard other.received == [down,up], host.received.count == start else {
         throw ViewerError("Drag escaped its display or mouse-up was lost")
     }
+    // With the companion present, motion travels on the target stream,
+    // while the matching mouse-up always belongs to the initial stream.
+    root.dragPeers = { [unowned root, unowned tile] in [root, tile] }
+    root.canCrossDisplays = true
+    for fromLeft in [true, false] {
+        let a = fromLeft ? host : other
+        let b = fromLeft ? other : host
+        let x: CGFloat = fromLeft ? 240 : 720
+        let origin = a.received.count, dest = b.received.count
+        root.mouseDown(with: mouse(.leftMouseDown,x))
+        root.mouseDragged(with: mouse(.leftMouseDragged,960-x))
+        root.mouseUp(with: mouse(.leftMouseUp,960-x))
+        for _ in 0..<60 where a.received.count < origin+2 || b.received.count < dest+2 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard a.received.dropFirst(origin).map({$0.first}) == [2,3],
+              b.received.dropFirst(dest).count == 2,
+              b.received.dropFirst(dest).allSatisfy({ $0.prefix(6) == Data([1,0,0,128,0,128]) }) else {
+            throw ViewerError("Incorrect cross-screen drag routing")
+        }
+    }
     root.clearCanvas()
     root.layoutSubtreeIfNeeded()
     guard tile.superview == nil, root.target(at: CGPoint(x:720,y:240)) === root else {
         throw ViewerError("Tile remained active after returning to one display")
     }
-    print("Two real WebRTC channels, letterbox rejection, per-screen coordinates and drag release passed")
+    // Two window origins and different video sizes, including a vertical gap.
+    let panel = InputFixture(contentRect: CGRect(x: 0, y: 0, width: 640, height: 360),
+                             styleMask: .borderless, backing: .buffered, defer: false)
+    panel.isReleasedWhenClosed = false
+    defer { panel.close() }
+    panel.contentView = tile
+    tile.frame = CGRect(x: 0, y: 0, width: 640, height: 360)
+    tile.layout()
+    for pos in [CGPoint(x: 980, y: 70), CGPoint(x: -720, y: -160), CGPoint(x: 45, y: 510)] {
+        panel.setFrameOrigin(pos)
+        let local = window.convertPoint(fromScreen: panel.convertPoint(toScreen: CGPoint(x: 160, y: 90)))
+        let screen = window.convertPoint(toScreen: local)
+        guard let p = tile.dragPoint(at: screen), p.x == 16384, p.y == 49151,
+              root.dragPoint(at: screen) == nil else { throw ViewerError("Window drag transform failed") }
+    }
+    // The full-screen edge pauses keyboard capture without dropping a held
+    // button. Losing focus must still release the button on the first stream.
+    window.contentView = nil
+    let stage = StageView(desktop: root) { _ in AnyView(EmptyView()) }
+    window.contentView = stage
+    root.frame = rect
+    root.layout()
+    let full = DisplayWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+    full.isReleasedWhenClosed = false
+    defer { full.close() }
+    full.stage = stage
+    full.capture.started()
+    let count = host.received.count
+    root.mouseDown(with: mouse(.leftMouseDown,480))
+    full.pauseCapture(leavingScreen: true)
+    guard root.crossing, full.capture.state == .paused else { throw ViewerError("Crossing lost the held button") }
+    full.restorePresentation()
+    for _ in 0..<60 where host.received.count < count + 2 { try await Task.sleep(for: .milliseconds(20)) }
+    guard !root.crossing, host.received.dropFirst(count).map({ $0.first }) == [2,3] else {
+        throw ViewerError("Focus loss leaked a drag")
+    }
+    print("Two real WebRTC channels, separate windows, full-screen drag, letterbox rejection and release passed")
 }

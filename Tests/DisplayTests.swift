@@ -46,6 +46,7 @@ import SwiftUI
 @MainActor func checkDisplays() async throws {
     try checkHostWindows()
     try checkDisplayGroup()
+    try checkCrossDisplayDrag()
     try await checkExtension()
     try await checkMonitorSelection()
     let builtIn = try ScreenMode(size: CGSize(width: 1728, height: 1117), scale: 2)
@@ -407,4 +408,29 @@ import SwiftUI
     guard readout.layout == .single, readout.selectLayout == nil, readout.streamCount == 1,
           !readout.preparing else { throw ViewerError("Display group survived disconnection") }
     print("Combined layout, negative coordinates, mirrored screens, physical anchors, tiling and cleanup passed")
+}
+
+private func checkCrossDisplayDrag() throws {
+    let source = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    for destination in [CGRect(x: -1920,y: -100,width: 1920,height: 1080),
+                        CGRect(x: 0,y: -1080,width: 1920,height: 1080),
+                        CGRect(x: 1440,y: 0,width: 1280,height: 720)] {
+        let displays = [source, destination]
+        var state = DisplayDragState()
+        let a = CGPoint(x: 700,y: 22), b = CGPoint(x: destination.midX,y: destination.midY)
+        guard state.update(.mouseMoved, at: b, displays: displays).0 == .mouseMoved,
+              state.update(.leftMouseDown, at: a, displays: displays).0 == .leftMouseDown,
+              state.update(.mouseMoved, at: b, displays: displays).0 == .leftMouseDragged,
+              state.update(.leftMouseUp, at: a, displays: displays).1 == b,
+              state.update(.mouseMoved, at: b, displays: displays).0 == .mouseMoved else {
+            throw ViewerError("Wrong cross-display drop point")
+        }
+        _ = state.update(.leftMouseDown, at: a, displays: displays)
+        _ = state.update(.mouseMoved, at: b, displays: displays)
+        _ = state.update(.leftMouseDragged, at: a, displays: displays)
+        guard state.update(.leftMouseUp, at: a, displays: displays).1 == a else {
+            throw ViewerError("Drag did not return to starting screen")
+        }
+    }
+    print("Side-by-side, stacked, offset and returning drags passed")
 }

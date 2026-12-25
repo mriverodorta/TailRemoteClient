@@ -39,6 +39,7 @@ import ServiceManagement
             start()
             if !trusted { requestAccess() }
         } else {
+            speakers.dragHost.stop()
             monitor?.cancel()
             monitor = nil
             Task { await restore(); await placement.forget() }

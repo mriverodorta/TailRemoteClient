@@ -51,6 +51,7 @@ import WebRTC
         var errorDescription: String? { "This computer is already open in another window." }
     }
     var isLAN: Bool { remote?.0.isLAN == true }
+    var streamID: String? { remote?.1 }
 
     private(set) var secureOnly = false
     private(set) var options = ViewerOptions()

@@ -118,14 +118,20 @@ import SwiftUI
         if capture.state == .paused, canCapture { startCapture(manual: false) }
     }
 
-    func pauseCapture() {
+    func pauseCapture(leavingScreen: Bool = false) {
         resumeAfterDisplay = false
         let wasActive = capturesShortcuts
         capture.pause()
         stage?.refreshToolbar()
         guard wasActive else { return }
         keyboard.stop()
-        stage?.desktop.releaseInput()
+        // AppKit still owns the drag in this window while the pointer crosses
+        // onto another monitor. Focus loss must always release everything.
+        if leavingScreen, let desktop = stage?.desktop, desktop.crossing {
+            desktop.releaseKeys()
+        } else {
+            stage?.desktop.releaseInput()
+        }
         (contentView as? OverlaySurface)?.showShortcutMode(false, paused: true)
     }
 
@@ -300,7 +306,7 @@ private final class ToolbarRegion: NSView {
         guard let display = window as? DisplayWindow else { return }
         let point = display.convertPoint(toScreen: event.locationInWindow)
         if !display.frame.contains(point), NSScreen.screens.contains(where: { $0.frame.contains(point) }) {
-            display.pauseCapture()
+            display.pauseCapture(leavingScreen: true)
         }
     }
 

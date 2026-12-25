@@ -220,7 +220,7 @@ struct ViewerSettings: View {
             }
             Section("Window Management") {
                 Toggle("Move windows on this Mac", isOn: Binding(get: { windows.enabled }, set: { windows.setEnabled($0) }))
-                Text("When another Mac uses a virtual display here, move windows to it. Restore their positions when the session returns to the original display.")
+                Text("When another Mac uses a virtual display here, move windows to it. Restore their positions when the session returns to the original display. With multiple streams, the approved viewer in Audio can drag windows between screens.")
                     .foregroundStyle(.secondary)
                 if windows.enabled {
                     Label(windows.status, systemImage: windows.trusted ? "checkmark.circle" : "lock")

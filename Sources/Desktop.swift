@@ -33,6 +33,10 @@ final class DesktopView: NSView {
     private var primaryID = ""
     private var tiles = [(String, DesktopView)]()
     private weak var dragTarget: DesktopView?
+    var dragPeers: (() -> [DesktopView])?
+    var canCrossDisplays = false
+    private(set) var crossing = false
+    private weak var lastCrossed: DesktopView?
     var fittingVideoSize: CGSize { canvas?.size ?? videoSize }
     private var video = NSView(frame: .zero)
     private var renderer: RTCVideoRenderer?
@@ -162,8 +166,8 @@ final class DesktopView: NSView {
         stage?.resizeAudioControls()
     }
 
-    // Route only inside a visible video raster. A drag stays with its
-    // original channel until mouse-up, even if the pointer crosses a seam.
+    // The original stream owns the press and its matching release. Only
+    // motion can cross, and only after the remote companion acknowledges.
     func target(at location: CGPoint) -> DesktopView? {
         if !buttons.isEmpty { return dragTarget ?? self }
         if video.frame.contains(location) { return self }
@@ -207,6 +211,8 @@ final class DesktopView: NSView {
             target.receiver?.send(Wire.pointer(last, button: button, down: false, mods: 0, sequence: target.sequence))
         }
         buttons.removeAll()
+        crossing = false
+        lastCrossed = nil
         dragTarget = nil
     }
 
@@ -330,6 +336,43 @@ final class DesktopView: NSView {
         return target(at: convert(event.locationInWindow, from: nil)) != nil
     }
 
+    func dragPoint(at screen: CGPoint) -> Point? {
+        guard inputReady, let window else { return nil }
+        let local = window.convertPoint(fromScreen: screen)
+        guard (window.contentView as? OverlaySurface)?.covers(local) != true else { return nil }
+        return Geometry.point(convert(local, from: nil), video.frame)
+    }
+
+    // AppKit continues delivering a drag to the window that received mouseDown.
+    // Convert through screen space so tiled views, independent windows, Retina
+    // backing scales and negative monitor origins all use the same hit test.
+    private func forwardDrag(_ event: NSEvent, from origin: DesktopView) -> Bool {
+        guard let window, let peers = dragPeers?(), peers.contains(where: { $0 === origin }) else { return false }
+        let screen = window.convertPoint(toScreen: event.locationInWindow)
+        let front = peers.contains { $0.window !== window } ? NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0) : nil
+        for view in peers {
+            guard let panel = view.window, front == nil || panel.windowNumber == front,
+                  let point = view.dragPoint(at: screen) else { continue }
+            if view === origin {
+                if lastCrossed != nil && event.type == .leftMouseUp {
+                    view.sendDragMotion(point, event)
+                }
+                lastCrossed = nil
+                return false
+            }
+            view.sendDragMotion(point, event)
+            lastCrossed = view
+            return true
+        }
+        // Keep the last destination across window chrome or letterbox gaps.
+        return lastCrossed != nil
+    }
+
+    private func sendDragMotion(_ point: Point, _ event: NSEvent) {
+        sequence &+= 1
+        receiver?.send(Wire.pointer(point, mods: event.modifierFlags.wireBits, sequence: sequence))
+    }
+
     private func pointer(_ event: NSEvent, down: Bool? = nil) {
         guard inputReady else { return }
         if buttons.isEmpty, (superview as? OverlaySurface)?.covers(event.locationInWindow) == true { return }
@@ -342,6 +385,9 @@ final class DesktopView: NSView {
             display.resumeCapture(on: .click)
         }
         guard window?.isKeyWindow == true else { return }
+        if crossing, buttons == [0], event.type == .leftMouseDragged || event.type == .leftMouseUp {
+            if forwardDrag(event, from: target), down == nil { return }
+        }
         var button: UInt8?
         if let down {
             guard (0...2).contains(event.buttonNumber) else { return }
@@ -351,12 +397,13 @@ final class DesktopView: NSView {
                 if paste != nil { releaseKeys() }
                 window?.makeFirstResponder(self)
                 if target !== self { dragTarget = target }
+                crossing = buttons.isEmpty && b == 0 && canCrossDisplays && dragPeers != nil
                 buttons.insert(b)
             } else if buttons.remove(b) == nil { return }
             button = b
         }
         last = p
-        if buttons.isEmpty { dragTarget = nil }
+        if buttons.isEmpty { dragTarget = nil; lastCrossed = nil; crossing = false }
         target.sequence &+= 1
         target.receiver?.send(Wire.pointer(p, button: button, down: down ?? false,
                                     mods: event.modifierFlags.wireBits, sequence: target.sequence),

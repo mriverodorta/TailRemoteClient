@@ -105,6 +105,33 @@ struct DisplayCanvas {
     private var pendingClose = [Task<Void, Never>]()
     private var open = true
     private var presented = false
+    private var dragCheck: Task<Void, Never>?
+
+    private func checkDragging() {
+        dragCheck?.cancel()
+        guard let owner, let root = owner.surface else { return }
+        let views = [root] + panes.map(\.desktop)
+        for view in views { view.canCrossDisplays = false }
+        let ids = ([owner] + panes.map(\.session)).compactMap(\.streamID)
+        guard ids.count == views.count, let peer = owner.target?.tail else { return }
+        for view in views {
+            view.dragPeers = { [weak self] in
+                guard let self, open, let root = self.owner?.surface else { return [] }
+                return [root] + panes.map(\.desktop)
+            }
+        }
+        dragCheck = Task { [weak self] in
+            var link: AudioLink?
+            while !Task.isCancelled {
+                if link == nil { link = try? await AudioLink.make(peer: peer, listening: false) }
+                let available = await link?.enableDragging(ids) == true
+                if !available { link = nil }
+                guard !Task.isCancelled, self?.open == true else { return }
+                for view in views { view.canCrossDisplays = available }
+                do { try await Task.sleep(for: .seconds(available ? 2 : 8)) } catch { return }
+            }
+        }
+    }
 
     init(owner: Session, anchor: String, layout: DisplayLayout, extensionTarget: ExtensionTarget? = nil) {
         self.extensionTarget = extensionTarget
@@ -176,6 +203,7 @@ struct DisplayCanvas {
         guard panes.allSatisfy({ $0.session.phase == .live }) else { return }
         presented = true
         present(layout)
+        checkDragging()
     }
 
     func present(_ next: DisplayLayout) {
@@ -310,6 +338,7 @@ struct DisplayCanvas {
         owner?.readout.streamCount = panes.count + 1
         screens.removeAll { $0.id == pane.id }
         if let task = pane.close() { pendingClose.append(task) }
+        checkDragging()
     }
 
     func failed(_ message: String) {
@@ -320,6 +349,9 @@ struct DisplayCanvas {
 
     func close() -> [Task<Void, Never>] {
         open = false
+        dragCheck?.cancel()
+        owner?.surface?.dragPeers = nil
+        owner?.surface?.canCrossDisplays = false
         // Cancelling a POST can leave a saved virtual screen behind. Drain it
         // before cleanup, even when the window closes during negotiation.
         if let startup { pendingClose.append(startup) }

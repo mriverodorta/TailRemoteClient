@@ -17,6 +17,7 @@ struct AudioLease: Codable, Equatable {
     let timestamp: TimeInterval
     // Older peers interpret a layout query as a harmless capability probe.
     var layout: Bool?
+    var drag: Bool?
     var origins: [String: CGPoint]?
 
     init(sessionID: String, grab: Bool, probe: Bool = false) {
@@ -232,6 +233,10 @@ final class AudioLink: @unchecked Sendable {
         return result == 0 ? Self.interface(local.sin_addr) : nil
     }
 
+    func enableDragging(_ sessions: [String]) async -> Bool {
+        await confirm(.dragRequest(sessions))
+    }
+
     func claim(_ session: String, probe: Bool = false, grab: Bool = true) async -> Bool {
         let request = AudioLease(sessionID: session, grab: grab, probe: probe)
         return await confirm(request)
@@ -243,7 +248,8 @@ final class AudioLink: @unchecked Sendable {
             if n % 8 == 0 { send(request) }
             do { try await Task.sleep(for: .milliseconds(80)) } catch { return false }
             if let (reply, port) = receive(), port == Self.port, reply.request == request.request,
-               reply.session == request.session, reply.grab == request.grab, reply.probe == request.probe { return true }
+               reply.session == request.session, reply.grab == request.grab, reply.probe == request.probe,
+               reply.drag == request.drag, reply.layout == request.layout { return true }
         }
         return false
     }
@@ -354,11 +360,13 @@ final class AudioRecovery {
 
 @MainActor final class SpeakerHost {
     private var task: Task<Void, Never>?
+    let dragHost = DisplayDragHost()
     private var output = OutputMute()
     private var expiry: Task<Void, Never>?
     private var active: String?
 
     func stop() {
+        dragHost.stop()
         task?.cancel()
         task = nil
         release()
@@ -392,6 +400,16 @@ final class AudioRecovery {
                 guard !Task.isCancelled else { return }
                 for await (request, port) in link.packets() {
                     guard !Task.isCancelled else { return }
+                    if request.drag == true {
+                        let defaults = UserDefaults.standard
+                        guard defaults.bool(forKey: "manageHostWindows"),
+                              defaults.string(forKey: "allowedAudioViewer") == peer.url.absoluteString,
+                              let host = await Signaling.discoveryStatus(link.own),
+                              !Task.isCancelled, defaults.bool(forKey: "manageHostWindows"),
+                              request.matchesDrag(host), dragHost.enable(session: request.session) else { continue }
+                        link.send(request, port: port)
+                        continue
+                    }
                     if request.layout == true {
                         // Layout queries cannot start, renew or end an audio lease.
                         guard let peer = UserDefaults.standard.string(forKey: "allowedAudioViewer"),
