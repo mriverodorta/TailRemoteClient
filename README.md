@@ -154,9 +154,11 @@ Use a Swift 6 toolchain and current macOS SDK. The app compiles in Swift 6 mode 
 
 Run `scripts/local-signing.sh --setup` once per Mac. This creates a dedicated self-signed code-signing identity in your login Keychain. The private key is non-exportable after import. Only Apple's codesign tool receives preauthorized key access. Keychain may request confirmation the first time it signs. The setup does not install a trusted root or change system trust settings. Keep the identity in the Keychain. Losing or replacing it requires a fresh approval. For a deliberate identity change, move the previous app aside before building.
 
-The macOS CI job runs unsigned tests, including SwiftUI layout and two-peer loopback. Hosted runners without a Secure Enclave report the hardware-only pairing check as skipped. Run that check on Apple silicon before signing.
+Run `scripts/build.sh --test-only` to check the app without signing or installing it. It tests SwiftUI layout, two-peer loopback, hardware pairing and both Swift build configurations. GitHub runs the same command for pull requests and manual workflow runs. Hosted runners without a Secure Enclave skip the hardware pairing check.
 
-Use `scripts/build.sh --test-only` for the checks and app type checking without signing or installation.
+To check your own pushes locally, review `scripts/pre-push`. In a trusted clone with the default hooks directory and no existing pre-push hook, install it once with `cp -n scripts/pre-push .git/hooks/pre-push`. If you already use a hook, integrate these checks with it. A new clone needs its own installation. Review any future changes before updating your installed copy.
+
+The hook checks each distinct branch or tag tip in the push from a clean snapshot. It ignores uncommitted edits and deletions of refs. A failed check stops the push. The hook removes temporary sources, WebRTC downloads, build products and module caches after each check. It runs code from the commits you push, so review unfamiliar code first. No GitHub runner needs access to your Mac. GitHub Pages still deploys automatically when the site changes on main.
 
 For every subsequent build, run:
 

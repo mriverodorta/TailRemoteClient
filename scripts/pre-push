@@ -1,0 +1,31 @@
+#!/bin/bash
+# Install a reviewed copy in this clone's hooks directory. Run only on trusted code.
+set -euo pipefail
+
+check_commit() (
+    set -euo pipefail
+    local commit=$1 work
+    work=$(mktemp -d /private/tmp/TailRemoteClient-push.XXXXXXXX)
+    trap 'rm -rf -- "$work"' EXIT
+    trap 'exit 1' HUP INT TERM
+    echo "Checking TailRemote Client ${commit:0:12} in a temporary checkout…" >&2
+    mkdir "$work/source" "$work/tmp"
+    git archive --format=tar "$commit" | tar -xf - -C "$work/source"
+    cd "$work/source"
+    # Keep temp files and compiler caches inside the disposable checkout.
+    unset VIEWER_MODULE_CACHE WEBRTC_ARCHIVE
+    export TMPDIR="$work/tmp/"
+    scripts/build.sh --test-only </dev/null
+)
+
+# Git sends one line for every ref. An annotated tag and its branch can
+# reference the same commit. Don't build it twice in one push.
+checked=" "
+while read -r local_ref oid remote_ref remote_oid; do
+    [[ "$oid" =~ ^0+$ ]] && continue
+    commit=$(git rev-parse --verify "${oid}^{commit}")
+    if [[ "$checked" != *" $commit "* ]]; then
+        check_commit "$commit"
+        checked+="$commit "
+    fi
+done

@@ -1,5 +1,9 @@
 name: macOS client
-on: [push, pull_request]
+# Trusted pushes run scripts/pre-push on the developer's Mac.
+# Keep review of external contributions on isolated GitHub runners.
+on:
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
