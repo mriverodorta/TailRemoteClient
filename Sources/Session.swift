@@ -238,6 +238,11 @@ import WebRTC
     private func open(_ api: Signaling, host: Host, token: Int) async throws {
         guard generation == token else { throw CancellationError() }
         let display = try host.selectedDisplay(preferred: displayStart?.display ?? options.screens.preferred)
+        if displayStart == nil, host.platform == "macos", options.screens.lastExtended != true,
+           let layout = options.screens.resume(for: host.displays) {
+            displayStart = DisplayStart(display: display, layout: layout,
+                limit: DisplayGroup.videoLimit(for: host.displays, settings: options.screens))
+        }
         if let start = displayStart, start.layout != .single {
             if host.platform == "macos", DisplayGroup.anchor(in: host.displays, active: display) != nil {
                 videoLimit = start.limit
@@ -258,6 +263,14 @@ import WebRTC
         displayKind = initialKind
         if host.platform == "macos" {
             matcher = DisplayMatcher(api: api, session: answer.sessionID, original: display)
+            matcher?.restoreWindows = options.screens.restoreWindows != false
+            matcher?.keepVirtual = options.screens.keepVirtual != false
+            if let peer = target?.tail {
+                let session = answer.sessionID
+                matcher?.workspace = { action in
+                    await AudioLink.workspace(action, peer: peer, session: session)
+                }
+            }
             readout.activeDisplay = display
             readout.displays = host.displays
             readout.screenSettings = options.screens
@@ -265,6 +278,19 @@ import WebRTC
                 guard let self, generation == token, let target,
                       ViewerOptions.saveScreens(value, for: target.id) else { return false }
                 options.screens = value
+                matcher?.restoreWindows = value.restoreWindows != false
+                matcher?.keepVirtual = value.keepVirtual != false
+                if value.keepVirtual == false, group == nil, let matcher, matcher.ownsExtension,
+                   readout.activeDisplay != "virtual", !readout.preparing {
+                    readout.preparing = true
+                    draining = Task { [weak self] in
+                        await matcher.endExtension()
+                        guard let self, self.generation == token else { return }
+                        readout.extensionAlive = matcher.ownsExtension
+                        readout.preparing = false
+                        if !matcher.ownsExtension { rememberLayout(.single, extended: false) }
+                    }
+                }
                 group?.arrange()
                 return true
             }
@@ -293,6 +319,7 @@ import WebRTC
                     if let choice, group.focusWindow(choice) { return }
                     stopGroup(then: choice, select: true)
                 } else {
+                    if choice == nil && matcher?.ownsExtension == true { rememberLayout(.single, extended: false) }
                     matcher?.choose(choice)
                     readout.manual = choice
                 }
@@ -300,6 +327,7 @@ import WebRTC
             matcher?.onDisplays = { [weak self] displays in
                 guard let self, generation == token else { return }
                 readout.displays = displays
+                if !displays.contains(where: { $0.kind == .virtual }) { readout.extensionAlive = false }
             }
             matcher?.onTransition = { [weak self, weak rtc] event in
                 guard let self, let rtc, generation == token else { return }
@@ -358,6 +386,15 @@ import WebRTC
         pendingAPI = nil
         remote = (api, answer.sessionID)
         return (rtc, answer)
+    }
+
+    func rememberLayout(_ layout: DisplayLayout, extended: Bool) {
+        guard let target else { return }
+        var value = options.screens
+        value.remember(layout, extended: extended)
+        guard value != options.screens, ViewerOptions.saveScreens(value, for: target.id) else { return }
+        options.screens = value
+        readout.screenSettings = value
     }
 
     func showDisplays(_ layout: DisplayLayout, extending extensionTarget: ExtensionTarget? = nil) {
@@ -425,8 +462,12 @@ import WebRTC
         receiver?.renderMeter.configure(mode: mode, jitter: (readout.value.jitterMS ?? 0) / 1000)
     }
 
-    func stopGroup(then choice: String? = nil, select: Bool = false, closing: Bool = false) {
+    func stopGroup(then choice: String? = nil, select: Bool = false, closing: Bool = false, failed: Bool = false) {
         guard let group else { return }
+        let automatic = select && choice == nil
+        let keep = group.extensionTarget != nil && options.screens.keepVirtual != false &&
+            matcher?.ownsExtension == true && !automatic && readout.layout != .single
+        if !closing && !failed && !keep && choice != "virtual" { rememberLayout(.single, extended: false) }
         self.group = nil
         let tasks = group.close()
         readout.layout = .single
@@ -435,7 +476,7 @@ import WebRTC
         let token = generation
         draining = Task { [weak self, matcher] in
             for task in tasks { await task.value }
-            if group.extensionTarget != nil, choice != "virtual", !closing {
+            if group.extensionTarget != nil, choice != "virtual", !closing, !keep {
                 await matcher?.endExtension()
             }
             guard let self, generation == token, !closing else { return }
@@ -445,6 +486,7 @@ import WebRTC
                 return
             }
             playback.setMultiple(false)
+            readout.extensionAlive = matcher?.ownsExtension == true
             readout.preparing = false
             surface?.stage?.resizeAudioControls()
             if select {
@@ -562,6 +604,17 @@ import WebRTC
                                 } else if let choice = start.display, readout.activeDisplay == choice {
                                     matcher?.choose(choice)
                                     readout.manual = choice
+                                }
+                            } else if options.screens.lastExtended == true, matcher != nil,
+                                      let layout = options.screens.resume(for: readout.displays) {
+                                // SwiftUI mounts the desktop after the first live frame.
+                                // Wait for its window to choose the correct local monitor.
+                                for _ in 0..<50 where surface?.window == nil {
+                                    try await Task.sleep(for: .milliseconds(20))
+                                }
+                                guard generation == token else { return }
+                                if surface?.window != nil, readout.manual == nil, group == nil {
+                                    readout.extendDesktop?(layout)
                                 }
                             }
                         }

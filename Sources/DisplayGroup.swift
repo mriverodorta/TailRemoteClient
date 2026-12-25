@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum DisplayLayout: String, CaseIterable {
+enum DisplayLayout: String, CaseIterable, Codable {
     case single = "Single"
     case combined = "Combined"
     case windows = "Separate Windows"
@@ -213,6 +213,7 @@ struct DisplayCanvas {
         desktop.releaseInput()
         owner.readout.streamCount = panes.count + 1
         owner.readout.layout = layout
+        owner.rememberLayout(layout, extended: extensionTarget != nil)
         owner.readout.preparing = false
         desktop.clearCanvas()
         for pane in panes {
@@ -343,7 +344,7 @@ struct DisplayCanvas {
 
     func failed(_ message: String) {
         guard open else { return }
-        owner?.stopGroup()
+        owner?.stopGroup(failed: true)
         owner?.surface?.showNotice(message)
     }
 

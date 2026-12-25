@@ -18,6 +18,7 @@ struct AudioLease: Codable, Equatable {
     // Older peers interpret a layout query as a harmless capability probe.
     var layout: Bool?
     var drag: Bool?
+    var workspace: WorkspaceAction?
     var origins: [String: CGPoint]?
 
     init(sessionID: String, grab: Bool, probe: Bool = false) {
@@ -249,7 +250,8 @@ final class AudioLink: @unchecked Sendable {
             do { try await Task.sleep(for: .milliseconds(80)) } catch { return false }
             if let (reply, port) = receive(), port == Self.port, reply.request == request.request,
                reply.session == request.session, reply.grab == request.grab, reply.probe == request.probe,
-               reply.drag == request.drag, reply.layout == request.layout { return true }
+               reply.drag == request.drag, reply.layout == request.layout,
+               reply.workspace == request.workspace { return true }
         }
         return false
     }
@@ -397,9 +399,26 @@ final class AudioRecovery {
                     continue
                 }
                 var requests = AudioRequests()
+                var workspaces = AudioRequests()
                 guard !Task.isCancelled else { return }
                 for await (request, port) in link.packets() {
                     guard !Task.isCancelled else { return }
+                    if let action = request.workspace {
+                        let service = HostWindows.shared
+                        guard service.enabled, service.audioPeer == peer.url.absoluteString else { continue }
+                        switch workspaces.action(for: request) {
+                        case .ignore: continue
+                        case .acknowledge: break
+                        case .accept:
+                            guard let host = await Signaling.discoveryStatus(link.own),
+                                  !Task.isCancelled, request.authorizesWorkspace(host),
+                                  await service.workspace(action, session: request.session, peer: peer.url.absoluteString),
+                                  !Task.isCancelled else { continue }
+                            workspaces.confirm()
+                        }
+                        link.send(request, port: port)
+                        continue
+                    }
                     if request.drag == true {
                         let defaults = UserDefaults.standard
                         guard defaults.bool(forKey: "manageHostWindows"),

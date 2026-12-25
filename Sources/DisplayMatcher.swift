@@ -61,6 +61,11 @@ struct DisplayBarrier {
     private var switched = false
     private var change: (applied: Host.Display, created: Bool)?
     var createdVirtual: Bool { change?.created == true }
+    private(set) var ownsExtension = false
+    var workspace: ((WorkspaceAction) async -> Bool)?
+    var restoreWindows = true
+    var keepVirtual = true
+    private var companion = false
     private(set) var manual: String?
     private var requested: ScreenMode?
     private var revision = 0
@@ -153,6 +158,10 @@ struct DisplayBarrier {
                 }
             }
             do {
+                if choice == nil && ownsExtension {
+                    try await restore()
+                    guard revision == token, !deferred else { return }
+                }
                 if choice == nil && switched && change == nil {
                     try await restore()
                     guard revision == token else { return }
@@ -169,7 +178,7 @@ struct DisplayBarrier {
                         try await select(choice)
                         switched = choice != original
                     } else { onSelection?(choice) }
-                    if choice != "virtual" { try await undoChange() }
+                    if choice != "virtual", !ownsExtension || !keepVirtual { try await undoChange() }
                 } else if let mode {
                     try await match(mode, token: token)
                 } else {
@@ -196,7 +205,7 @@ struct DisplayBarrier {
     // A virtual display that was already present belongs to the host.
     func extend(_ mode: ScreenMode, anchor: String) async throws -> [Host.Display] {
         let host = try await status()
-        guard !closing, manual == anchor, !changing, !deferred, change == nil,
+        guard !closing, manual == anchor, !changing, !deferred, (change == nil || ownsExtension),
               exclusive(host), host.platform == "macos",
               host.displays.filter({ $0.kind == .physical }).map(\.id) == [anchor] else {
             throw ViewerError("Check the displays and close other sessions before extending this Mac.")
@@ -207,8 +216,12 @@ struct DisplayBarrier {
                   row.isVirtual == true, row.canRestore != true else {
                 throw ViewerError("The remote virtual display is busy or unavailable.")
             }
+            if ownsExtension, change?.applied.sameMode(as: row) != true {
+                throw ViewerError("The remote virtual display changed outside this session.")
+            }
             return host.displays
         }
+        if ownsExtension { clearOwnership() }
         try Task.checkCancellation()
         let row = try await api.configureVirtual(mode, create: true)
         guard row.id == "virtual", row.isVirtual == true else {
@@ -223,7 +236,16 @@ struct DisplayBarrier {
               updated.displays.contains(where: { row.sameMode(as: $0) }) else {
             throw ViewerError("The remote displays changed during setup.")
         }
+        ownsExtension = true
+        companion = await workspace?(restoreWindows ? .resume : .start) == true
         return updated.displays
+    }
+
+    private func clearOwnership() {
+        change = nil
+        ownsExtension = false
+        companion = false
+        deferred = false
     }
 
     func endExtension() async {
@@ -310,14 +332,25 @@ struct DisplayBarrier {
         guard let row = host.displays.first(where: { $0.id == "virtual" && $0.isVirtual == true }),
               change.applied.sameMode(as: row) else {
             // An external change permanently invalidates our claim.
-            self.change = nil
-            deferred = false
+            clearOwnership()
             return
         }
         guard exclusive(host) else {
             deferred = true
             if !closing { onError?("Shared display left in place. Cleanup will retry on disconnect.") }
             return
+        }
+        if ownsExtension && companion {
+            // Only the primary stream remains. Let the remote client take its
+            // snapshot before macOS relocates windows when the display vanishes.
+            _ = await workspace?(restoreWindows ? .save : .discard)
+            companion = false
+            let current = try await status()
+            guard current.displays.contains(where: { change.applied.sameMode(as: $0) }) else {
+                clearOwnership()
+                return
+            }
+            guard exclusive(current) else { deferred = true; return }
         }
         try await api.resetVirtual(remove: change.created)
         if change.created {
@@ -327,7 +360,6 @@ struct DisplayBarrier {
             displays = fresh.displays
             onDisplays?(displays)
         }
-        deferred = false
-        self.change = nil
+        clearOwnership()
     }
 }

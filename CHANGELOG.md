@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep a second desktop open when switching to **Single** or closing the extra window. Its video stops until you return. Disconnecting removes the temporary display.
+- Remember **Combined** or **Separate Windows** per computer. Reconnect to reopen the layout, including a virtual second screen, when the remote displays are compatible.
+- Restore still-open windows to their previous positions on a recreated virtual display. This requires an approved remote client with Window Management enabled. Adjust all three preferences in **Displays → Workspace for this Mac**.
+
 - Drag windows between remote desktops in **Combined** and **Separate Windows**. Enable Window Management on the remote Mac and approve the viewer in Audio. Server-only connections retain single-screen dragging.
 - Extend a Mac with one physical display. Choose **Separate Windows** to put its main desktop and a virtual desktop on different local monitors, or **Combined** to view both together. No server changes are required.
 - Match the new virtual display to a second local monitor, including Retina scaling. A full-screen viewer can open the second window full screen automatically. Existing virtual displays keep their settings.

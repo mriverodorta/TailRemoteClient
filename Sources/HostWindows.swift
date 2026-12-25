@@ -11,6 +11,9 @@ import ServiceManagement
     @Published private(set) var audioPeer = UserDefaults.standard.string(forKey: "allowedAudioViewer") ?? ""
     private let speakers = SpeakerHost()
     private let placement = WindowPlacement()
+    private var workspaceSession: String?
+    private var workspaceBusy = false
+    private var workspaceWindows = WorkspaceWindows()
     private var monitor: Task<Void, Never>?
     private var endpoint: Endpoint?
     private var active: WindowScreen?
@@ -25,7 +28,10 @@ import ServiceManagement
 
     func allowAudio(from peer: String) {
         speakers.stop()
-        if peer != audioPeer { UserDefaults.standard.removeObject(forKey: "allowedLayoutViewer") }
+        if peer != audioPeer {
+            UserDefaults.standard.removeObject(forKey: "allowedLayoutViewer")
+            forgetWorkspace()
+        }
         audioPeer = peer
         UserDefaults.standard.set(peer, forKey: "allowedAudioViewer")
         if let endpoint = try? Endpoint(peer) { speakers.start(endpoint) }
@@ -39,6 +45,7 @@ import ServiceManagement
             start()
             if !trusted { requestAccess() }
         } else {
+            forgetWorkspace()
             speakers.dragHost.stop()
             monitor?.cancel()
             monitor = nil
@@ -120,16 +127,40 @@ import ServiceManagement
         }.map(\.processIdentifier)
     }
 
+    private func forgetWorkspace() {
+        workspaceSession = nil
+        workspaceWindows = WorkspaceWindows()
+    }
+
+    func workspace(_ action: WorkspaceAction, session: String, peer: String) async -> Bool {
+        guard enabled, AXIsProcessTrusted(), audioPeer == peer, !workspaceBusy,
+              action.opening || workspaceSession == session else { return false }
+        let screens = WindowScreen.current()
+        guard screens.count == 2, screens.contains(where: { $0.virtual }),
+              screens.contains(where: { !$0.virtual }) else { return false }
+        workspaceBusy = true
+        defer { workspaceBusy = false }
+        workspaceSession = session
+        if active != nil { await restore() }
+        guard !Task.isCancelled, workspaceSession == session else { return false }
+        let count = await workspaceWindows.perform(action, screens: screens, processes: windowProcesses)
+        guard !Task.isCancelled, workspaceSession == session else { return false }
+        show(action.opening ? "Extended desktop · Restored \(count) windows" : "Returned \(count) windows to the main display")
+        return true
+    }
+
     private func check() async {
         let access = AXIsProcessTrusted()
         if trusted != access { trusted = access }
         guard access else {
+            forgetWorkspace()
             await placement.forget()
             show("Waiting for Accessibility access")
             return
         }
         let screens = WindowScreen.current()
         guard let target = screens.first(where: { $0.virtual }) else {
+            workspaceSession = nil
             if active != nil {
                 // Wait for macOS to finish relocating windows off the removed screen.
                 do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
@@ -148,6 +179,17 @@ import ServiceManagement
             let host = try await Signaling(endpoint: endpoint).status()
             guard !Task.isCancelled, WindowScreen.current().contains(target) else { return }
             failures = 0
+            if let tag = workspaceSession {
+                // A parked desktop has one live stream, just like full-screen
+                // matching. Only the latter should move every physical window.
+                if host.sessions?.contains(where: { AudioLease.tag($0.id) == tag }) == true {
+                    if !workspaceBusy {
+                        await workspaceWindows.sample(screens: screens, processes: windowProcesses)
+                    }
+                    return
+                }
+                workspaceSession = nil
+            }
             guard host.streamingVirtualDisplay else {
                 await restore()
                 show("Waiting for a virtual display session")

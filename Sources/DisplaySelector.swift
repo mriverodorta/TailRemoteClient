@@ -4,6 +4,24 @@ struct DisplaySettings: Codable, Equatable {
     var preferred: String?
     var nativeStreams: Bool?
     var positions = [String: CGPoint]()
+    // Absence means enabled, including profiles saved by previous versions.
+    var keepVirtual: Bool?
+    var rememberLayout: Bool?
+    var restoreWindows: Bool?
+    var lastLayout: DisplayLayout?
+    var lastExtended: Bool?
+
+    mutating func remember(_ layout: DisplayLayout, extended: Bool) {
+        lastLayout = rememberLayout != false && layout != .single ? layout : nil
+        lastExtended = lastLayout != nil && extended ? true : nil
+    }
+
+    func resume(for rows: [Host.Display]) -> DisplayLayout? {
+        guard rememberLayout != false, let lastLayout, lastLayout != .single else { return nil }
+        let count = rows.filter { $0.kind == .physical }.count
+        guard lastExtended == true ? count == 1 : count > 1 else { return nil }
+        return lastLayout
+    }
 }
 
 extension Host.Display {
@@ -219,7 +237,12 @@ struct DisplaySelector: View {
     }
 
     @ViewBuilder private var extensionInfo: some View {
-        if let target = readout.extensionTarget?() {
+        if readout.extensionAlive {
+            Label("Virtual display ready", systemImage: "rectangle.on.rectangle")
+                .font(.subheadline.weight(.semibold))
+            Text("The second desktop stays open. Choose a layout to resume its video.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        } else if let target = readout.extensionTarget?() {
             let mode = target.mode
             let existing = rows.contains { $0.kind == .virtual } && readout.createdVirtual?() != true
             Label(existing ? "Use Virtual Display" : "Add Virtual Display", systemImage: "plus.rectangle.on.rectangle")
@@ -237,6 +260,21 @@ struct DisplaySelector: View {
     private func save(_ settings: DisplaySettings) {
         failure = readout.saveScreens?(settings) != true
         if !failure { readout.screenSettings = settings }
+    }
+
+    private func preference(_ key: WritableKeyPath<DisplaySettings, Bool?>) -> Binding<Bool> {
+        Binding(get: { readout.screenSettings[keyPath: key] != false }, set: { enabled in
+            var next = readout.screenSettings
+            next[keyPath: key] = enabled ? nil : false
+            if key == \.rememberLayout {
+                if !enabled { next.remember(.single, extended: false) }
+                else if readout.layout != .single {
+                    next.remember(readout.layout, extended: rows.contains { $0.kind == .virtual } &&
+                                  rows.filter { $0.kind == .physical }.count == 1)
+                }
+            }
+            save(next)
+        })
     }
 
     private func select(_ id: String?) {
@@ -334,6 +372,18 @@ struct DisplaySelector: View {
             }.frame(height: min(150, CGFloat(rows.count) * 30))
             if !readout.isAdditional {
                 Divider()
+                DisclosureGroup("Workspace for this Mac") {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Toggle("Keep virtual display until disconnect", isOn: preference(\.keepVirtual))
+                            .help("Single stops the second video stream. Turn this off to remove a hidden desktop.")
+                        Toggle("Remember display layout", isOn: preference(\.rememberLayout))
+                            .help("Reopen the last multi-display layout on the next connection.")
+                        Toggle("Restore window positions on reconnect", isOn: preference(\.restoreWindows))
+                            .help("Requires the updated client on the remote Mac, Window Management and approval in Audio.")
+                        Text("Window positions require Window Management on the remote Mac.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }.padding(.top, 6).disabled(readout.preparing)
+                }
                 Picker("Start on", selection: Binding(get: { readout.screenSettings.preferred ?? "" }, set: { id in
                     var next = readout.screenSettings
                     next.preferred = id.isEmpty ? nil : id

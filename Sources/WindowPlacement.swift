@@ -244,3 +244,56 @@ actor WindowPlacement {
         await apply(changes)
     }
 }
+
+// The approved viewer can restore the same live AX windows. Never identify a
+// window by its title, or persist a process identifier across application runs.
+actor WorkspaceWindows {
+    private var saved = [AppWindow]()
+    private var sampling = false
+    private var lastSample: ContinuousClock.Instant?
+
+    private func windows(_ screens: [WindowScreen], _ processes: [pid_t]) -> [AppWindow] {
+        processes.flatMap { AppWindow.list(pid: $0, screens: screens) }
+    }
+
+    // Retain a recent fallback if transport fails before the final snapshot.
+    func sample(screens: [WindowScreen], processes: [pid_t]) async {
+        guard sampling, screens.count == 2,
+              lastSample.map({ ContinuousClock.now - $0 >= .seconds(4) }) ?? true else { return }
+        let stamp = ContinuousClock.now
+        lastSample = stamp
+        let snapshot = windows(screens, processes).filter { $0.source.virtual }
+        guard await WindowScreen.current() == screens, lastSample == stamp, sampling, !Task.isCancelled else { return }
+        saved = snapshot
+    }
+
+    func perform(_ action: WorkspaceAction, screens: [WindowScreen], processes: [pid_t]) async -> Int {
+        guard let panel = screens.first(where: { !$0.virtual }),
+              let desktop = screens.first(where: { $0.virtual }) else { return 0 }
+        sampling = false
+        lastSample = nil
+        if action == .start { saved.removeAll(); return 0 }
+        if action == .resume && saved.isEmpty {
+            sampling = true
+            return 0
+        }
+        let live = windows(screens, processes)
+        guard !Task.isCancelled, await WindowScreen.current() == screens else { return 0 }
+        if action == .resume {
+            let changes = saved.compactMap { prior -> (AppWindow, CGRect)? in
+                guard let window = live.first(where: { CFEqual(prior.element, $0.element) }) else { return nil }
+                return (window, desktop.restoredFrame(prior.original, from: prior.source, resizable: window.resizable))
+            }
+            for (window, frame) in changes { window.apply(frame) }
+            sampling = true
+            lastSample = .now
+            return changes.count
+        }
+        let returning = live.filter { $0.source.virtual }
+        saved = action == .save ? returning : []
+        for window in returning {
+            window.apply(panel.place(window.original, from: window.source, resizable: window.resizable))
+        }
+        return returning.count
+    }
+}

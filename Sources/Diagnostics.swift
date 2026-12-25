@@ -19,6 +19,7 @@ private typealias DiagnosticState<Value> = SwiftUI.State<Value>
     @Published var layout = DisplayLayout.single
     @Published var preparing = false
     @Published var streamCount = 1
+    @Published var extensionAlive = false
     var isAdditional = false
     var createdVirtual: (() -> Bool)?
     var extensionTarget: (() -> ExtensionTarget?)?
@@ -54,6 +55,7 @@ private typealias DiagnosticState<Value> = SwiftUI.State<Value>
         arrangement = [:]
         layout = .single
         streamCount = 1
+        extensionAlive = false
         preparing = false
         isAdditional = false
         createdVirtual = nil

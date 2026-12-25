@@ -48,6 +48,7 @@ import SwiftUI
     try checkDisplayGroup()
     try checkCrossDisplayDrag()
     try await checkExtension()
+    try await checkWorkspace()
     try await checkMonitorSelection()
     let builtIn = try ScreenMode(size: CGSize(width: 1728, height: 1117), scale: 2)
     let external = try ScreenMode(size: CGSize(width: 1478, height: 1155), scale: 2)
@@ -433,4 +434,110 @@ private func checkCrossDisplayDrag() throws {
         }
     }
     print("Side-by-side, stacked, offset and returning drags passed")
+}
+
+@MainActor private func checkWorkspace() async throws {
+    let host = DisplayHost()
+    let mode = try ScreenMode(size: host.primary.logicalSize, scale: 2)
+    let matcher = DisplayMatcher(api: host, session: "viewer", original: "panel")
+    var actions: [WorkspaceAction] = []
+    matcher.workspace = { action in
+        guard host.virtual != nil else { return false }
+        actions.append(action)
+        return true
+    }
+    matcher.choose("panel")
+    await matcher.waitForChanges()
+    let rows = try await matcher.extend(mode, anchor: "panel")
+    matcher.choose("virtual")
+    await matcher.waitForChanges()
+    matcher.choose("panel")
+    await matcher.waitForChanges()
+    _ = try await matcher.extend(mode, anchor: "panel")
+    guard matcher.ownsExtension, host.calls == ["create", "virtual", "panel"], actions == [.resume] else {
+        throw ViewerError("Reopening a parked screen replaced the workspace")
+    }
+    await matcher.finish()
+    guard host.virtual == nil, actions == [.resume, .save], host.calls.last == "remove" else {
+        throw ViewerError("Missing workspace save before disconnect")
+    }
+    let other = DisplayMatcher(api: host, session: "viewer", original: "panel")
+    other.workspace = matcher.workspace
+    other.restoreWindows = false
+    other.keepVirtual = false
+    other.choose("panel")
+    await other.waitForChanges()
+    _ = try await other.extend(mode, anchor: "panel")
+    other.choose("virtual")
+    await other.waitForChanges()
+    other.choose("panel")
+    await other.waitForChanges()
+    guard !other.ownsExtension, host.virtual == nil, actions.suffix(2) == [.start, .discard] else {
+        throw ViewerError("Disabled workspace preferences were ignored")
+    }
+    // Another viewer can join while the companion moves the windows.
+    // Never remove a screen on the strength of the earlier ownership check.
+    let shared = DisplayMatcher(api: host, session: "viewer", original: "panel")
+    shared.workspace = { action in
+        if action == .save { host.shared = true }
+        return true
+    }
+    shared.choose("panel")
+    await shared.waitForChanges()
+    _ = try await shared.extend(mode, anchor: "panel")
+    await shared.endExtension()
+    guard shared.deferred, host.virtual != nil else { throw ViewerError("New viewer lost its display during save") }
+    host.shared = false
+    await shared.finish()
+    guard host.virtual == nil else { throw ViewerError("Deferred workspace cleanup did not retry") }
+
+    let legacy = DisplayMatcher(api: host, session: "viewer", original: "panel")
+    legacy.workspace = { _ in false }
+    legacy.choose("panel")
+    await legacy.waitForChanges()
+    _ = try await legacy.extend(mode, anchor: "panel")
+    guard legacy.ownsExtension else { throw ViewerError("Missing companion blocked extension") }
+    legacy.choose(nil)
+    await legacy.waitForChanges()
+    guard !legacy.ownsExtension, host.virtual == nil else { throw ViewerError("Automatic retained the extension") }
+    var request = AudioLease(sessionID: "viewer", grab: true, probe: true)
+    request.layout = true
+    request.workspace = .resume
+    func status(_ ids: [String], local: Bool = true) -> Host {
+        Host(platform: "macos", sessions: ids.map { .init(id: $0) }, sameDevice: local,
+             screenRecording: true, accessibility: true, displays: rows)
+    }
+    guard request.authorizesWorkspace(status(["viewer"])), !request.authorizesWorkspace(status(["viewer", "other"])),
+          !request.authorizesWorkspace(status(["other"])), !request.authorizesWorkspace(status(["viewer"], local: false)),
+          try JSONDecoder().decode(AudioLease.self, from: JSONEncoder().encode(request)) == request else {
+        throw ViewerError("Workspace authorization accepted an unrelated session")
+    }
+    let suite = "test.workspace." + UUID().uuidString
+    let store = UserDefaults(suiteName: suite)!
+    defer { store.removePersistentDomain(forName: suite) }
+    var options = try JSONDecoder().decode(DisplaySettings.self, from: Data(#"{"positions":{}}"#.utf8))
+    guard options.keepVirtual != false, options.restoreWindows != false, options.rememberLayout != false else {
+        throw ViewerError("Legacy settings did not pick up workspace defaults")
+    }
+    for layout in [DisplayLayout.combined, .windows] {
+        options.remember(layout, extended: true)
+        guard ViewerOptions.saveScreens(options, for: "a", store: store),
+              ViewerOptions.read("a", store: store).screens.resume(for: [host.primary]) == layout,
+              options.resume(for: [host.primary, host.primary]) == nil,
+              ViewerOptions.read("b", store: store).screens.resume(for: rows) == nil else {
+            throw ViewerError("Extension layout leaked across hosts or display types")
+        }
+        options.remember(layout, extended: false)
+        guard options.resume(for: [host.primary, host.primary]) == layout, options.resume(for: rows) == nil else {
+            throw ViewerError("Physical layout created a virtual display")
+        }
+    }
+    options.keepVirtual = false
+    options.restoreWindows = false
+    options.rememberLayout = false
+    options.remember(.combined, extended: true)
+    guard options.lastLayout == nil, options.lastExtended == nil,
+          ViewerOptions.saveScreens(options, for: "a", store: store),
+          ViewerOptions.read("a", store: store).screens == options else { throw ViewerError("Workspace opt-out lost") }
+    print("Workspace defaults, isolation, stream reuse, save order, opt-out and session authorization passed")
 }
