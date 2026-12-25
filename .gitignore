@@ -8,3 +8,4 @@ Vendor/
 # Keep local design briefs and review captures private.
 .impeccable/*
 !.impeccable/design.json
+!.impeccable/design-full.md

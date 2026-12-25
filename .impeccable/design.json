@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-25T00:49:43Z",
+  "generatedAt": "2026-12-25T04:54:01Z",
   "title": "Design System: TailRemote Client",
   "extensions": {
     "colorMeta": {
@@ -241,12 +241,22 @@
       {
         "name": "diagnostics",
         "value": "0 12px 32px #111e4d55",
-        "purpose": "Layer readings over the desktop."
+        "purpose": "Layer readings or the display preview over the desktop."
       },
       {
         "name": "keycap",
         "value": "0 2px 3px #163b7f3d",
         "purpose": "Define individual keys."
+      },
+      {
+        "name": "separate-window",
+        "value": "0 7px 15px #0006",
+        "purpose": "Separate each desktop from the panel in Separate Windows."
+      },
+      {
+        "name": "selected-window",
+        "value": "0 0 0 2px #075bda,0 12px 24px #0008",
+        "purpose": "Bring the active desktop forward in Separate Windows."
       }
     ],
     "motion": [
@@ -254,6 +264,16 @@
         "name": "drop",
         "value": ".42s cubic-bezier(.16,1,.3,1)",
         "purpose": "Reveal the toolbar when reduced motion is off."
+      },
+      {
+        "name": "display-selection",
+        "value": ".2s ease-out",
+        "purpose": "Move the selected display and change its shadow when reduced motion is off."
+      },
+      {
+        "name": "display-resolution",
+        "value": ".23s ease-in-out",
+        "purpose": "Expand the active resolution and collapse the previous one when reduced motion is off."
       }
     ],
     "breakpoints": [
@@ -315,6 +335,13 @@
       "description": "Show the example connection and toggle diagnostics.",
       "html": "<div class=\"ds-toolbar\"><b class=\"ds-host\"><i class=\"ds-dot\"></i>Studio Mini</b>LAN<button class=\"ds-action\" aria-pressed=\"true\">60 FPS &nbsp; 6 ms RTT</button><button class=\"ds-action ds-exit\" aria-label=\"Return to Discover\"><svg width=\"1.2em\" height=\"1.2em\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linejoin=\"round\" stroke-linecap=\"round\"><path d=\"M12 2v10M7 5a9 9 0 1 0 10 0\"/></svg></button></div>",
       "css": ".ds-dot{width:8px;height:8px;border-radius:50%;background:#31dd85}.ds-toolbar{display:flex;align-items:center;gap:12px;padding:6px 12px;border-radius:40px;width:fit-content;font:600 13px/1.3 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;background:#151c36e8;color:#f7faff;box-shadow:0 6px 15px #142d5e30}.ds-host{display:flex;align-items:center;gap:7px}.ds-action{display:flex;font:inherit;cursor:pointer;border:0;background:none;color:inherit;padding:7px;border-radius:20px}.ds-action:hover{background:#0961d5}.ds-action[aria-pressed=true],.ds-action:active{background:var(--blue,#075bda)}.ds-exit{color:#ff858c}.ds-exit:hover,.ds-exit:active{color:white;background:#b82130}.ds-action:focus-visible{outline:3px solid #71ecff;outline-offset:4px}"
+    },
+    {
+      "name": "Display preview",
+      "kind": "custom",
+      "description": "Choose a display layout. Combined shows the main and virtual displays together by default.",
+      "html": "<div class=\"ds-display\"><div class=\"ds-layouts\" role=\"group\" aria-label=\"Preview a display layout\"><button type=\"button\" aria-pressed=\"false\">Single</button><button type=\"button\" aria-pressed=\"true\">Combined</button><button type=\"button\" aria-pressed=\"false\">Separate Windows</button></div></div>",
+      "css": ".ds-display{padding:18px 4%;border-radius:16px;background:#10172df5;box-shadow:0 12px 32px #111e4d55;color:#f7faff;font:15px/1.3 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;container-type:inline-size}.ds-layouts button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}.ds-layouts{ display:flex; width:fit-content; max-width:100%; margin:auto; padding:3px; border-radius:10px; background:#ffffff14}.ds-layouts button{ padding:9px 15px; border-radius:7px; font-weight:600; font-size:14px}.ds-layouts button:hover,.ds-layouts button:active{ background:#ffffff14}.ds-layouts [aria-pressed=true],.ds-layouts [aria-pressed=true]:hover{ background:var(--blue,#075bda)}.ds-layouts button:focus-visible{outline:3px solid #71ecff;outline-offset:4px}@container (max-width:440px){.ds-layouts button{padding:10px 7px;font-size:12px}}@container (max-width:300px){.ds-layouts button{padding:10px 4px}}"
     },
     {
       "name": "Feature disclosure",
