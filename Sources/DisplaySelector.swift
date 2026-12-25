@@ -1,0 +1,340 @@
+import SwiftUI
+
+struct DisplaySettings: Codable, Equatable {
+    var preferred: String?
+    var positions = [String: CGPoint]()
+}
+
+extension Host.Display {
+    var title: String {
+        let text = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return text.isEmpty ? (kind == .virtual ? "TailRemote Display" : "Display") : text
+    }
+    var pixelSize: String? {
+        guard let pixelWidth, let pixelHeight, pixelWidth > 0, pixelHeight > 0 else { return nil }
+        return "\(pixelWidth) × \(pixelHeight)"
+    }
+    var logicalSize: CGSize {
+        CGSize(width: min(32768, max(1, width ?? pixelWidth ?? 16)),
+               height: min(32768, max(1, height ?? pixelHeight ?? 10)))
+    }
+    func label(_ number: Int) -> String {
+        "\(number) · \(title)" + (primary == true ? " · Main" : "") + (kind == .virtual ? " · Virtual" : "")
+    }
+}
+
+// Map Core Graphics desktop coordinates (top-left origin) into the selector.
+// Server-only connections supply sizes but no origins. Keep their editable map
+// separate from the remote Mac's system display settings.
+enum DisplayMap {
+    static func frames(_ rows: [Host.Display], in size: CGSize, origins: [String: CGPoint],
+                       saved: [String: CGPoint]) -> [CGRect] {
+        guard !rows.isEmpty, size.width > 0, size.height > 0 else { return [] }
+        let live = rows.allSatisfy { origins[$0.id] != nil }
+        var edge: CGFloat = 0
+        let rects = rows.map { row -> CGRect in
+            let dimensions = row.logicalSize
+            let fallback = CGPoint(x: edge, y: -dimensions.height/2)
+            let origin = live ? origins[row.id] ?? fallback : fallback
+            edge += dimensions.width
+            return CGRect(origin: origin, size: dimensions)
+        }
+        let bounds = rects.reduce(CGRect.null) { $0.union($1) }
+        // Leave enough vertical room to place two screens above one another
+        // when we do not have the host's actual coordinates.
+        let heightScale = live ? size.height / bounds.height : size.height / (2 * bounds.height)
+        let scale = min(size.width / bounds.width, heightScale)
+        return zip(rows, rects).map { row, rect in
+            var center = CGPoint(x: size.width/2 + (rect.midX - bounds.midX) * scale,
+                                 y: size.height/2 + (rect.midY - bounds.midY) * scale)
+            let extent = CGSize(width: max(26, rect.width * scale - 6), height: max(24, rect.height * scale - 6))
+            if !live, let point = saved[row.id] {
+                center = CGPoint(x: point.x * size.width, y: point.y * size.height)
+            }
+            let x = min(size.width - extent.width, max(0, center.x - extent.width/2))
+            let y = min(size.height - extent.height, max(0, center.y - extent.height/2))
+            return CGRect(origin: CGPoint(x: x, y: y), size: extent)
+        }
+    }
+}
+
+extension VideoReadout {
+    // Reserve only shortcuts with an available destination. Zero restores Automatic.
+    func displayShortcut(_ code: UInt16, flags: NSEvent.ModifierFlags, repeated: Bool) -> Bool {
+        guard let chooseDisplay, !displays.isEmpty,
+              flags.intersection([.control,.command,.option,.shift]) == [.control,.command],
+              let index = [29,18,19,20,21,23,22,26,28,25].firstIndex(of: Int(code)),
+              index <= displays.count, displays.count > 1 || manual != nil else { return false }
+        if !repeated { chooseDisplay(index == 0 ? nil : displays[index - 1].id) }
+        return true
+    }
+}
+
+private typealias ScreenState<T> = SwiftUI.State<T>
+
+// Shrink the entire label with its slot. An animated clip alone would show
+// fragments of both numbers while the selected display changes.
+private struct ResolutionReveal: AnimatableModifier {
+    nonisolated var fraction: CGFloat
+    let width: CGFloat
+    nonisolated var animatableData: CGFloat {
+        get { fraction }
+        set { fraction = newValue }
+    }
+    func body(content: Content) -> some View {
+        content.frame(width: width)
+            .scaleEffect(fraction)
+            .opacity(Double(fraction))
+            .frame(width: width * fraction)
+            .clipped()
+    }
+}
+
+struct DisplayStrip: View {
+    @ObservedObject var readout: VideoReadout
+    let resolution: String
+    let kind: DisplayKind
+    @Environment(\.controlSize) private var size
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @ScreenState private var open = false
+    private var mini: Bool { size == .mini }
+    private var width: CGFloat { mini ? 78 : size == .small ? 115 : 172 }
+    private var rows: [Host.Display] { readout.displays }
+    private var current: Host.Display? { rows.first { $0.id == readout.activeDisplay } }
+    private var selected: String { current?.id ?? rows.first?.id ?? "" }
+    private var activeSize: String {
+        // The stream still displays the old frame size until the first frame arrives.
+        readout.switching ? current?.pixelSize ?? resolution : resolution
+    }
+    private var visible: [Int] {
+        var list = Array(rows.indices.prefix(size == .regular ? 4 : 3))
+        if let index = rows.firstIndex(where: { $0.id == selected }), !list.contains(index), !list.isEmpty {
+            list[list.count - 1] = index
+        }
+        return list
+    }
+    var body: some View {
+        HStack(spacing: 0) {
+            if rows.count < 2 {
+                Button { open = true } label: {
+                    HStack(spacing: 5) {
+                        if !mini {
+                            Image(systemName: kind == .physical ? "display" : "rectangle.on.rectangle")
+                            if size == .regular { Text(kind.rawValue) }
+                        }
+                        pixels(activeSize)
+                    }.frame(maxWidth: .infinity).contentShape(Rectangle())
+                }
+                .help((current?.title ?? kind.rawValue) + " · " + activeSize + " · Display options")
+                .accessibilityLabel("Display options, \(current?.title ?? kind.rawValue), \(activeSize)")
+            } else {
+                let iconWidth: CGFloat = size == .regular ? (visible.count == 4 ? 22 : 25) : mini ? 20 : 18
+                let labelWidth = width - (size == .small ? 12 : 16) - CGFloat(visible.count) * iconWidth
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        ForEach(visible, id: \.self) { index in
+                            let row = rows[index]
+                            let active = row.id == selected
+                            Button {
+                                if active { open = true } else { readout.chooseDisplay?(row.id) }
+                            } label: {
+                                HStack(spacing: 0) {
+                                    ZStack {
+                                        Image(systemName: row.kind == .virtual ? "rectangle.on.rectangle" : "display")
+                                            .font(.system(size: mini ? 12 : size == .regular ? 17 : 15))
+                                        Text("\(index + 1)").font(.system(size: mini ? 8 : 9, weight: .bold, design: .rounded))
+                                            .offset(y: -1)
+                                    }.frame(width: iconWidth, height: mini ? 15 : 25)
+                                    if !mini {
+                                        pixels(active ? activeSize : row.pixelSize ?? "")
+                                            .modifier(ResolutionReveal(fraction: active ? 1 : 0, width: labelWidth))
+                                    }
+                                }
+                                .foregroundStyle(active ? Color.accentColor : Color.primary)
+                                .background(Color.accentColor.opacity(active ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 6))
+                                .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel(row.label(index + 1))
+                            .accessibilityValue(active ? activeSize : "")
+                            .accessibilityAddTraits(active ? .isSelected : [])
+                            .help(row.label(index + 1) + (index < 9 ? " · ⌃⌘\(index + 1)" : ""))
+                        }
+                    }
+                    .animation(reduce ? nil : .easeInOut(duration: 0.23), value: selected)
+                    if mini {
+                        pixels(activeSize).frame(width: width - 16, height: 11)
+                            .animation(reduce ? nil : .easeInOut(duration: 0.23), value: activeSize)
+                    }
+                }
+            }
+            Button { open = true } label: {
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                    .frame(width: size == .small ? 12 : 16, height: 25).contentShape(Rectangle())
+            }
+            .help("Displays, arrangement and preferred screen")
+            .accessibilityLabel("Display options")
+        }
+        .buttonStyle(.plain)
+        .frame(width: width)
+        .disabled(rows.isEmpty)
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            DisplaySelector(readout: readout, dismiss: { open = false })
+                .onAppear { readout.selectorVisible = true }
+                .onDisappear { readout.selectorVisible = false }
+        }
+    }
+
+    private func pixels(_ label: String) -> some View {
+        let compact = size != .regular || visible.count == 4
+        return Text(verbatim: compact ? label.replacingOccurrences(of: " ", with: "") : label)
+            .font(.system(size: mini ? 10 : size == .small ? 9 : 12).monospacedDigit())
+            .lineLimit(1).minimumScaleFactor(0.72)
+            .contentTransition(mini && !reduce ? .numericText() : .identity)
+    }
+}
+
+struct DisplaySelector: View {
+    @ObservedObject var readout: VideoReadout
+    let dismiss: () -> Void
+    @ScreenState private var editing = false
+    @ScreenState private var failure = false
+    private var rows: [Host.Display] { readout.displays }
+    private var live: Bool { !rows.isEmpty && rows.allSatisfy { readout.arrangement[$0.id] != nil } }
+
+    private func save(_ settings: DisplaySettings) {
+        failure = readout.saveScreens?(settings) != true
+        if !failure { readout.screenSettings = settings }
+    }
+
+    private func select(_ id: String?) {
+        readout.chooseDisplay?(id)
+        dismiss()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Displays").font(.headline)
+                Spacer()
+                if !live && rows.count > 1 {
+                    Button(editing ? "Done" : "Arrange") { editing.toggle() }
+                }
+            }
+            if rows.count > 1 {
+                diagram
+                if editing {
+                    HStack {
+                        Text("Drag screens to match your desk.").foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Reset") {
+                            var next = readout.screenSettings
+                            next.positions = [:]
+                            save(next)
+                        }
+                    }
+                } else {
+                    Text(live ? "Arrangement from the remote Mac" : "Viewer layout · Arrange to match your desk")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Button { select(nil) } label: {
+                HStack {
+                    Image(systemName: "wand.and.stars")
+                    Text("Automatic")
+                    if readout.manual == nil { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                    Spacer()
+                    Text("⌃⌘0").foregroundStyle(.secondary)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, screen in
+                        Button { select(screen.id) } label: {
+                            HStack {
+                                Text(screen.label(index + 1)).lineLimit(1).truncationMode(.middle)
+                                Spacer()
+                                if screen.id == readout.activeDisplay {
+                                    Text(screen.pixelSize ?? "").monospacedDigit()
+                                    Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                                }
+                                if index < 9 { Text("⌃⌘\(index + 1)").foregroundStyle(.secondary) }
+                            }.frame(height: 26).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }.frame(height: min(150, CGFloat(rows.count) * 30))
+            Divider()
+            Picker("Start on", selection: Binding(get: { readout.screenSettings.preferred ?? "" }, set: { id in
+                var next = readout.screenSettings
+                next.preferred = id.isEmpty ? nil : id
+                save(next)
+            })) {
+                Text("Main display").tag("")
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                    if row.kind == .physical { Text(row.label(index + 1)).tag(row.id) }
+                }
+                if let id = readout.screenSettings.preferred, !rows.contains(where: { $0.id == id }) {
+                    Text("Preferred display unavailable").tag(id)
+                }
+            }
+            Text(failure ? "Couldn’t save. Review this computer’s settings." :
+                    "Applies on the next connection. If unavailable, the main display opens.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .controlSize(.regular).font(.body).padding(16).frame(width: 372)
+        .task {
+            await readout.refreshHost?()
+            if rows.count > 1 { await readout.refreshArrangement?() }
+        }
+        .onChange(of: live) { _, available in if available { editing = false } }
+        .onChange(of: rows.count) { _, count in if count < 2 { editing = false } }
+    }
+
+    private var diagram: some View {
+        GeometryReader { proxy in
+            let frames = DisplayMap.frames(rows, in: proxy.size, origins: readout.arrangement,
+                                           saved: readout.screenSettings.positions)
+            ForEach(Array(zip(rows.indices, frames)), id: \.0) { index, frame in
+                let row = rows[index]
+                MapScreen(number: index + 1, frame: frame, active: readout.activeDisplay == row.id,
+                          editing: editing, select: { select(row.id) }) { center in
+                    var next = readout.screenSettings
+                    next.positions[row.id] = CGPoint(x: min(1,max(0,center.x/proxy.size.width)),
+                                                     y: min(1,max(0,center.y/proxy.size.height)))
+                    save(next)
+                }
+                .accessibilityLabel(row.label(index + 1))
+                .help(row.title)
+            }
+        }
+        .frame(height: 132).padding(6)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+        .clipped()
+    }
+}
+
+private struct MapScreen: View {
+    let number: Int
+    let frame: CGRect
+    let active, editing: Bool
+    let select: () -> Void
+    let move: (CGPoint) -> Void
+    @GestureState private var drag = CGSize.zero
+    var body: some View {
+        let tile = RoundedRectangle(cornerRadius: 5)
+            .fill(active ? Color.accentColor : Color(nsColor: .darkGray))
+            .frame(width: frame.width, height: frame.height)
+            .overlay { Text("\(number)").font(.headline).foregroundStyle(.white) }
+        Group {
+            if editing {
+                tile.gesture(DragGesture(coordinateSpace: .global)
+                    .updating($drag) { value, state, _ in state = value.translation }
+                    .onEnded { move(CGPoint(x: frame.midX + $0.translation.width, y: frame.midY + $0.translation.height)) })
+            } else {
+                Button(action: select) { tile }.buttonStyle(.plain)
+            }
+        }
+        .position(x: frame.midX + drag.width, y: frame.midY + drag.height)
+        .zIndex(drag == .zero ? 0 : 1)
+    }
+}

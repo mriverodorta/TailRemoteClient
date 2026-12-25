@@ -57,7 +57,7 @@ struct DisplayBarrier {
 @MainActor final class DisplayMatcher {
     private let api: DisplayAPI
     private let session: String
-    private let original: String
+    private var original: String
     private var switched = false
     private var change: (applied: Host.Display, created: Bool)?
     private(set) var manual: String?
@@ -112,6 +112,18 @@ struct DisplayBarrier {
         if manual == nil { schedule() }
     }
 
+    // A dock or Sidecar screen can disappear mid-session. Never send input
+    // to a different display until it has been selected and produced a frame.
+    func refreshTopology(_ rows: [Host.Display], active: String?) {
+        guard !changing, !closing, let active,
+              let fallback = rows.first(where: { $0.primary == true }) ?? rows.first else { return }
+        if !rows.contains(where: { $0.id == original }) { original = fallback.id }
+        guard !rows.contains(where: { $0.id == active }) else { return }
+        switched = true
+        manual = nil
+        schedule()
+    }
+
     func choose(_ display: String?) {
         guard !closing, manual != display else { return }
         manual = display
@@ -140,7 +152,7 @@ struct DisplayBarrier {
                 }
             }
             do {
-                if choice != nil || (switched && change == nil) {
+                if choice == nil && switched && change == nil {
                     try await restore()
                     guard revision == token else { return }
                 }
@@ -150,10 +162,13 @@ struct DisplayBarrier {
                     guard host.displays.contains(where: { $0.id == choice }) else {
                         throw ViewerError("This display is no longer available.")
                     }
-                    if choice != original {
-                        switched = true
+                    // Go straight to the chosen monitor. Routing through the main
+                    // display first would expose an unrelated desktop for a frame.
+                    if choice != original || switched {
                         try await select(choice)
+                        switched = choice != original
                     } else { onSelection?(choice) }
+                    if choice != "virtual" { try await undoChange() }
                 } else if let mode {
                     try await match(mode, token: token)
                 } else {

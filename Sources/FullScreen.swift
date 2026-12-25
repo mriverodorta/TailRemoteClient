@@ -103,7 +103,23 @@ import SwiftUI
         }
     }
 
+    private var resumeAfterDisplay = false
+    func pauseForSwitch() {
+        guard capturesShortcuts else { return }
+        resumeAfterDisplay = true
+        capture.pause()
+        keyboard.stop()
+        stage?.refreshToolbar()
+    }
+
+    func resumeAfterSwitch() {
+        guard resumeAfterDisplay else { return }
+        resumeAfterDisplay = false
+        if capture.state == .paused, canCapture { startCapture(manual: false) }
+    }
+
     func pauseCapture() {
+        resumeAfterDisplay = false
         let wasActive = capturesShortcuts
         capture.pause()
         stage?.refreshToolbar()
@@ -114,6 +130,7 @@ import SwiftUI
     }
 
     func stopCapture(_ failure: KeyboardCapture.Failure? = nil) {
+        resumeAfterDisplay = false
         guard capture.state != .off else { return }
         capture.stop()
         keyboard.stop()
@@ -185,6 +202,9 @@ import SwiftUI
     // AppKit can route a shortcut through either the menu or the key window.
     private func handleShortcut(_ event: NSEvent) -> Bool {
         guard isKeyWindow, event.type == .keyDown, let stage else { return false }
+        if stage.session?.readout.displayShortcut(event.keyCode, flags: event.modifierFlags, repeated: event.isARepeat) == true {
+            return true
+        }
         switch Keyboard.route(event.keyCode, flags: event.modifierFlags, capture: capturesShortcuts) {
         case .toggle:
             if !event.isARepeat { toggleShortcuts() }
@@ -311,7 +331,7 @@ private final class ToolbarRegion: NSView {
     }
 
     private func hide() {
-        guard revealed, (window as? DisplayWindow)?.stage?.session?.readout.diagnosticsVisible != true else { return }
+        guard revealed, (window as? DisplayWindow)?.stage?.session?.readout.toolbarBusy != true else { return }
         revealed = false
         region.interactive = false
         slide()
@@ -357,7 +377,7 @@ private final class ToolbarRegion: NSView {
     }
 
     @objc func cancel() {
-        guard (window as? DisplayWindow)?.stage?.session?.readout.diagnosticsVisible != true else { return }
+        guard (window as? DisplayWindow)?.stage?.session?.readout.toolbarBusy != true else { return }
         revealed = false
         region.interactive = false
         bar.isHidden = true

@@ -2,6 +2,8 @@ import Foundation
 import CryptoKit
 import Darwin
 import CoreAudio
+import CoreGraphics
+import ColorSync
 import Network
 
 // The control link carries no audio or passcodes. Bind to the Tailscale IPv4
@@ -13,6 +15,9 @@ struct AudioLease: Codable, Equatable {
     let grab: Bool
     let probe: Bool
     let timestamp: TimeInterval
+    // Older peers interpret a layout query as a harmless capability probe.
+    var layout: Bool?
+    var origins: [String: CGPoint]?
 
     init(sessionID: String, grab: Bool, probe: Bool = false) {
         self.probe = probe
@@ -20,6 +25,31 @@ struct AudioLease: Codable, Equatable {
         request = UUID()
         self.grab = grab
         timestamp = Date().timeIntervalSince1970
+    }
+
+    func mayShareLayout(with peer: String, store: UserDefaults = .standard) -> Bool {
+        layout == true && probe && grab && origins == nil && !peer.isEmpty &&
+            store.string(forKey: "allowedAudioViewer") == peer &&
+            store.string(forKey: "allowedLayoutViewer") == peer
+    }
+
+    static func localOrigins(for host: Host) -> [String: CGPoint] {
+        var result = [String: CGPoint]()
+        var displays = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(UInt32(displays.count), &displays, &count) == .success else { return [:] }
+        var unmatched = [CGDirectDisplayID]()
+        for id in displays.prefix(Int(count)) where CGDisplayMirrorsDisplay(id) == kCGNullDirectDisplay {
+            let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue()
+            let key = uuid.map { (CFUUIDCreateString(nil, $0) as String).lowercased() }
+            if let row = host.displays.first(where: { $0.id == key || $0.id == "display-\(id)" }) {
+                result[row.id] = CGDisplayBounds(id).origin
+            } else { unmatched.append(id) }
+        }
+        if unmatched.count == 1, host.displays.contains(where: { $0.id == "virtual" }) {
+            result["virtual"] = CGDisplayBounds(unmatched[0]).origin
+        }
+        return result.count == host.displays.count ? result : [:]
     }
 
     static func tag(_ id: String) -> String {
@@ -133,16 +163,32 @@ final class AudioLink: @unchecked Sendable {
         }
     }
 
+    static func displayOrigins(peer: Endpoint, session: String) async -> [String: CGPoint] {
+        guard let link = try? await make(peer: peer, listening: false) else { return [:] }
+        var request = AudioLease(sessionID: session, grab: true, probe: true)
+        request.layout = true
+        for attempt in 0..<12 {
+            if Task.isCancelled { return [:] }
+            if attempt % 6 == 0 { link.send(request) }
+            do { try await Task.sleep(for: .milliseconds(75)) } catch { return [:] }
+            guard let (reply, port) = link.receive(), port == Self.port,
+                  reply.session == request.session, reply.request == request.request,
+                  reply.layout == true, reply.probe, reply.grab else { continue }
+            return reply.origins ?? [:]
+        }
+        return [:]
+    }
+
     func receive() -> (AudioLease, UInt16)? {
         var source = sockaddr_in()
         var size = socklen_t(MemoryLayout<sockaddr_in>.size)
-        var bytes = [UInt8](repeating: 0, count: 513)
+        var bytes = [UInt8](repeating: 0, count: 1401)
         let count = withUnsafeMutablePointer(to: &source) { p in
             p.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                recvfrom(fd, &bytes, 513, 0, $0, &size)
+                recvfrom(fd, &bytes, 1401, 0, $0, &size)
             }
         }
-        guard count > 0, count <= 512, source.sin_addr.s_addr == peer.s_addr,
+        guard count > 0, count <= 1400, source.sin_addr.s_addr == peer.s_addr,
               let packet = try? JSONDecoder().decode(AudioLease.self, from: Data(bytes.prefix(count))),
               abs(Date().timeIntervalSince1970 - packet.timestamp) < 5 else { return nil }
         return (packet, UInt16(bigEndian: source.sin_port))
@@ -346,6 +392,17 @@ final class AudioRecovery {
                 guard !Task.isCancelled else { return }
                 for await (request, port) in link.packets() {
                     guard !Task.isCancelled else { return }
+                    if request.layout == true {
+                        // Layout queries cannot start, renew or end an audio lease.
+                        guard let peer = UserDefaults.standard.string(forKey: "allowedAudioViewer"),
+                              request.mayShareLayout(with: peer),
+                              let host = await Signaling.discoveryStatus(link.own), request.matches(host),
+                              !Task.isCancelled, request.mayShareLayout(with: peer) else { continue }
+                        var reply = request
+                        reply.origins = AudioLease.localOrigins(for: host)
+                        link.send(reply, port: port)
+                        continue
+                    }
                     switch requests.action(for: request) {
                     case .ignore: continue
                     case .acknowledge:

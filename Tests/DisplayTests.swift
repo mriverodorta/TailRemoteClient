@@ -1,8 +1,9 @@
-import Foundation
+import SwiftUI
 
 @MainActor private final class DisplayHost: DisplayAPI {
     let primary = Host.Display(id: "panel", primary: true, isVirtual: false, canRestore: false,
                                width: 1728, height: 1117, pixelWidth: 3456, pixelHeight: 2234)
+    var other = [Host.Display]()
     var virtual: Host.Display?
     var previous: Host.Display?
     var shared = false
@@ -14,7 +15,7 @@ import Foundation
     func status() async throws -> Host {
         Host(platform: "macos", sessions: shared ? [.init(id: "viewer"), .init(id: "other")] : [.init(id: "viewer")],
              sameDevice: false, screenRecording: true, accessibility: true,
-             displays: [primary, virtual].compactMap { $0 })
+             displays: [primary] + other + [virtual].compactMap { $0 })
     }
 
     func configureVirtual(_ mode: ScreenMode, create: Bool) async throws -> Host.Display {
@@ -44,6 +45,7 @@ import Foundation
 
 @MainActor func checkDisplays() async throws {
     try checkHostWindows()
+    try await checkMonitorSelection()
     let builtIn = try ScreenMode(size: CGSize(width: 1728, height: 1117), scale: 2)
     let external = try ScreenMode(size: CGSize(width: 1478, height: 1155), scale: 2)
     let standard = try ScreenMode(size: CGSize(width: 1920, height: 1080), scale: 1)
@@ -195,4 +197,92 @@ import Foundation
         throw ViewerError("Incorrect host window activation")
     }
     print("Host-only matching, window placement, scale, fixed sizes and display offsets passed")
+}
+
+@MainActor private func checkMonitorSelection() async throws {
+    let host = DisplayHost()
+    let left = Host.Display(id: "left", primary: false, isVirtual: false, canRestore: false, name: "Studio Display",
+                            width: 1920, height: 1080, pixelWidth: 3840, pixelHeight: 2160)
+    var right = try JSONDecoder().decode(Host.Display.self, from: Data(#"{"id":"right","name":"Studio Display","width":1920,"height":1080,"pixelWidth":3840,"pixelHeight":2160}"#.utf8))
+    guard right.title == left.title, right.label(3) != left.label(2) else { throw ViewerError("Monitor name decoding failed") }
+    right.name = "  "
+    guard right.title == "Display" else { throw ViewerError("Missing monitor name fallback") }
+    host.other = [left, right]
+    let status = try await host.status()
+    let rows = status.displays
+    guard try status.selectedDisplay(preferred: right.id) == right.id,
+          try status.selectedDisplay(preferred: "missing") == host.primary.id else {
+        throw ViewerError("Incorrect startup display")
+    }
+    let bounds = CGSize(width: 330, height: 130)
+    let origins = ["left": CGPoint(x: -1920,y: 0), "right": CGPoint(x: 0,y: -1080), "panel": CGPoint.zero]
+    let map = DisplayMap.frames(rows, in: bounds, origins: origins, saved: [:])
+    guard map.count == 3, map[1].maxX < map[0].minX, map[2].maxY < map[0].minY,
+          map.allSatisfy({ CGRect(origin:.zero, size:bounds).contains($0) }) else {
+        throw ViewerError("Remote display arrangement failed")
+    }
+    let suite = "test.display." + UUID().uuidString
+    let store = UserDefaults(suiteName: suite)!
+    defer { store.removePersistentDomain(forName: suite) }
+    var request = AudioLease(sessionID: "viewer", grab: true, probe: true)
+    request.layout = true
+    store.set("approved", forKey: "allowedAudioViewer")
+    guard !request.mayShareLayout(with: "approved", store: store) else { throw ViewerError("Missing layout consent") }
+    store.set("approved", forKey: "allowedLayoutViewer")
+    guard request.mayShareLayout(with: "approved", store: store),
+          !request.mayShareLayout(with: "other", store: store) else { throw ViewerError("Arrangement peer mismatch") }
+    request.origins = origins
+    let payload = try JSONEncoder().encode(request)
+    guard payload.count <= 1400, try JSONDecoder().decode(AudioLease.self, from: payload) == request,
+          !request.mayShareLayout(with: "approved", store: store) else { throw ViewerError("Layout packet failed") }
+    let preference = DisplaySettings(preferred: "right", positions: ["right": CGPoint(x: 0, y: 1)])
+    guard ViewerOptions.saveScreens(preference, for: "one", store: store) else { throw ViewerError("Display save failed") }
+    ViewerOptions.savePlayback(.smooth, for: "one", store: store)
+    let saved = ViewerOptions.read("one", store: store).screens
+    let manual = DisplayMap.frames(rows, in: bounds, origins: [:], saved: saved.positions)
+    guard saved == preference, manual[2].minX == 0, manual[2].maxY == bounds.height,
+          ViewerOptions.read("two", store: store).screens == DisplaySettings(),
+          ViewerOptions.saveScreens(DisplaySettings(), for: "one", store: store),
+          ViewerOptions.read("one", store: store).mode == .smooth else { throw ViewerError("Per-host display preference lost") }
+
+    let readout = VideoReadout()
+    let matcher = DisplayMatcher(api: host, session: "viewer", original: host.primary.id)
+    readout.displays = rows
+    readout.activeDisplay = host.primary.id
+    readout.chooseDisplay = { matcher.choose($0) }
+    matcher.onSelection = { [weak readout] in readout?.activeDisplay = $0 }
+    let flags: NSEvent.ModifierFlags = [.control, .command]
+    guard !readout.displayShortcut(20, flags: [.control,.command,.option,.shift], repeated: false),
+          !readout.displayShortcut(21, flags: flags, repeated: false),
+          readout.displayShortcut(19, flags: flags, repeated: true), matcher.manual == nil else {
+        throw ViewerError("Unrelated shortcuts or key repeat selected a screen")
+    }
+    for (code, id) in [(19,"left"),(20,"right"),(29,"panel")] {
+        host.calls = []
+        guard readout.displayShortcut(UInt16(code), flags: flags, repeated: false) else { throw ViewerError("Shortcut lost") }
+        await matcher.waitForChanges()
+        guard host.calls == [id], readout.activeDisplay == id else { throw ViewerError("Unexpected intermediate display") }
+    }
+    matcher.choose("right")
+    await matcher.waitForChanges()
+    host.other = [left]
+    matcher.refreshTopology(try await host.status().displays, active: readout.activeDisplay)
+    await matcher.waitForChanges()
+    guard readout.activeDisplay == "panel", matcher.manual == nil else { throw ViewerError("Unplug recovery failed") }
+
+    for controlSize in [ControlSize.regular, .small, .mini] {
+        var widths = Set<CGFloat>()
+        for row in rows {
+            readout.activeDisplay = row.id
+            let strip = NSHostingView(rootView: DisplayStrip(readout: readout, resolution: row.pixelSize!, kind: .physical)
+                .controlSize(controlSize))
+            widths.insert(strip.fittingSize.width)
+        }
+        guard widths.count == 1 else { throw ViewerError("Toolbar resized when changing monitors") }
+    }
+    readout.reset()
+    guard readout.activeDisplay == nil, readout.displays.isEmpty, readout.chooseDisplay == nil else {
+        throw ViewerError("Display state persisted after disconnect")
+    }
+    print("Three monitors, equal resolutions, screen coordinates, per-host defaults, shortcuts, direct switching and unplug recovery passed")
 }

@@ -25,6 +25,7 @@ import ServiceManagement
 
     func allowAudio(from peer: String) {
         speakers.stop()
+        if peer != audioPeer { UserDefaults.standard.removeObject(forKey: "allowedLayoutViewer") }
         audioPeer = peer
         UserDefaults.standard.set(peer, forKey: "allowedAudioViewer")
         if let endpoint = try? Endpoint(peer) { speakers.start(endpoint) }

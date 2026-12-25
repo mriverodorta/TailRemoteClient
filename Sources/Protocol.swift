@@ -48,6 +48,7 @@ struct Host: Decodable {
     struct Display: Decodable {
         let id: String
         let primary, isVirtual, canRestore: Bool?
+        var name: String?
         var kind: DisplayKind { isVirtual == true || id == "virtual" ? .virtual : .physical }
         let width, height, pixelWidth, pixelHeight: Int?
     }
@@ -70,10 +71,13 @@ struct Host: Decodable {
         return matching.count == 1 && matching[0].isVirtual == true
     }
 
-    func selectedDisplay() throws -> String {
+    func selectedDisplay(preferred: String? = nil) throws -> String {
         if sameDevice == true { throw ViewerError("This is your own Mac. Enter the TailRemote address of a different computer.") }
         if screenRecording == false { throw ViewerError("Allow Screen Recording on the remote Mac.") }
         if accessibility == false { throw ViewerError("Allow Accessibility on the remote Mac to control it.") }
+        if let preferred, displays.contains(where: { $0.id == preferred && $0.kind == .physical }) {
+            return preferred
+        }
         guard let display = displays.first(where: { $0.primary == true }) ?? displays.first else {
             throw ViewerError("The remote computer has no available display.")
         }

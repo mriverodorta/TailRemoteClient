@@ -32,8 +32,9 @@ final class DesktopView: NSView {
     private var renderer: RTCVideoRenderer?
     private var receiver: Receiver?
     var inputReady: Bool { receiver?.ready == true && stage?.session?.readout.inputBlocked != true }
-    func suspendInput() {
-        (window as? DisplayWindow)?.stopCapture()
+    func suspendInput(forDisplayChange: Bool = false) {
+        if forDisplayChange { (window as? DisplayWindow)?.pauseForSwitch() }
+        else { (window as? DisplayWindow)?.stopCapture() }
         releaseInput()
         receiver?.clipboard?.cancelCopy()
     }
@@ -257,6 +258,9 @@ final class DesktopView: NSView {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard window?.firstResponder === self, event.type == .keyDown,
               event.modifierFlags.contains(.command), Keyboard.keys[event.keyCode] != nil else { return false }
+        if stage?.session?.readout.displayShortcut(event.keyCode, flags: event.modifierFlags, repeated: event.isARepeat) == true {
+            return true
+        }
         // Keep Quit, Close and full-screen controls on the viewing Mac.
         if Keyboard.route(event.keyCode, flags: event.modifierFlags, capture: false) == .exit {
             stage?.toggleDisplay()

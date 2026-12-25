@@ -220,7 +220,7 @@ import WebRTC
     }
 
     private func open(_ api: Signaling, host: Host, token: Int) async throws {
-        let display = try host.selectedDisplay()
+        let display = try host.selectedDisplay(preferred: options.screens.preferred)
         guard generation == token else { return }
         try reserve(host, registry: .shared)
         phase = .connecting(api.isLAN ? "Connecting over the LAN…" : "Connecting over Tailscale…")
@@ -249,7 +249,21 @@ import WebRTC
         displayKind = initialKind
         if host.platform == "macos" {
             matcher = DisplayMatcher(api: api, session: answer.sessionID, original: display)
+            readout.activeDisplay = display
             readout.displays = host.displays
+            readout.screenSettings = options.screens
+            readout.saveScreens = { [weak self] value in
+                guard let self, generation == token, let target,
+                      ViewerOptions.saveScreens(value, for: target.id) else { return false }
+                options.screens = value
+                return true
+            }
+            readout.refreshArrangement = { [weak self] in
+                guard let self, generation == token, let peer = target?.tail else { return }
+                let positions = await AudioLink.displayOrigins(peer: peer, session: answer.sessionID)
+                guard generation == token, !Task.isCancelled else { return }
+                readout.arrangement = positions
+            }
             readout.chooseDisplay = { [weak self] choice in
                 guard let self, generation == token else { return }
                 matcher?.choose(choice)
@@ -263,11 +277,12 @@ import WebRTC
                 guard let self, let rtc, generation == token else { return }
                 switch event {
                 case .begin:
-                    surface?.suspendInput()
+                    surface?.suspendInput(forDisplayChange: true)
                     readout.switching = true
                     barrier = nil
                 case .unchanged:
                     readout.switching = false
+                    (surface?.window as? DisplayWindow)?.resumeAfterSwitch()
                 case .failed:
                     readout.switching = true
                     barrier = nil
@@ -277,6 +292,7 @@ import WebRTC
             }
             matcher?.onSelection = { [weak self] id in
                 guard let self, self.generation == token else { return }
+                self.readout.activeDisplay = id
                 self.displayKind = self.readout.displays.first { $0.id == id }?.kind ?? (id == "virtual" ? .virtual : .physical)
             }
             matcher?.onError = { [weak self] message in
@@ -297,6 +313,13 @@ import WebRTC
 
     private struct SessionLoss: LocalizedError {
         var errorDescription: String? { "Connection lost. Check both computers and reconnect." }
+    }
+
+    private func refreshDisplays(_ status: Host) {
+        guard let matcher, !readout.switching, !status.displays.isEmpty else { return }
+        readout.displays = status.displays
+        matcher.refreshTopology(status.displays, active: readout.activeDisplay)
+        readout.manual = matcher.manual
     }
 
     private func monitor(_ rtc: Receiver) async throws {
@@ -349,6 +372,7 @@ import WebRTC
                     if waiting.ready(count: count, size: size, now: now) {
                         barrier = nil
                         readout.switching = false
+                        (surface?.window as? DisplayWindow)?.resumeAfterSwitch()
                     } else {
                         if waiting.shouldWarn(now) {
                             surface?.showNotice("Waiting for a new display frame. Select another display or reconnect.")
@@ -371,7 +395,7 @@ import WebRTC
                             guard let receiver = self?.receiver else { return }
                             let status = try? await api.status(timeout: 2)
                             guard let self, generation == token, self.receiver === receiver else { return }
-                            if let status, !readout.switching { readout.displays = status.displays }
+                            if let status { refreshDisplays(status) }
                             readout.serverFPS = status?.sessions?.first { $0.id == id }?.fps
                         }
                         playback.start(target, api: api, session: id, receiver: rtc)
@@ -418,7 +442,7 @@ import WebRTC
                         let status = try? await api.status(timeout: 2)
                         try Task.checkCancellation()
                         nextHealth = now + .seconds(3)
-                        if let status, !readout.switching { readout.displays = status.displays }
+                        if let status { refreshDisplays(status) }
                         silentLoss = health.check(status, session: id) && rtc.meter.snapshot.count == frameCount
                     }
                     if now - lastFrame > .seconds(3), receiving || unavailable != nil || readout.stalled || silentLoss {

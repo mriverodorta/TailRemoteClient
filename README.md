@@ -68,13 +68,24 @@ The viewer tries the paired LAN connection first. When setup fails, it retries o
 
 For computers with a Tailscale address, **HTTPS setup · Direct media allowed** uses HTTPS for signaling and clipboard transfers while allowing a direct media route. **Tailscale only** also filters WebRTC candidate addresses in the offer and answer. This requires Tailscale on both Macs. LAN-only entries always require a trusted local network.
 
+### Multiple monitors (development builds after 1.0.0)
+
+The title bar and full-screen toolbar show numbered monitors when the host has multiple displays. Click a number to switch directly. The resolution moves to the selected monitor. Reduce Motion disables that animation. Narrow windows use a compact layout. Click the selected monitor or the down arrow to see the full list, including display names and the main display.
+
+- **Control-Command-1 through 9** select a monitor by number. **Control-Command-0** resumes automatic matching. These shortcuts work during keyboard capture. Display switching releases held input until the new picture arrives.
+- **Start on** saves the starting physical display for that computer. It uses the host’s display ID, so two monitors can share a name or resolution. If the preferred display is missing at connection time, the viewer opens the main display and keeps the preference. Picking a numbered monitor changes only the current session.
+- **Arrange** lets you drag the monitor tiles to match your desk. The viewer saves this diagram locally. It never rearranges the remote Mac’s screens. TailRemote Server 2.4.0 reports monitor names and sizes but omits desktop coordinates.
+- For the **actual Mac arrangement**, run the updated client on both Macs. The remote client can share coordinates with the viewer already approved for Grab Audio under **Settings → Audio**. Enable **Settings → Display → Share screen positions with the approved viewer** on the remote Mac. This optional feature uses the existing Tailscale control channel during a single matching session. It does not start audio. Changing the approved viewer resets sharing. Use the manual diagram if you do not want to authorize audio control.
+
+The app currently shows one remote display at a time. TailRemote Server 2.4.0 can send separate WebRTC streams for different displays under one client ID. The viewer still limits each destination to one session. Audio handoff, window placement and temporary virtual display cleanup currently require a single session.
+
 ### Full-screen display matching
 
 By default, windowed sessions use the remote Mac's original display. Click the resolution to select a display from the current list. The viewer refreshes this list during the session. Manual selection suspends matching for this session. Select **Automatic** to resume. Turn off matching in **Display** to keep the original size even in full screen. In full screen, the client compares that display with the local screen containing the viewer, including Retina scaling. If they match, the client keeps the original display. Otherwise it switches the live session to a matching TailRemote virtual display. This extends the remote desktop. By default, windows stay on the original display.
 
 On exit, the client switches back to the original display. It removes the virtual display it created or restores the previous virtual resolution on the host. It also attempts cleanup on disconnect and normal quit. The client avoids resizing physical displays or changing a virtual display shared with other sessions. If matching fails, the viewer keeps the original view and shows a notice. If the connection fails during cleanup, the remote Mac can retain a virtual display. You can remove it from the TailRemote host's display controls.
 
-Both the title bar and the floating full-screen toolbar show **Physical** or **Virtual** beside the incoming video resolution. Narrow windows use the display icon. At the smallest sizes, hover over the route and resolution to see the computer name and display type. The indicator follows the display selected by the host, even when both displays have the same pixel dimensions. On macOS 26 and later the floating toolbar uses Liquid Glass. Earlier versions use a translucent material. Reduce Transparency gives the toolbar a solid background.
+For one display, both the title bar and the floating full-screen toolbar show **Physical** or **Virtual** beside the incoming video resolution. Narrow windows use the display icon. At the smallest sizes, hover over the route and resolution to see the computer name and display type. The indicator follows the display selected by the host, even when both displays have the same pixel dimensions. On macOS 26 and later the floating toolbar uses Liquid Glass. Earlier versions use a translucent material. Reduce Transparency gives the toolbar a solid background.
 
 In full screen, move the pointer to the top edge. The toolbar slides in immediately below the remote menu bar without resizing the video. Click outside the toolbar or move below it to hide it. The remote desktop receives clicks beside the toolbar.
 

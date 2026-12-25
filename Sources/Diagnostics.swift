@@ -13,6 +13,13 @@ private typealias DiagnosticState<Value> = SwiftUI.State<Value>
     var inputBlocked: Bool { stalled || switching || rendererBlocked }
     @Published var displays = [Host.Display]()
     @Published var manual: String?
+    @Published var activeDisplay: String?
+    @Published var screenSettings = DisplaySettings()
+    @Published var arrangement = [String: CGPoint]()
+    var saveScreens: ((DisplaySettings) -> Bool)?
+    var refreshArrangement: (() async -> Void)?
+    var selectorVisible = false
+    var toolbarBusy: Bool { selectorVisible || diagnosticsVisible }
     var chooseDisplay: ((String?) -> Void)?
     var changeMode: ((PlaybackMode) -> Void)?
     var refreshHost: (() async -> Void)?
@@ -34,6 +41,12 @@ private typealias DiagnosticState<Value> = SwiftUI.State<Value>
         switching = false
         rendererBlocked = false
         manual = nil
+        activeDisplay = nil
+        screenSettings = DisplaySettings()
+        arrangement = [:]
+        saveScreens = nil
+        refreshArrangement = nil
+        selectorVisible = false
         displays = []
         chooseDisplay = nil
         changeMode = nil

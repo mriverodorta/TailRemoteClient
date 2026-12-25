@@ -871,7 +871,10 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
             let endpoint = try Endpoint(String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self))
             let host = try await Signaling(endpoint: endpoint).status()
             guard host.sameDevice == true, !host.displays.isEmpty else { throw ViewerError("Unexpected host metadata") }
-            print("Local host HTTPS and same-device detection passed")
+            guard AudioLease.localOrigins(for: host).count == host.displays.count else {
+                throw ViewerError("The local TailRemote display list and Core Graphics layout differ")
+            }
+            print("Local host HTTPS, screen positions and same-device detection passed")
         }
         try checkLibrary()
         try await checkReview()

@@ -31,6 +31,7 @@ struct ViewerOptions: Codable, Equatable {
     var clipboardToRemote = true
     var clipboardFromRemote = true
     var matchDisplay = true
+    var screens = DisplaySettings()
     var reconnect = true
     var resumeCapture = true
 
@@ -47,6 +48,7 @@ struct ViewerOptions: Codable, Equatable {
         var clipboardToRemote: Bool?
         var clipboardFromRemote: Bool?
         var matchDisplay: Bool?
+        var screens: DisplaySettings?
         var reconnect: Bool?
         var resumeCapture: Bool?
 
@@ -57,6 +59,7 @@ struct ViewerOptions: Codable, Equatable {
             if mode != nil { result.append("Playback") }
             if clipboardToRemote != nil { result.append("Paste on remote Mac") }
             if clipboardFromRemote != nil { result.append("Copy to this Mac") }
+            if let screens, screens != DisplaySettings() { result.append("Display arrangement and startup screen") }
             if matchDisplay != nil { result.append("Match display") }
             if reconnect != nil { result.append("Reconnect") }
             if resumeCapture != nil { result.append("Resume capture") }
@@ -89,6 +92,7 @@ struct ViewerOptions: Codable, Equatable {
             fields.mode = field("mode")
             fields.clipboardToRemote = field("clipboardToRemote")
             fields.clipboardFromRemote = field("clipboardFromRemote")
+            fields.screens = field("screens")
             fields.matchDisplay = field("matchDisplay")
             fields.reconnect = field("reconnect")
             fields.resumeCapture = field("resumeCapture")
@@ -119,6 +123,7 @@ struct ViewerOptions: Codable, Equatable {
             if let field = local.mode { value.mode = field }
             if let field = local.clipboardToRemote { value.clipboardToRemote = field }
             if let field = local.clipboardFromRemote { value.clipboardFromRemote = field }
+            if name != defaultsKey, let field = local.screens { value.screens = field }
             if let field = local.matchDisplay { value.matchDisplay = field }
             if let field = local.reconnect { value.reconnect = field }
             if let field = local.resumeCapture { value.resumeCapture = field }
@@ -169,6 +174,24 @@ struct ViewerOptions: Codable, Equatable {
         update("matchDisplay", \.matchDisplay)
         if raw.isEmpty { store.removeObject(forKey: name) }
         else if let data = try? JSONSerialization.data(withJSONObject: raw) { store.set(data, forKey: name) }
+    }
+
+    @discardableResult
+    static func saveScreens(_ value: DisplaySettings, for id: String, store: UserDefaults = .standard) -> Bool {
+        let name = key(id)
+        let record = Record(name, store)
+        guard !record.unsafe, !needsReview(store: store), !id.isEmpty else { return false }
+        var raw = record.raw
+        if value == DisplaySettings() { raw.removeValue(forKey: "screens") }
+        else {
+            guard let json = try? JSONEncoder().encode(value),
+                  let object = try? JSONSerialization.jsonObject(with: json) else { return false }
+            raw["screens"] = object
+        }
+        if raw.isEmpty { store.removeObject(forKey: name) }
+        else if let data = try? JSONSerialization.data(withJSONObject: raw) { store.set(data, forKey: name) }
+        else { return false }
+        return true
     }
 
     static func savePlayback(_ mode: PlaybackMode, for id: String, store: UserDefaults = .standard) {

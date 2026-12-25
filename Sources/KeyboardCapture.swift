@@ -17,7 +17,7 @@ struct CapturedKeyboard {
     }
 
     // This Mac's Raycast Caps Lock mapping uses the F20 HID usage.
-    private var hyper = false
+    private(set) var hyper = false
     private var held = Set<UInt16>()
     // Physical left and right modifiers and synthetic left modifiers can overlap.
     private var synthetic = Set<UInt16>()
@@ -159,6 +159,10 @@ struct CapturedKeyboard {
         let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
         let flags = NSEvent.ModifierFlags(rawValue: UInt(event.flags.rawValue))
         let repeated = type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+        if type == .keyDown, !keyboard.hyper,
+           desktop.stage?.session?.readout.displayShortcut(code, flags: flags, repeated: repeated) == true {
+            return true
+        }
         switch keyboard.route(type, code: code, flags: flags, repeated: repeated) {
         case .pass: return false
         case .release:

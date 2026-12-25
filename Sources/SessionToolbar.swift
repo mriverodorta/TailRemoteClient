@@ -31,10 +31,6 @@ struct SessionToolbar: View {
     let shortcuts, toggle, disconnect: () -> Void
 
     private var resolution: String { "\(Int(dimensions.width)) × \(Int(dimensions.height))" }
-    private var screenHelp: String {
-        let type = kind == .physical ? "Physical display" : "TailRemote virtual display"
-        return "\(type) on \(name) · \(resolution) pixels"
-    }
     private var shortcutHelp: String {
         switch capture {
         case .off: return "Capture keyboard shortcuts for \(name) (\(Keyboard.captureShortcut))"
@@ -89,41 +85,7 @@ struct SessionToolbar: View {
             .accessibilityLabel(routeHelp)
 
             separator
-            Menu {
-                Button {
-                    readout.chooseDisplay?(nil)
-                } label: {
-                    Label("Automatic", systemImage: readout.manual == nil ? "checkmark" : "display")
-                }
-                Divider()
-                ForEach(Array(readout.displays.enumerated()), id: \.offset) { i, screen in
-                    Button {
-                        readout.chooseDisplay?(screen.id)
-                    } label: {
-                        let label = "\(screen.kind.rawValue) \(i + 1)" + (screen.primary == true ? " · Main" : "")
-                        let size = screen.pixelWidth.flatMap { w in screen.pixelHeight.map { " · \(w) × \($0)" } }
-                        Label(label + (size ?? ""), systemImage: screen.id == readout.manual ? "checkmark" : "display")
-                    }
-                }
-            } label: {
-                // AppKit's menu bridge displays only the first Text in its label.
-                if narrow {
-                    Text(verbatim: resolution).font(.system(size: 10).monospacedDigit())
-                } else {
-                    Label {
-                        Text(verbatim: compact ? resolution : "\(kind.rawValue)  \(resolution)")
-                            .font(.system(size: 12).monospacedDigit())
-                    } icon: {
-                        Image(systemName: kind == .physical ? "display" : "rectangle.on.rectangle")
-                            .foregroundStyle(kind == .virtual ? Color.accentColor : .primary)
-                    }
-                }
-            }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .frame(width: narrow ? 78 : compact ? 115 : 172)
-            .disabled(readout.displays.isEmpty)
-            .help(screenHelp + " · Select a remote display")
-            .accessibilityLabel(screenHelp)
+            DisplayStrip(readout: readout, resolution: resolution, kind: kind)
 
             separator
             HStack(spacing: spacing) {

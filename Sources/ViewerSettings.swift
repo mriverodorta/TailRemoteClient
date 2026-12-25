@@ -123,6 +123,7 @@ struct ViewerSettings: View {
     @AppStorage("captureShortcut") private var capture = ShortcutChoice.grabG.rawValue
     @AppStorage("fullShortcut") private var full = ShortcutChoice.fullF.rawValue
     @AppStorage("settingsPage") private var page = SettingsPage.general
+    @AppStorage("allowedLayoutViewer") private var layoutViewer = ""
     @ViewState private var audioPeers = [FoundComputer]()
     @ViewState private var networks = false
     @ObservedObject private var updates = UpdateCenter.shared
@@ -210,6 +211,13 @@ struct ViewerSettings: View {
             Button("Manage Trusted Networks…") { networks = true }
         case .display:
             Section("Video") { VideoOptions(options: $options) }
+            Section("Display arrangement") {
+                Toggle("Share screen positions with the approved viewer", isOn: Binding(get: {
+                    !windows.audioPeer.isEmpty && layoutViewer == windows.audioPeer
+                }, set: { layoutViewer = $0 ? windows.audioPeer : "" })).disabled(windows.audioPeer.isEmpty)
+                Text("Uses the viewer selected in Audio. Shares monitor coordinates only during a session over Tailscale.")
+                    .foregroundStyle(.secondary)
+            }
             Section("Window Management") {
                 Toggle("Move windows on this Mac", isOn: Binding(get: { windows.enabled }, set: { windows.setEnabled($0) }))
                 Text("When another Mac uses a virtual display here, move windows to it. Restore their positions when the session returns to the original display.")
@@ -229,6 +237,7 @@ struct ViewerSettings: View {
                 Picker("Toggle full screen", selection: $full) {
                     ForEach(ShortcutChoice.fullChoices, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
                 }
+                Text("Switch displays with ⌃⌘1–9. Use ⌃⌘0 for Automatic.").foregroundStyle(.secondary)
                 Toggle("Resume capture on pointer entry", isOn: $options.resumeCapture)
                 Text("Capture always starts manually. When capture is active, release it before using the full-screen shortcut.")
                     .foregroundStyle(.secondary)
