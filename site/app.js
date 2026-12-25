@@ -387,6 +387,7 @@ function setTourOpen(open) {
   mainBar.hidden = video.hidden = !open;
   playback.setAttribute('aria-expanded', String(open));
   if (open) {
+    if (!video.poster) video.poster = video.dataset.poster;
     tourAudio.showCaptions(cc.getAttribute('aria-pressed') === 'true');
     chapter();
   } else {
@@ -668,13 +669,23 @@ filter.addEventListener('keydown', event => {
   }
 });
 function buildIndex() {
+  // Native lazy loading can fetch the whole scrollable list before anyone reaches it.
+  const thumbnails = new IntersectionObserver((entries, observer) => {
+    for (const {target, isIntersecting} of entries) {
+      if (!isIntersecting) continue;
+      target.src = target.dataset.src;
+      observer.unobserve(target);
+    }
+  }, {rootMargin:'240px 0px'});
   for (const [, names] of groups) {
     for (const name of names) {
       const article = guides.get(name);
       const row = document.createElement('button');
       row.innerHTML = '<img width="64" height="36" loading="lazy" alt=""><span class="lesson-name"></span>' +
         '<svg class="completed" role="img" aria-label="Watched" viewBox="0 0 24 24" hidden><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><time></time>';
-      row.querySelector('img').src = 'video/' + name + '.webp';
+      const thumbnail = row.querySelector('img');
+      thumbnail.dataset.src = 'video/' + name + '.webp';
+      thumbnails.observe(thumbnail);
       row.querySelector('time').textContent = clock(tutorials[name].duration);
       searchIndex.set(name, {
         title:article.querySelector('h3').textContent, keywords:aliases[name] || '',
@@ -696,20 +707,23 @@ function buildIndex() {
 // The full written guide remains readable if the video manifest is missing.
 if (groups.every(([,names]) => names.every(name => guides.has(name) && tutorials[name]))) buildIndex();
 
-const copy = select('#copy');
 if (navigator.clipboard?.writeText) {
-  copy.hidden = false;
-  let reset;
-  copy.addEventListener('click', async () => {
-    clearTimeout(reset);
-    try {
-      await navigator.clipboard.writeText(select('.command code').textContent);
-      copy.textContent = 'Copied';
-    } catch {
-      copy.textContent = 'Select and copy the command manually';
-    }
-    reset = setTimeout(() => { copy.textContent = 'Copy command'; }, 3500);
-  });
+  for (const block of document.querySelectorAll('.command')) {
+    const copy = block.querySelector('button');
+    const label = copy.textContent;
+    copy.hidden = false;
+    let reset;
+    copy.addEventListener('click', async () => {
+      clearTimeout(reset);
+      try {
+        await navigator.clipboard.writeText(block.querySelector('code').textContent);
+        copy.textContent = 'Copied';
+      } catch {
+        copy.textContent = 'Select and copy the text manually';
+      }
+      reset = setTimeout(() => { copy.textContent = label; }, 3500);
+    });
+  }
 }
 
 // Keep native details open until the closing animation finishes, including in WebKit.

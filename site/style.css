@@ -298,15 +298,19 @@ summary:hover,details[open]:not([data-closing]) summary { color:var(--blue) }
 .setup p { color:#d6e1fc; margin-top:15px }
 .setup .download { margin-top:27px; background:#e4f2ff; color:#062979 }
 .setup .download:hover { background:#badaff }
+.agent-install { margin-top:32px; padding-top:27px; border-top:1px solid #ffffff35; scroll-margin-top:20px }
+.agent-install p { font-size:1rem; margin-top:10px }
 .setup p a,.command button { color:#87daff }
 .setup p a:hover,.command button:hover { color:white }
 ol { padding-left:1.6rem }
 li { padding-left:10px }
 li+li { margin-top:39px }
 li::marker { color:#87daff; font:700 1.24rem var(--face) }
-.command { margin-top:18px; padding:18px; background:#050e2d; border-radius:12px; font-size:.88rem }
+.command { margin-top:16px; padding:16px 18px 6px; background:#050e2d; border-radius:12px; font-size:.88rem }
+.command:has(button[hidden]) { padding-bottom:16px }
 code { overflow-wrap:anywhere; display:block; user-select:all }
-.command button { min-height:44px; margin-top:4px; font-weight:600 }
+.command button { display:flex; align-items:center; gap:8px; min-height:44px; margin-top:4px; font-weight:600 }
+.command button::before { content:""; width:10px; height:12px; margin:0 1px 3px 4px; border:1.5px solid; border-radius:3px; box-shadow:-3px 3px #050e2d,-4.5px 4.5px currentColor }
 .setup li h3 { display:inline; margin-right:10px }
 .device { display:inline-block; font:600 13px/1.6 system-ui; color:#d9e8ff; white-space:nowrap; vertical-align:2px }
 .device::before { content:"·"; margin-right:9px }
@@ -333,6 +337,9 @@ footer .support {
 }
 
 .setup .split > div,.faq > h2 { position:sticky; top:var(--nav-space) }
+@media (max-height:760px), (max-width:960px) and (max-height:880px) {
+  .setup .split > div { position:static }
+}
 .setup h2 { max-width:12ch }
 .setup :focus-visible, #whats-new :focus-visible { outline-color:var(--link) }
 .setup .download { width:fit-content }

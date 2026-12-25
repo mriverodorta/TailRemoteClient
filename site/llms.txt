@@ -1,0 +1,32 @@
+# TailRemote Client
+
+> TailRemote Client is a free, independent native remote desktop viewer for Apple silicon Macs running macOS 14 or later. It connects to a separate TailRemote Server on the Mac you want to control.
+
+Install the client on the viewing Mac. The client cannot host a desktop. The public download is self-signed and lacks Apple notarization. Verify it before opening it.
+
+Use Tailscale HTTPS or a trusted LAN. Direct Network uses HTTP for pairing and clipboard transfers. Keep passcodes and pairing links private.
+
+The viewer supports keyboard capture, text and link sharing, audio, multiple monitors and one virtual display. Optional window movement, window restoration and Grab Audio require a second copy of the client with appropriate permissions on the remote Mac.
+
+## Install and update
+
+- [Installation skill](https://tailremoteclient.com/SKILL.md): Instructions for an agent installing the viewer on a Mac.
+- [Manual setup](https://tailremoteclient.com/#install): Verify the disk image, install the viewer and connect to a host.
+- [Latest stable release](https://github.com/mriverodorta/TailRemoteClient/releases/latest): Apple silicon disk image and matching SHA-256 file.
+- [Release history](https://raw.githubusercontent.com/mriverodorta/TailRemoteClient/main/CHANGELOG.md): Changes by version.
+
+## Use the viewer
+
+- [Full client documentation](https://raw.githubusercontent.com/mriverodorta/TailRemoteClient/main/README.md): Setup, permissions, commands, troubleshooting and source builds.
+- [Product tour and tutorials](https://tailremoteclient.com/#tutorials): Search 25 narrated lessons with written instructions.
+- [Trusted LAN pairing](https://tailremoteclient.com/#pair): Connect using a matching Direct Network link or passcode.
+- [Keyboard capture](https://tailremoteclient.com/#input): Send shortcuts and Spaces gestures to the remote Mac.
+- [Virtual displays](https://tailremoteclient.com/#displays): Add, resize or remove one virtual desktop.
+- [Workspace restoration](https://tailremoteclient.com/#restore): Remember layouts and restore window positions.
+- [Audio](https://tailremoteclient.com/#sound): Playback and optional Grab Audio.
+
+## Optional
+
+- [Client source and license](https://github.com/mriverodorta/TailRemoteClient): AGPL-3.0-only repository.
+- [Report a client issue](https://github.com/mriverodorta/TailRemoteClient/issues): Remove private addresses, credentials and personal data before sharing diagnostics.
+- [TailRemote Server](https://github.com/LewisOrton/tailremote): Separate project for the remote computer.

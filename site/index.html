@@ -4,11 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TailRemote Client — Remote desktop for Apple silicon Macs</title>
-  <meta name="description" content="Download TailRemote Client 1.5.2 for Apple silicon Macs. Hide all viewers with Hyper–Escape and reconnect with your virtual desktop sized to your monitor.">
+  <meta name="description" content="Control another Mac over Tailscale or a trusted LAN with TailRemote Client. Download the native macOS viewer for dual displays, remote audio and keyboard shortcuts.">
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f9fbff">
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#090f1d">
   <link rel="canonical" href="https://tailremoteclient.com/">
+  <link rel="sitemap" type="application/xml" href="/sitemap.xml">
+  <link rel="alternate" type="text/plain" title="AI guide to TailRemote Client" href="/llms.txt">
+  <link rel="preload" href="assets/fonts/manrope-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/ranges.svg?v=5" as="image" fetchpriority="high">
+  <link rel="preload" href="assets/foothills.svg" as="image" fetchpriority="high">
   <meta property="og:type" content="website">
+  <meta property="og:site_name" content="TailRemote Client">
   <meta property="og:url" content="https://tailremoteclient.com/">
   <meta property="og:title" content="TailRemote Client — Your other Mac, right here.">
   <meta property="og:description" content="Control your Mac over Tailscale or a trusted LAN. Version 1.5.2 lets you hide every viewer at once and remembers your virtual desktop’s resolution.">
@@ -22,10 +28,63 @@
   <meta name="twitter:image" content="https://tailremoteclient.com/assets/share.png">
   <meta name="twitter:image:alt" content="Two Mac displays showing Alpine field notes and a sunset above blue mountain ridges.">
   <link rel="icon" href="assets/icon.png">
-  <link rel="stylesheet" href="style.css?v=1.5.2">
+  <link rel="stylesheet" href="style.css?v=1.5.2.1">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://tailremoteclient.com/#website",
+        "name": "TailRemote Client",
+        "url": "https://tailremoteclient.com/",
+        "inLanguage": "en"
+      },
+      {
+        "@type": "WebPage",
+        "@id": "https://tailremoteclient.com/",
+        "name": "TailRemote Client — Remote desktop for Apple silicon Macs",
+        "url": "https://tailremoteclient.com/",
+        "isPartOf": {"@id": "https://tailremoteclient.com/#website"},
+        "mainEntity": {"@id": "https://tailremoteclient.com/#app"},
+        "video": {"@id": "https://tailremoteclient.com/#preview"}
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://tailremoteclient.com/#app",
+        "name": "TailRemote Client",
+        "description": "Native remote desktop viewer for a Mac running TailRemote Server. Connect over Tailscale or a trusted LAN.",
+        "url": "https://tailremoteclient.com/",
+        "image": "https://tailremoteclient.com/assets/icon.png",
+        "sameAs": "https://github.com/mriverodorta/TailRemoteClient",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "macOS 14 or later",
+        "processorRequirements": "Apple silicon (arm64)",
+        "license": "https://github.com/mriverodorta/TailRemoteClient/blob/main/LICENSE",
+        "installUrl": "https://tailremoteclient.com/#install",
+        "downloadUrl": "https://github.com/mriverodorta/TailRemoteClient/releases/latest",
+        "releaseNotes": "https://github.com/mriverodorta/TailRemoteClient/blob/main/CHANGELOG.md",
+        "isAccessibleForFree": true,
+        "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}
+      },
+      {
+        "@type": "VideoObject",
+        "@id": "https://tailremoteclient.com/#preview",
+        "name": "TailRemote Client product tour",
+        "description": "See how to connect to another Mac, use a second display and control remote shortcuts and audio.",
+        "about": {"@id": "https://tailremoteclient.com/#app"},
+        "thumbnailUrl": "https://tailremoteclient.com/video/cover.webp",
+        "contentUrl": "https://media.tailremoteclient.com/web/videos/pitch.mp4",
+        "uploadDate": "2026-12-25",
+        "duration": "PT3M36S",
+        "inLanguage": "en"
+      }
+    ]
+  }
+  </script>
   <script src="video/pitch-timing.js" defer></script>
   <script src="video/tutorials.js?v=1.5.2" defer></script>
-  <script src="app.js?v=1.5.2" defer></script>
+  <script src="app.js?v=1.5.2.1" defer></script>
 </head>
 <body>
 <svg aria-hidden="true" style="position:absolute;width:0;height:0" xmlns="http://www.w3.org/2000/svg">
@@ -59,7 +118,7 @@
   <section class="hero">
     <div class="hero-intro">
       <h1><span>Your other Mac,</span> right here.</h1>
-      <p>Connect over Tailscale or your trusted LAN.<br>Turn one screen into two.</p>
+      <p>Control a remote Mac over Tailscale or a trusted LAN.<br>Turn one screen into two.</p>
       <div class="hero-actions">
         <a class="download" href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.5.2/TailRemoteClient-1.5.2-arm64.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a>
         <a id="playback" href="https://media.tailremoteclient.com/web/videos/pitch.mp4" aria-description="AI narration and optional English captions">
@@ -79,7 +138,7 @@
         <img src="assets/sunset.webp?v=2" width="1280" height="1038" alt="" fetchpriority="high">
       </div>
       <div class="movie">
-        <video width="1280" height="720" poster="video/cover.webp" playsinline preload="none" hidden aria-label="TailRemote Client product tour"></video>
+        <video width="1280" height="720" data-poster="video/cover.webp" playsinline preload="none" hidden aria-label="TailRemote Client product tour"></video>
       </div>
       <figcaption>
         <p id="film-error" role="status"></p>
@@ -305,7 +364,14 @@
   <section class="setup" id="install">
     <div class="section split">
       <div><h2>Set up both Macs.</h2><p>Use TailRemote Client on this Mac and TailRemote Server on the Mac you want to control.</p>
-      <a class="download" href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.5.2/TailRemoteClient-1.5.2-arm64.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a></div>
+        <a class="download" href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.5.2/TailRemoteClient-1.5.2-arm64.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a>
+        <div class="agent-install" id="agent-install">
+          <h3>Install with an AI agent</h3>
+          <p>Paste this prompt into an agent that can install apps on this Mac.</p>
+          <div class="command"><code>Read https://<wbr>tailremoteclient.com/<wbr>SKILL.md and install TailRemote Client on this Mac.</code><button type="button" aria-live="polite" hidden>Copy prompt</button></div>
+          <p><a href="/SKILL.md">Review the installation skill</a></p>
+        </div>
+      </div>
       <ol>
         <li><h3>Verify the download</h3><span class="device">This Mac</span>
           <p>Save the 1.5.2 disk image and its <a href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.5.2/TailRemoteClient-1.5.2-arm64.dmg.sha256">SHA-256 file</a> in Downloads. Run this command in Terminal. Continue only if the result says <b>OK</b>.</p>
@@ -348,6 +414,7 @@
 <footer>
   <a href="#main" class="brand"><img src="assets/icon.png" width="36" height="36" alt="">TailRemote Client</a>
   <a href="https://github.com/mriverodorta/TailRemoteClient#readme">Full guide</a>
+  <a href="/llms.txt">AI guide</a>
   <a href="https://github.com/mriverodorta/TailRemoteClient/releases">Releases</a>
   <a href="https://github.com/mriverodorta/TailRemoteClient/issues">Report an issue</a>
   <a class="support" href="https://ko-fi.com/maikeldorta" rel="noreferrer">
