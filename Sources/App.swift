@@ -16,7 +16,7 @@ typealias ViewState<Value> = SwiftUI.State<Value>
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let cleanup = ViewerSessions.shared.stop()
-        guard !cleanup.isEmpty || HostWindows.shared.running || UpdateCenter.shared.pending else { return .terminateNow }
+        guard !cleanup.isEmpty || HostWindows.shared.running || UpdateCenter.shared.pending || UpdateCenter.shared.busy else { return .terminateNow }
         Task {
             await HostWindows.shared.stop()
             for task in cleanup { await task.value }
@@ -99,7 +99,7 @@ private struct WindowMenu: View {
             openWindow(id: "viewer")
         }
         if windows.enabled { Button("Stop Managing Windows") { windows.setEnabled(false) } }
-        if !windows.audioPeer.isEmpty { Button("Disable Grab Audio") { windows.allowAudio(from: "") } }
+        if windows.viewer.listening { Button("Revoke Viewer Access") { windows.authorize(.init(peer: "")) } }
         Divider()
         Button("Quit TailRemote Client") { NSApp.terminate(nil) }
     }
@@ -126,6 +126,7 @@ struct ViewerWindow: View {
     @ViewState private var availabilityRefresh = 0
     @ViewState private var removing = false
     @ViewState private var hasPairings = false
+    @ViewState private var lanStatus = ""
     @ViewState private var forgetting = false
     @ViewState private var forgetError = false
     @FocusState private var focused: Bool
@@ -319,6 +320,13 @@ struct ViewerWindow: View {
             } label: {
                 Label("Add Computer", systemImage: "plus.circle").frame(maxWidth: .infinity, alignment: .leading)
             }.buttonStyle(.plain).padding(8).keyboardShortcut("n", modifiers: [.command, .shift])
+            if let notice = session.workspaceNotice {
+                HStack(alignment: .top) {
+                    Text(notice).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Button { session.workspaceNotice = nil } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.plain).accessibilityLabel("Dismiss workspace notice")
+                }.padding(8)
+            }
             UpdateBadge()
             SettingsLink { Label("Settings", systemImage: "gearshape").frame(maxWidth: .infinity, alignment: .leading) }
                 .buttonStyle(.plain).padding(8)
@@ -343,7 +351,7 @@ struct ViewerWindow: View {
             DisplayArt().scaleEffect(0.68).frame(height: 95)
             Text(verbatim: computer.name).font(.system(size: 25, weight: .semibold)).lineLimit(1)
             VStack(spacing: 0) {
-                routeRow("Local network", "network", computer.lanAddress ?? "Detect automatically")
+                routeRow(lanStatus.isEmpty ? "Local network" : lanStatus, "network", computer.lanAddress ?? "Detect automatically")
                 if computer.tail != nil {
                     Divider().padding(.leading, 44)
                     routeRow("Tailscale", "lock.shield", computer.address)
@@ -391,6 +399,17 @@ struct ViewerWindow: View {
         }
         .frame(maxWidth: 410).padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .controlBackgroundColor))
+        .task(id: computer) {
+            lanStatus = ""
+            while !Task.isCancelled {
+                let state = await computer.availability()
+                guard !Task.isCancelled else { return }
+                let text = await computer.lanDetail(state)
+                guard !Task.isCancelled else { return }
+                lanStatus = text
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            }
+        }
         .task(id: computer) {
             hasPairings = computer.pairingDestination.flatMap {
                 try? LANPasscodes.local.records(for: $0).isEmpty == false

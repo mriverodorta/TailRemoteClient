@@ -44,6 +44,35 @@ private actor ProbeCount {
         guard !ViewerOptions.needsReview(address, store: store),
               ViewerOptions.read(address, store: store).policy == .tail else { throw ViewerError("Review failed") }
     }
+    let screenKey = ViewerOptions.key("futureScreen")
+    for consent: Any in [false, "invalid", NSNull()] {
+        let raw: [String: Any] = ["screens": ["lastLayout": "unknown", "positions": 7,
+            "restoreWindows": consent, "keepVirtual": false, "custom": 42] as [String: Any]]
+        store.set(try JSONSerialization.data(withJSONObject: raw), forKey: screenKey)
+        var value = ViewerOptions.read("futureScreen", store: store).screens
+        guard value.restoreWindows == false && value.keepVirtual == false else { throw ViewerError("Consent lost") }
+        value.preferred = "primary"
+        guard ViewerOptions.saveScreens(value, for: "futureScreen", store: store),
+              let saved = try JSONSerialization.jsonObject(with: store.data(forKey: screenKey)!) as? [String: Any],
+              let nested = saved["screens"] as? [String: Any], nested["custom"] as? Int == 42,
+              nested["lastLayout"] as? String == "unknown", nested["positions"] as? Int == 7,
+              ViewerOptions.read("futureScreen", store: store).screens == value else { throw ViewerError("Screen merge failed") }
+    }
+    var literal = CapturedKeyboard()
+    literal.mapF20 = false
+    guard literal.route(.keyDown, code: 90, flags: []) == .send([.init(code: 90, down: true, mods: 0)]),
+          literal.route(.keyUp, code: 90, flags: []) == .send([.init(code: 90, down: false, mods: 0)]),
+          Keyboard.keys[90] == "F20", !literal.hyper else { throw ViewerError("F20 remapped") }
+    var adapt = StreamQuality()
+    let busy = VideoPerformance(fps: 59, p95Gap: 22, displayedFPS: 36)
+    let clear = VideoPerformance(fps: 59, p95Gap: 18, displayedFPS: 59)
+    for _ in 0..<7 where adapt.change([busy], reduced: false) { throw ViewerError("Premature reduction") }
+    guard adapt.change([busy], reduced: false), !adapt.change([], reduced: true) else { throw ViewerError("No pressure") }
+    for _ in 0..<24 where adapt.change([clear], reduced: true) { throw ViewerError("Premature recovery") }
+    guard adapt.change([clear], reduced: true) else { throw ViewerError("No quality recovery") }
+    let markdown = GitHubRelease(version: "1.2.3", notes: "## New\n- **Display** [details](https://example.org)",
+                                 size: 1, digest: "")
+    guard markdown.summary == "New\nDisplay details" else { throw ViewerError("Release summary") }
     store.set(Data("{".utf8), forKey: ViewerOptions.defaultsKey)
     guard ViewerOptions.needsReview(store: store), !ViewerOptions.read(store: store).clipboardToRemote else {
         throw ViewerError("Unsafe global defaults")
@@ -67,6 +96,28 @@ private actor ProbeCount {
         guard board.string(forType: .string) == "second" else { throw ViewerError("Late copy won") }
     }
     guard reads == 2 else { throw ViewerError("Duplicate copy reads") }
+    let root = try Receiver(clipboard: sync)
+    let child = try Receiver(clipboard: sync, linked: true)
+    defer { root.close() }
+    for (from, to) in [(child, root), (root, child)] {
+        board.clearContents()
+        board.setString("unrelated", forType: .string)
+        from.clipboard?.expectCopy()
+        to.clipboard?.receive(Data([0x13]))
+        guard to.clipboard?.localChange == nil else { throw ViewerError("Cross-window file leak") }
+        from.clipboard?.allowDownload = false
+        from.clipboard?.expectCopy()
+        guard to.clipboard?.localChange == nil else { throw ViewerError("Disabled download leaked text") }
+        sync.allowDownload = true
+        board.clearContents()
+        board.setString("replacement", forType: .string)
+        guard to.clipboard?.localChange != nil else { throw ViewerError("Local change missed") }
+    }
+    root.clipboard?.expectCopy()
+    root.clipboard?.receive(Data([0x15]))
+    child.close()
+    await sync.waitForPendingRead()
+    guard board.string(forType: .string) == "second" else { throw ViewerError("Closing pane canceled copy") }
     for mode in 0..<4 {
         board.clearContents()
         sync.cancelCopy()
@@ -250,7 +301,7 @@ private actor ProbeCount {
         header.rootView = SettingsHeader(selection: .constant(page))
         guard height > 0, header.fittingSize.height == height else { throw ViewerError("Settings tab header size changed") }
     }
-    print("Dock movement, input barrier, SwiftUI editor and six Settings tabs passed")
+    print("Dock movement, input barrier, SwiftUI editor and \(SettingsPage.allCases.count) Settings tabs passed")
 }
 
 private func checkReleaseFeed() throws {

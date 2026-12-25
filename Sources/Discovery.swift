@@ -28,6 +28,7 @@ actor DiscoveryChecks {
     }
 
     private func pathUpdated() {
+        Task { await CompanionEndpoint.shared.invalidate() }
         if receivedInitialPath {
             invalidate()
             debounce?.cancel()

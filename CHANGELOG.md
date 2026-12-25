@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+## [1.4.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.4.0) · Multi-display recovery and access controls
+
+### Workspaces and displays
+
+- Reopen separate windows on their previous local monitors with their relative sizes, positions and full-screen states. Newly saved layouts check physical display identities and start in Single if the remote set changes.
+- Check shared screen positions before reopening extra streams. Manual arrangement remains available without a reply.
+- Pause input to an interrupted secondary display and try to reconnect that stream independently. Close the pane if the display disappears.
+- Retry workspace saves when the remote client responds late. Report unconfirmed saves and verify final window positions after moving them.
+- Recover individual workspace settings without resetting unrelated choices. Preserve disabled options and unknown settings when possible.
+
+### Playback and performance
+
+- Compare native and delivered pixels, host, decoded and displayed FPS, idle periods and bandwidth for each display. Check total throughput in the main diagnostics panel.
+- Optionally adapt secondary streams under sustained load. Use **Preserve detail** to exempt a display. Quality changes briefly reconnect the affected stream.
+- Share concurrent status requests, reuse recent companion checks and reduce repeated Accessibility queries.
+
+### Access, audio and input
+
+- Choose one approved viewer in **Settings → Access**. Grant screen positions, workspace control and Grab Audio independently.
+- Enable **Allow Grab Audio across multiple displays** separately on the remote client. It starts off. Only the primary stream carries audio. Layout changes preserve your playback preference.
+- Keep clipboard actions in order across panes of the same computer. Copying a remote file prevents another pane from pasting unrelated local text.
+- Choose Hyper or literal F20 during keyboard capture in **Settings → Input**.
+
+### Connections and updates
+
+- Distinguish reachable LAN services from saved pairings. Inspect the reason for connection fallback in diagnostics.
+- Read a short release summary, follow download progress and cancel a download. Stage a verified manual update for the next normal quit.
+
+[Compare with 1.3.0](https://github.com/mriverodorta/TailRemoteClient/compare/v1.3.0...v1.4.0)
+
 ## [1.3.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.3.0) · Virtual displays and workspaces
 
 - Choose **Combined** to see both desktops together or **Separate Windows** to put each desktop on its own local monitor.

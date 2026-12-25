@@ -19,9 +19,11 @@ struct FrameIntervals {
 // Sparse desktops can stop sending video. Require repeated independent
 // failures before suspending input on a completely quiet video channel.
 struct StreamHealth {
+    private(set) var idle = false
     private var misses = 0
     private var encoded: Int?
     mutating func check(_ host: Host?, session: String) -> Bool {
+        idle = false
         guard let host else { return false } // A status timeout cannot prove session loss.
         guard let sessions = host.sessions else { misses = 0; return false }
         guard let stream = sessions.first(where: { $0.id == session }) else {
@@ -33,6 +35,7 @@ struct StreamHealth {
         // A live encoder advancing while video packets and decoded frames
         // both stand still distinguishes a broken media path from idle.
         guard let encoded, let current = stream.framesEncoded else { return false }
+        idle = current == encoded
         return current > encoded
     }
 }
@@ -128,6 +131,7 @@ struct VideoSample {
 }
 
 struct VideoPerformance: Equatable {
+    var idle = false, resumed = false
     var sampledAt: TimeInterval = 0
     var decodeMS: Double?
     var fps: Double?
@@ -155,5 +159,21 @@ struct VideoPerformance: Equatable {
     var bandwidthLabel: String {
         let number = mbps.map { String(format: $0 < 0.1 ? "%.2f" : "%.1f", $0) } ?? "—"
         return number + " Mbps"
+    }
+}
+
+// Pressure needs motion plus a sustained presentation deficit. A quiet
+// desktop or a single large delivery gap is not evidence of overload.
+struct StreamQuality {
+    private var streak = 0
+
+    mutating func change(_ samples: [VideoPerformance], reduced: Bool) -> Bool {
+        let active = samples.filter { !$0.idle && !$0.resumed && ($0.fps ?? 0) >= 24 && $0.displayedFPS != nil }
+        let pressure = active.contains {
+            ($0.displayedFPS ?? 0) < 0.86 * ($0.fps ?? 0) && ($0.p95Gap ?? 0) < 60
+        }
+        let steady = !active.isEmpty && active.allSatisfy { ($0.displayedFPS ?? 0) >= 0.97 * ($0.fps ?? 0) }
+        streak = (reduced ? steady : pressure) ? streak + 1 : 0
+        return streak >= (reduced ? 25 : 8)
     }
 }

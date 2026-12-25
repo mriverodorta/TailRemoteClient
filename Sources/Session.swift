@@ -5,6 +5,7 @@ import WebRTC
     enum Phase: Equatable {
         case idle, connecting(String), pairing(LANPair, String), live, failed(String)
     }
+    @Published var workspaceNotice: String?
     @Published private(set) var learnedProfile: Computer?
     @Published private(set) var phase = Phase.idle
     @Published private(set) var displayKind = DisplayKind.physical
@@ -121,10 +122,17 @@ import WebRTC
                 let automatic = !skipDirect && !pairLAN && pairing == nil
                 let cached = automatic ? await profile?.pairedRoute() : nil
                 guard generation == token else { return }
+                var fallback: String?
                 var status: Host?
                 var local = cached?.0
                 if cached == nil {
-                    status = try await secure?.status()
+                    do { status = try await secure?.status() }
+                    catch {
+                        if automatic && profile?.lanAddress != nil {
+                            throw ViewerError("No verified LAN pairing. Restore Tailscale access to verify this computer, then pair on your trusted LAN.")
+                        }
+                        throw error
+                    }
                     guard generation == token else { return }
                     if status?.sameDevice == true { throw ViewerError("This is your own Mac.") }
                     if !skipDirect {
@@ -156,6 +164,10 @@ import WebRTC
                     return
                 }
                 let code = pairing?.1 ?? cached?.1 ?? local?.savedPasscode()
+                if automatic && secure != nil {
+                    if local == nil { fallback = "No verified LAN route on this network. Using Tailscale for setup." }
+                    else if code == nil { fallback = "No usable LAN pairing. Pair on your trusted network to use LAN setup." }
+                }
                 // Only dual-route computers can skip pairing and use Tailscale instead.
                 if let pair = local, !automatic || secure == nil || profile == nil || code != nil {
                     if let pairing, pairing.0 != pair {
@@ -182,6 +194,7 @@ import WebRTC
                         try await open(lan, host: host, token: token)
                         return
                     } catch is Signaling.InvalidPasscode {
+                        fallback = "The LAN passcode changed. Pair again to use LAN setup."
                         guard generation == token else { return }
                         if pairing == nil { pair.forget() }
                         if pairing != nil || secure == nil {
@@ -191,6 +204,7 @@ import WebRTC
                     } catch {
                         guard generation == token else { return }
                         if secure == nil || phase == .live || error is DuplicateSession { throw error }
+                        fallback = "LAN setup failed. Using verified Tailscale setup."
                     }
                     // This fallback handles setup failures. Live recovery starts a fresh session without replaying input.
                     guard generation == token else { return }
@@ -200,6 +214,7 @@ import WebRTC
                 }
                 guard generation == token else { return }
                 guard let secure else { throw ViewerError("This computer is no longer on the local network.") }
+                readout.routeNote = fallback
                 if let status {
                     try await open(secure, host: status, token: token)
                 } else {
@@ -208,6 +223,7 @@ import WebRTC
             } catch {
                 guard generation == token else { return }
                 let wasLive = phase == .live
+                if wasLive { playback.ownershipInterrupted() }
                 let fallBack = triedHEVC && !wasLive && !downgrade
                 if triedHEVC && error is DecodeStall { downgrade = true }
                 if fallBack { downgrade = true }
@@ -265,11 +281,16 @@ import WebRTC
             matcher = DisplayMatcher(api: api, session: answer.sessionID, original: display)
             matcher?.restoreWindows = options.screens.restoreWindows != false
             matcher?.keepVirtual = options.screens.keepVirtual != false
-            if let peer = target?.tail {
-                let session = answer.sessionID
-                matcher?.workspace = { action in
-                    await AudioLink.workspace(action, peer: peer, session: session)
-                }
+            workspaceNotice = nil
+            matcher?.workspaceResult = { [weak self] message in
+                guard let self else { return }
+                workspaceNotice = message
+                if let message, generation == token { surface?.showNotice(message) }
+            }
+            let companion = target?.tail.map { CompanionCheck(peer: $0, session: answer.sessionID) }
+            if let companion {
+                Task { _ = await companion.features() }
+                matcher?.workspace = { action in await companion.workspace(action) }
             }
             readout.activeDisplay = display
             readout.displays = host.displays
@@ -296,13 +317,24 @@ import WebRTC
             }
             readout.refreshArrangement = { [weak self] in
                 guard let self, generation == token, let peer = target?.tail else { return }
-                let positions = await AudioLink.displayOrigins(peer: peer, session: answer.sessionID)
-                guard generation == token, !Task.isCancelled else { return }
+                let expected = Set(readout.displays.map(\.id))
+                let access = await companion?.features()
+                let positions = access?.layout == true ?
+                    await AudioLink.displayOrigins(peer: peer, session: answer.sessionID) : [:]
+                guard generation == token, !Task.isCancelled, expected == Set(readout.displays.map(\.id)) else { return }
                 readout.arrangement = positions
+                readout.companionNote = access == nil ? "No companion reply. Check Tailscale and Remote Access." :
+                    access?.workspace != true ? "Window control is off on the remote Mac." :
+                    access?.accessibility != true ? "Allow Accessibility on the remote Mac." :
+                    access?.layout != true ? "Position sharing is off. Using the manual arrangement." : nil
+            }
+            readout.reconnectDisplay = { [weak self] in
+                guard let self, generation == token, let target else { return }
+                connect(target, tailscaleOnly: secureOnly, start: DisplayStart(display: readout.activeDisplay, layout: .single))
             }
             readout.createdVirtual = { [weak self] in self?.matcher?.createdVirtual == true }
             readout.extensionTarget = { [weak self] in
-                ExtensionTarget.preferred(for: self?.surface?.window)
+                ExtensionTarget.preferred(for: self?.surface?.window, saved: self?.options.screens.seats?["virtual"])
             }
             readout.extendDesktop = { [weak self] layout in
                 guard let self, generation == token, let target = readout.extensionTarget?() else { return }
@@ -365,7 +397,9 @@ import WebRTC
 
     private func offer(_ api: Signaling, display: String, hevc: Bool, token: Int) async throws -> (Receiver, Answer) {
         guard generation == token else { throw CancellationError() }
-        let clipboard = ClipboardSync(read: api.clipboardText, write: api.setClipboardText)
+        // A display stream has its own input channel but shares the host pasteboard.
+        let clipboard = linked?.owner?.receiver?.clipboard ??
+            ClipboardSync(read: api.clipboardText, write: api.setClipboardText)
         clipboard.allowUpload = options.clipboardToRemote
         clipboard.allowDownload = options.clipboardFromRemote
         let rtc = try Receiver(clipboard: clipboard, hevc: hevc, restrictMedia: secureOnly, linked: linked != nil)
@@ -388,10 +422,14 @@ import WebRTC
         return (rtc, answer)
     }
 
-    func rememberLayout(_ layout: DisplayLayout, extended: Bool) {
+    func rememberLayout(_ layout: DisplayLayout, extended: Bool, ids: [String]? = nil, seats: [String: DeskSeat]? = nil) {
         guard let target else { return }
         var value = options.screens
         value.remember(layout, extended: extended)
+        if value.lastLayout != nil {
+            value.displayIDs = ids?.sorted()
+            if let seats { value.seats = seats }
+        }
         guard value != options.screens, ViewerOptions.saveScreens(value, for: target.id) else { return }
         options.screens = value
         readout.screenSettings = value
@@ -432,7 +470,7 @@ import WebRTC
         linked = group
         // The original stream stays native during an extension, so opening
         // or closing the virtual screen never disconnects the main desktop.
-        videoLimit = owner.videoLimit ?? group.streamLimit
+        videoLimit = group.limit(for: display, initial: owner.videoLimit)
         displayKind = owner.readout.displays.first { $0.id == display }?.kind ?? .physical
         options = owner.options
         target = owner.target
@@ -440,6 +478,7 @@ import WebRTC
         clientID = owner.clientID
         let token = generation
         readout.activeDisplay = display
+        readout.routeNote = owner.readout.routeNote
         readout.isAdditional = true
         phase = .connecting("Opening display…")
         job = Task { [self] in
@@ -451,7 +490,7 @@ import WebRTC
                 try await monitor(rtc)
             } catch {
                 guard generation == token else { return }
-                group.failed("Couldn’t keep the additional display connected. Returned to one screen.")
+                group.recover(self)
             }
         }
     }
@@ -468,7 +507,10 @@ import WebRTC
         let keep = group.extensionTarget != nil && options.screens.keepVirtual != false &&
             matcher?.ownsExtension == true && !automatic && readout.layout != .single
         if !closing && !failed && !keep && choice != "virtual" { rememberLayout(.single, extended: false) }
+        if closing || keep { group.rememberDesk() }
         self.group = nil
+        readout.children = []
+        readout.totalMbps = nil
         let tasks = group.close()
         readout.layout = .single
         readout.streamCount = 1
@@ -531,7 +573,7 @@ import WebRTC
         while !Task.isCancelled {
             let now = ContinuousClock.now
             if now >= nextRouteCheck, let (api, _) = remote, api.isLAN {
-                guard await api.validNetwork() else { throw SessionLoss() }
+                if linked == nil { guard await api.validNetwork() else { throw SessionLoss() } }
                 try Task.checkCancellation()
                 nextRouteCheck = now + .seconds(4)
             }
@@ -557,6 +599,7 @@ import WebRTC
                 }
                 if dimensions != size {
                     dimensions = size
+                    readout.raster = size
                     linked?.resize(self)
                     group?.arrange()
                     previous = nil
@@ -587,7 +630,7 @@ import WebRTC
                         }
                         readout.refreshHost = { [weak self] in
                             guard let receiver = self?.receiver else { return }
-                            let status = try? await api.status(timeout: 2)
+                            let status = try? await api.liveStatus()
                             guard let self, generation == token, self.receiver === receiver else { return }
                             if let status { refreshDisplays(status) }
                             readout.serverFPS = status?.sessions?.first { $0.id == id }?.fps
@@ -595,7 +638,9 @@ import WebRTC
                         if let linked {
                             linked.ready(self)
                         } else {
-                            playback.start(target, api: api, session: id, receiver: rtc)
+                            let restoring = displayStart.map { $0.layout != .single } ??
+                                (options.screens.lastExtended == true && matcher != nil && options.screens.resume(for: readout.displays) != nil)
+                            playback.start(target, api: api, session: id, receiver: rtc, deferProbe: restoring)
                             playback.notice = { [weak self] text in self?.surface?.showNotice(text) }
                             if let start = displayStart {
                                 displayStart = nil
@@ -617,6 +662,7 @@ import WebRTC
                                     readout.extendDesktop?(layout)
                                 }
                             }
+                            if restoring && group == nil { playback.setMultiple(false) }
                         }
                     }
                 }
@@ -658,7 +704,7 @@ import WebRTC
                     }
                     if now - lastFrame > .seconds(3), !receiving,
                        now >= nextHealth, let (api, id) = remote {
-                        let status = try? await api.status(timeout: 2)
+                        let status = try? await api.liveStatus()
                         try Task.checkCancellation()
                         nextHealth = now + .seconds(3)
                         if let status { refreshDisplays(status) }
@@ -676,7 +722,12 @@ import WebRTC
                     }
                     rtc.renderMeter.configure(mode: options.mode, jitter: sample?.jitter ?? 0)
                     var performance = sample?.performance(since: previous) ?? VideoPerformance()
-                    if let group, readout.layout == .combined { performance.mbps = group.bandwidth(primary: performance.mbps) }
+                    performance.idle = health.idle && !receiving && !readout.stalled
+                    performance.resumed = readout.value.idle && !performance.idle
+                    if let group {
+                        readout.totalMbps = group.bandwidth(primary: performance.mbps)
+                        group.evaluateQuality()
+                    }
                     readout.record(performance)
                     previous = sample
                     nextSample = now + .seconds(1)

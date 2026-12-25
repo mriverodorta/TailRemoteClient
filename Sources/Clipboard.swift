@@ -3,7 +3,7 @@ import WebRTC
 
 // One instance per connection. Only an explicit remote copy authorizes an
 // incoming clipboard update. Never poll the viewing Mac's pasteboard.
-@MainActor final class ClipboardSync: NSObject, RTCDataChannelDelegate {
+@MainActor final class ClipboardSync {
     static let limit = 2 * 1024 * 1024
     private let board: NSPasteboard
     private let read: () async throws -> String
@@ -74,14 +74,6 @@ import WebRTC
         remoteChange = change
     }
 
-    nonisolated func dataChannelDidChangeState(_ dataChannel: RTCDataChannel) {}
-
-    nonisolated func dataChannel(_ dataChannel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
-        guard buffer.isBinary, let type = buffer.data.first, [0x12, 0x13, 0x15].contains(type) else { return }
-        let data = buffer.data
-        Task { @MainActor [weak self] in self?.receive(data) }
-    }
-
     func receive(_ data: Data) {
         guard allowDownload, let pendingCopy, ContinuousClock.now < pendingCopy.deadline,
               board.changeCount == pendingCopy.count else { return }
@@ -132,5 +124,20 @@ import WebRTC
             return
         }
         remoteChange = board.changeCount
+    }
+}
+
+// Each receiver owns its delegate. A queued reply from a closed receiver
+// cannot complete a subsequent copy in another window.
+@MainActor final class ClipboardChannel: NSObject, RTCDataChannelDelegate {
+    weak var sync: ClipboardSync?
+    init(_ sync: ClipboardSync?) { self.sync = sync }
+
+    nonisolated func dataChannelDidChangeState(_ dataChannel: RTCDataChannel) {}
+
+    nonisolated func dataChannel(_ dataChannel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
+        guard buffer.isBinary, let type = buffer.data.first, [0x12, 0x13, 0x15].contains(type) else { return }
+        let data = buffer.data
+        Task { @MainActor [weak self] in self?.sync?.receive(data) }
     }
 }

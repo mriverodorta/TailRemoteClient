@@ -7,6 +7,9 @@ import SwiftUI
     @Published private(set) var staged: ReleaseImage?
     @Published private(set) var busy = false
     @Published private(set) var message = ""
+    @Published private(set) var progress: Double?
+    private var operation: Task<Void, Never>?
+    private var token = UUID()
     private var panel: NSPanel?
     private var timer: Task<Void, Never>?
     private var reopen = false
@@ -40,10 +43,12 @@ import SwiftUI
         guard !busy, !pending else { return }
         busy = true
         message = "Checking GitHub…"
-        Task {
-            defer { busy = false }
+        operation = Task {
+            defer { busy = false; operation = nil }
             do {
-                offer = try await GitHubRelease.check()
+                let result = try await GitHubRelease.check()
+                try Task.checkCancellation()
+                offer = result
                 defaults.set(Date().timeIntervalSince1970, forKey: lastCheck)
                 defaults.set(GitHubRelease.installed, forKey: checkedVersion)
                 message = offer == nil ? "You have the latest version." : ""
@@ -79,33 +84,69 @@ import SwiftUI
         self.panel = nil
     }
 
+    func cancelTransfer() {
+        guard busy else { return }
+        token = UUID()
+        operation?.cancel()
+        progress = nil
+        message = "Canceling…"
+    }
+
+    func manual(_ source: URL) {
+        guard !busy, !pending else { present(); return }
+        offer = nil
+        present()
+        prepare(now: false, source: source)
+    }
+
     func cancelInstall() {
         staged = nil
         message = ""
     }
 
     func choose(now: Bool) {
-        guard !busy, let offer else { return }
+        guard !busy, pending || offer != nil else { return }
         if now && ViewerSessions.shared.inUse {
             message = "Disconnect active sessions before restarting, or install on restart."
             return
         }
         if pending { restart(); return }
+        prepare(now: now, source: nil)
+    }
+
+    private func prepare(now: Bool, source: URL?) {
+        let id = UUID()
+        token = id
         busy = true
-        message = "Downloading and verifying the signed update…"
-        Task {
+        progress = source == nil ? 0 : nil
+        message = source == nil ? "Downloading the signed update…" : "Verifying the signed app…"
+        operation = Task { [self] in
+            defer { busy = false; operation = nil; progress = nil }
             do {
-                let bytes = try await offer.download()
-                let update = try await Task.detached(priority: .utility) {
-                    try ReleaseImage.prepare(bytes, for: offer)
-                }.value
+                let update: ReleaseImage
+                if let source {
+                    update = try await Task.detached(priority: .utility) { try ReleaseImage.manual(source) }.value
+                } else if let offer {
+                    let bytes = try await offer.download { [weak self] fraction in
+                        Task { @MainActor in
+                            guard let self, self.token == id, let prior = self.progress else { return }
+                            self.progress = max(prior, fraction)
+                        }
+                    }
+                    try Task.checkCancellation()
+                    progress = nil
+                    message = "Verifying the signed update…"
+                    update = try await Task.detached(priority: .utility) {
+                        try ReleaseImage.prepare(bytes, for: offer)
+                    }.value
+                } else { return }
+                try Task.checkCancellation()
+                guard token == id else { return }
                 staged = update
-                busy = false
                 message = ""
                 if now { restart() }
             } catch {
-                busy = false
-                // A withdrawn release must not trap the user in a download retry loop.
+                if Task.isCancelled { message = "Update canceled."; return }
                 self.offer = nil
                 message = error.localizedDescription
             }
@@ -131,6 +172,8 @@ import SwiftUI
 
     // Called only on normal termination, after sessions and remote helpers have stopped.
     func finish() async {
+        operation?.cancel()
+        await operation?.value
         guard let update = staged else { return }
         do {
             try await Task.detached { try update.install() }.value
@@ -189,7 +232,7 @@ private struct UpdateDialog: View {
             if let release = center.offer {
                 if !release.notes.isEmpty {
                     ScrollView {
-                        Text(verbatim: release.notes).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(verbatim: release.summary).frame(maxWidth: .infinity, alignment: .leading)
                             .textSelection(.enabled).lineSpacing(3)
                     }.frame(height: 116).padding(12)
                         .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
@@ -205,6 +248,11 @@ private struct UpdateDialog: View {
                      : "Install Now quits and reopens TailRemote Client. Install on Restart waits until you quit the app.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if center.offer == nil, let staged = center.staged {
+                Text("Signed build \(staged.version) is ready. Quit and reopen now, or close this panel to install on your next normal quit.")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let progress = center.progress { ProgressView(value: progress) }
             if !center.message.isEmpty {
                 HStack {
                     if center.busy { ProgressView().controlSize(.small) }
@@ -215,7 +263,9 @@ private struct UpdateDialog: View {
                 Button(center.pending || center.offer == nil ? "Close" : "Later") { center.dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Spacer()
-                if center.offer != nil {
+                if center.busy {
+                    Button("Cancel") { center.cancelTransfer() }
+                } else if center.offer != nil || center.pending {
                     if center.pending {
                         Button("Cancel Update") { center.cancelInstall() }
                     } else {
@@ -226,7 +276,7 @@ private struct UpdateDialog: View {
                 } else if !center.busy {
                     Button("Check Again") { center.check() }
                 }
-            }.disabled(center.busy).controlSize(.large)
+            }.controlSize(.large)
         }.padding(24).frame(width: 494)
     }
 }

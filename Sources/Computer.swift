@@ -130,6 +130,20 @@ struct Computer: Codable, Identifiable, Equatable {
 
     // Availability describes responding services, not pairing or authentication.
     // No passcode lookup, login, or WebRTC offer runs in the background.
+    func lanDetail(_ state: ComputerAvailability) async -> String {
+        switch state {
+        case .offline, .tail: return "LAN unavailable"
+        case .unverified: return "LAN responding · Pairing needed"
+        case .checking: return "Checking LAN…"
+        case .lan, .both:
+            guard let address = localListener(), let pair = await LANPair.resolve(address, tail: tail),
+                  pair.networkID != nil else { return "LAN responding · Check trusted network" }
+            if !LANPasscodes.local.hasRecord(pair) { return "LAN responding · Pairing needed" }
+            if tail != nil && fingerprint == nil { return "LAN responding · Needs Tailscale verification" }
+            return "LAN responding · Pairing saved"
+        }
+    }
+
     func availability() async -> ComputerAvailability {
         await availability(networks: LocalSubnet.current,
                            status: { await DiscoveryChecks.shared.status($0) },

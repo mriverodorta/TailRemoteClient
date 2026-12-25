@@ -169,6 +169,8 @@ figcaption p { margin:19px auto 4px; font-size:16px; color:white }
 figcaption small { color:#b0c2e8; font-size:13px }
 .section { width:min(87%,1050px); margin:auto; padding:clamp(65px,8vw,110px) 0 }
 .split,.pair { display:grid; grid-template-columns:1fr 1fr; align-items:start; gap:8% }
+#whats-new { padding-bottom:0 }
+#whats-new > div:first-child p { margin-top:16px }
 .features h2 { max-width:21ch }
 .features .split { grid-template-columns:1.55fr 1fr; margin-top:48px }
 details { border-bottom:1px solid var(--rule); scroll-margin-top:30px }

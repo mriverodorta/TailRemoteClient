@@ -1,4 +1,5 @@
 import Foundation
+import ApplicationServices
 import CryptoKit
 import Darwin
 import CoreAudio
@@ -16,6 +17,9 @@ struct AudioLease: Codable, Equatable {
     let probe: Bool
     let timestamp: TimeInterval
     // Older peers interpret a layout query as a harmless capability probe.
+    var inspect: Bool?
+    var features: CompanionFeatures?
+    var groupAudio: Bool?
     var layout: Bool?
     var drag: Bool?
     var workspace: WorkspaceAction?
@@ -30,9 +34,9 @@ struct AudioLease: Codable, Equatable {
     }
 
     func mayShareLayout(with peer: String, store: UserDefaults = .standard) -> Bool {
-        layout == true && probe && grab && origins == nil && !peer.isEmpty &&
-            store.string(forKey: "allowedAudioViewer") == peer &&
-            store.string(forKey: "allowedLayoutViewer") == peer
+        let access = CompanionPermissions(store: store)
+        return layout == true && probe && grab && groupAudio == nil && origins == nil &&
+            !peer.isEmpty && access.peer == peer && access.layout
     }
 
     static func localOrigins(for host: Host) -> [String: CGPoint] {
@@ -58,8 +62,22 @@ struct AudioLease: Codable, Equatable {
         Data(SHA256.hash(data: Data(("audio-v1|" + id).utf8))).base64EncodedString()
     }
 
+    // Canonical, length-delimited membership. Older clients cannot match a
+    // group digest against the hash of a single server-issued session.
+    static func membership(_ ids: [String]) -> String? {
+        guard ids.count > 1, Set(ids).count == ids.count, !ids.contains("") else { return nil }
+        return "audio-group-v1|" + ids.sorted().map { "\($0.utf8.count):\($0)" }.joined()
+    }
+
+    func matchesAudio(_ host: Host) -> Bool {
+        guard groupAudio == true else { return matches(host) }
+        guard host.sameDevice == true, let ids = host.sessions?.map(\.id),
+              let id = Self.membership(ids) else { return false }
+        return Self.tag(id) == session
+    }
+
     func matches(_ host: Host) -> Bool {
-        guard host.sameDevice == true, let sessions = host.sessions, sessions.count == 1 else { return false }
+        guard groupAudio == nil, host.sameDevice == true, let sessions = host.sessions, sessions.count == 1 else { return false }
         return Self.tag(sessions[0].id) == session
     }
 }
@@ -129,8 +147,7 @@ final class AudioLink: @unchecked Sendable {
     }
 
     static func make(peer endpoint: Endpoint, listening: Bool) async throws -> AudioLink {
-        guard let text = LocalCommand.output("/Applications/TailRemote.app/Contents/MacOS/TailRemote", ["url"]),
-              let own = try? Endpoint(text) else { throw ViewerError("Check the local TailRemote address.") }
+        let own = try await CompanionEndpoint.shared.resolve()
         let ip = try tailIP(own), destination = try tailIP(endpoint)
         guard ip.s_addr != destination.s_addr, var index = interface(ip), index != 0 else {
             throw ViewerError("Cannot find the Tailscale network interface.")
@@ -163,6 +180,22 @@ final class AudioLink: @unchecked Sendable {
                 data.withUnsafeBytes { sendto(fd, $0.baseAddress, $0.count, 0, target, socklen_t(MemoryLayout<sockaddr_in>.size)) }
             }
         }
+    }
+
+    static func inspect(peer: Endpoint, session: String) async -> CompanionFeatures? {
+        guard let link = try? await make(peer: peer, listening: false) else { return nil }
+        var request = AudioLease(sessionID: session, grab: true, probe: true)
+        request.inspect = true
+        for retry in 0..<8 {
+            if retry % 4 == 0 { link.send(request) }
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return nil }
+            guard let (reply, port) = link.receive(), port == Self.port, reply.request == request.request,
+                  reply.session == request.session, reply.probe, reply.grab else { continue }
+            // Legacy viewers echo an ordinary probe and check the actual
+            // permissions separately for layout and workspace operations.
+            return reply.features ?? CompanionFeatures(layout: true, workspace: true, accessibility: true, modern: false)
+        }
+        return nil
     }
 
     static func displayOrigins(peer: Endpoint, session: String) async -> [String: CGPoint] {
@@ -238,20 +271,22 @@ final class AudioLink: @unchecked Sendable {
         await confirm(.dragRequest(sessions))
     }
 
-    func claim(_ session: String, probe: Bool = false, grab: Bool = true) async -> Bool {
-        let request = AudioLease(sessionID: session, grab: grab, probe: probe)
+    func claim(_ session: String, probe: Bool = false, grab: Bool = true, group: Bool = false) async -> Bool {
+        var request = AudioLease(sessionID: session, grab: grab, probe: probe)
+        if group { request.groupAudio = true }
         return await confirm(request)
     }
 
     func confirm(_ request: AudioLease) async -> Bool {
-        for n in 0..<24 {
+        let attempts = request.workspace == .save ? 42 : 24
+        for n in 0..<attempts {
             if Task.isCancelled { return false }
             if n % 8 == 0 { send(request) }
             do { try await Task.sleep(for: .milliseconds(80)) } catch { return false }
             if let (reply, port) = receive(), port == Self.port, reply.request == request.request,
                reply.session == request.session, reply.grab == request.grab, reply.probe == request.probe,
                reply.drag == request.drag, reply.layout == request.layout,
-               reply.workspace == request.workspace { return true }
+               reply.groupAudio == request.groupAudio, reply.workspace == request.workspace { return true }
         }
         return false
     }
@@ -403,9 +438,20 @@ final class AudioRecovery {
                 guard !Task.isCancelled else { return }
                 for await (request, port) in link.packets() {
                     guard !Task.isCancelled else { return }
+                    if request.inspect == true {
+                        let service = HostWindows.shared
+                        guard request.probe, request.grab, request.features == nil,
+                              let host = await Signaling.discoveryStatus(link.own), request.matches(host),
+                              !Task.isCancelled, service.viewer.peer == peer.url.absoluteString else { continue }
+                        var response = request
+                        response.features = CompanionFeatures(layout: service.viewer.layout,
+                            workspace: service.enabled && service.viewer.windows, accessibility: AXIsProcessTrusted())
+                        link.send(response, port: port)
+                        continue
+                    }
                     if let action = request.workspace {
                         let service = HostWindows.shared
-                        guard service.enabled, service.audioPeer == peer.url.absoluteString else { continue }
+                        guard service.permitsWindows(peer.url.absoluteString) else { continue }
                         switch workspaces.action(for: request) {
                         case .ignore: continue
                         case .acknowledge: break
@@ -420,19 +466,18 @@ final class AudioRecovery {
                         continue
                     }
                     if request.drag == true {
-                        let defaults = UserDefaults.standard
-                        guard defaults.bool(forKey: "manageHostWindows"),
-                              defaults.string(forKey: "allowedAudioViewer") == peer.url.absoluteString,
+                        let service = HostWindows.shared
+                        guard service.permitsWindows(peer.url.absoluteString),
                               let host = await Signaling.discoveryStatus(link.own),
-                              !Task.isCancelled, defaults.bool(forKey: "manageHostWindows"),
+                              !Task.isCancelled, service.permitsWindows(peer.url.absoluteString),
                               request.matchesDrag(host), dragHost.enable(session: request.session) else { continue }
                         link.send(request, port: port)
                         continue
                     }
                     if request.layout == true {
                         // Layout queries cannot start, renew or end an audio lease.
-                        guard let peer = UserDefaults.standard.string(forKey: "allowedAudioViewer"),
-                              request.mayShareLayout(with: peer),
+                        let peer = peer.url.absoluteString
+                        guard request.mayShareLayout(with: peer),
                               let host = await Signaling.discoveryStatus(link.own), request.matches(host),
                               !Task.isCancelled, request.mayShareLayout(with: peer) else { continue }
                         var reply = request
@@ -440,6 +485,9 @@ final class AudioRecovery {
                         link.send(reply, port: port)
                         continue
                     }
+                    let access = HostWindows.shared.viewer
+                    guard access.peer == peer.url.absoluteString, access.audio,
+                          request.groupAudio == nil || (request.groupAudio == true && access.group) else { continue }
                     switch requests.action(for: request) {
                     case .ignore: continue
                     case .acknowledge:
@@ -455,8 +503,11 @@ final class AudioRecovery {
                         link.send(request, port: port)
                         continue
                     }
-                    guard let host = await Signaling.discoveryStatus(link.own), request.matches(host),
-                          !Task.isCancelled else { continue }
+                    guard let host = await Signaling.discoveryStatus(link.own), !Task.isCancelled else { continue }
+                    guard request.matchesAudio(host) else {
+                        if !request.probe && active == request.session { release() }
+                        continue
+                    }
                     if request.probe {
                         if output.supported { requests.confirm(); link.send(request, port: port) }
                         continue

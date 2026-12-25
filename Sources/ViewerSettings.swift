@@ -50,7 +50,7 @@ private struct ClipboardOptions: View {
 
 enum SettingsPage: String, CaseIterable {
     case general = "General", connections = "Connections", display = "Display"
-    case input = "Input", audio = "Audio", privacy = "Privacy"
+    case access = "Access", input = "Input", audio = "Audio", privacy = "Privacy"
 
     var symbol: String {
         switch self {
@@ -58,6 +58,7 @@ enum SettingsPage: String, CaseIterable {
         case .connections: "network"
         case .display: "display"
         case .input: "keyboard"
+        case .access: "person.badge.key"
         case .audio: "headphones"
         case .privacy: "hand.raised"
         }
@@ -117,35 +118,33 @@ struct ViewerSettings: View {
     @ObservedObject var windows: HostWindows
     @ViewState private var options = ViewerOptions.read()
     @ViewState private var repair = ViewerOptions.needsReview()
+    @AppStorage("literalF20") private var literalF20 = false
     @AppStorage("showViewerMenu") private var menu = false
     @AppStorage("computers") private var saved = Data()
     @AppStorage(LibraryOrder.key) private var order = Data()
     @AppStorage("captureShortcut") private var capture = ShortcutChoice.grabG.rawValue
     @AppStorage("fullShortcut") private var full = ShortcutChoice.fullF.rawValue
     @AppStorage("settingsPage") private var page = SettingsPage.general
-    @AppStorage("allowedLayoutViewer") private var layoutViewer = ""
+    private func permission(_ key: WritableKeyPath<CompanionPermissions, Bool>) -> Binding<Bool> {
+        Binding(get: { windows.viewer[keyPath: key] }, set: { value in
+            var next = windows.viewer
+            next[keyPath: key] = value
+            if !next.audio { next.group = false }
+            windows.authorize(next)
+        })
+    }
     @ViewState private var audioPeers = [FoundComputer]()
     @ViewState private var networks = false
     @ObservedObject private var updates = UpdateCenter.shared
     @AppStorage(UpdateCenter.automaticKey) private var automaticUpdates = true
-    @ViewState private var installing = false
-    @ViewState private var updateMessage = ""
 
     private func installUpdate() {
         let picker = NSOpenPanel()
         picker.allowedContentTypes = [.applicationBundle]
-        picker.prompt = "Verify and Install"
+        picker.prompt = "Verify and Stage"
         picker.message = "Choose a newer TailRemote Client signed with the same identity. Changes take effect after relaunch."
         guard picker.runModal() == .OK, let url = picker.url else { return }
-        installing = true
-        updateMessage = "Verifying the signed app…"
-        Task {
-            do {
-                try await Task.detached { try ViewerUpdate.install(url) }.value
-                updateMessage = "Installed. Quit and reopen TailRemote Client to use the new build."
-            } catch { updateMessage = error.localizedDescription }
-            installing = false
-        }
+        updates.manual(url)
     }
 
     var body: some View {
@@ -168,7 +167,7 @@ struct ViewerSettings: View {
             .scrollContentBackground(.hidden)
             .transaction { $0.animation = nil }
         }
-        .frame(width: 550, height: 518)
+        .frame(width: 646, height: 560)
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         .navigationTitle("Settings")
         .onChange(of: options) { _, value in value.save() }
@@ -198,11 +197,10 @@ struct ViewerSettings: View {
                 HStack {
                     Button(updates.available ? "View Update…" : "Check for Updates…") {
                         updates.present(manual: !updates.available)
-                    }.disabled(installing)
+                    }
                     Button("Install Signed Update…", action: installUpdate)
-                        .disabled(installing || updates.busy || updates.pending)
+                        .disabled(updates.busy || updates.pending)
                 }
-                if !updateMessage.isEmpty { Text(updateMessage).foregroundStyle(.secondary) }
             }
             Text("These defaults apply to new sessions. Saved computers can override them in Computer Settings.")
                 .foregroundStyle(.secondary)
@@ -211,16 +209,35 @@ struct ViewerSettings: View {
             Button("Manage Trusted Networks…") { networks = true }
         case .display:
             Section("Video") { VideoOptions(options: $options) }
-            Section("Display arrangement") {
-                Toggle("Share screen positions with the approved viewer", isOn: Binding(get: {
-                    !windows.audioPeer.isEmpty && layoutViewer == windows.audioPeer
-                }, set: { layoutViewer = $0 ? windows.audioPeer : "" })).disabled(windows.audioPeer.isEmpty)
-                Text("Uses the viewer selected in Audio. Shares monitor coordinates only during a session over Tailscale.")
-                    .foregroundStyle(.secondary)
+        case .access:
+            Section("Remote Access on this Mac") {
+                Picker("Approved viewer", selection: Binding(get: { windows.viewer.peer }, set: { windows.authorize(.init(peer: $0)) })) {
+                    Text("Nobody").tag("")
+                    if !windows.viewer.peer.isEmpty && !audioPeers.contains(where: { $0.id == windows.viewer.peer }) {
+                        Text((try? Endpoint(windows.viewer.peer))?.url.host ?? "Saved viewer").tag(windows.viewer.peer)
+                    }
+                    ForEach(audioPeers) { peer in
+                        Text(verbatim: peer.name + " · " + (peer.tail?.url.host ?? "")).tag(peer.id)
+                    }
+                }
+                .task {
+                    let peers = await NetworkPeers.read()
+                    guard !Task.isCancelled else { return }
+                    audioPeers = peers.merged(with: []).filter { $0.tail != nil }
+                }
+                if !windows.viewer.peer.isEmpty {
+                    Toggle("Share screen positions", isOn: permission(\.layout))
+                    Toggle("Allow workspace restore and cross-display dragging", isOn: permission(\.windows))
+                    Toggle("Allow Grab Audio", isOn: permission(\.audio))
+                    if windows.viewer.audio {
+                        Toggle("Allow Grab Audio across multiple displays", isOn: permission(\.group))
+                    }
+                    Text("Requires Tailscale and an active session. Grab Audio temporarily silences this Mac. Changing permissions ends any current handoff.").foregroundStyle(.secondary)
+                }
             }
             Section("Window Management") {
                 Toggle("Move windows on this Mac", isOn: Binding(get: { windows.enabled }, set: { windows.setEnabled($0) }))
-                Text("When another Mac uses a virtual display here, move windows to it. Restore their positions when the session returns to the original display. With multiple streams, the approved viewer in Audio can drag windows between screens.")
+                Text("When another Mac uses a virtual display here, move windows to it. Restore their positions when the session returns to the original display. Workspace restore and dragging also require this setting and Accessibility access.")
                     .foregroundStyle(.secondary)
                 if windows.enabled {
                     Label(windows.status, systemImage: windows.trusted ? "checkmark.circle" : "lock")
@@ -237,6 +254,10 @@ struct ViewerSettings: View {
                 Picker("Toggle full screen", selection: $full) {
                     ForEach(ShortcutChoice.fullChoices, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
                 }
+                Picker("F20 during capture", selection: $literalF20) {
+                    Text("Hyper (⌃⌥⇧⌘)").tag(false)
+                    Text("Send F20").tag(true)
+                }.help("Applies when you next start keyboard capture.")
                 Text("Switch displays with ⌃⌘1–9. Use ⌃⌘0 for Automatic.").foregroundStyle(.secondary)
                 Toggle("Resume capture on pointer entry", isOn: $options.resumeCapture)
                 Text("Capture always starts manually. When capture is active, release it before using the full-screen shortcut.")
@@ -248,24 +269,7 @@ struct ViewerSettings: View {
                 Text("Server-only connections support normal audio playback. Grab Audio requires the client on the remote Mac.")
                     .foregroundStyle(.secondary)
             }
-            Section("On this Mac") {
-                Picker("Allow Grab Audio from", selection: Binding(get: { windows.audioPeer }, set: { windows.allowAudio(from: $0) })) {
-                    Text("Nobody").tag("")
-                    if !windows.audioPeer.isEmpty && !audioPeers.contains(where: { $0.id == windows.audioPeer }) {
-                        Text((try? Endpoint(windows.audioPeer))?.url.host ?? "Saved viewer").tag(windows.audioPeer)
-                    }
-                    ForEach(audioPeers) { peer in
-                        Text(verbatim: peer.name + " · " + (peer.tail?.url.host ?? "")).tag(peer.id)
-                    }
-                }
-                .task {
-                    let peers = await NetworkPeers.read()
-                    guard !Task.isCancelled else { return }
-                    audioPeers = peers.merged(with: []).filter { $0.tail != nil }
-                }
-                Text("During a session, this viewer can silence this Mac’s speakers. Releasing audio or disconnecting restores their previous mute setting.")
-                    .foregroundStyle(.secondary)
-            }
+            Text("To approve a viewer on this Mac, open Access.").foregroundStyle(.secondary)
         case .privacy:
             Section("Clipboard") { ClipboardOptions(options: $options) }
             Button("Manage Trusted Networks…") { networks = true }

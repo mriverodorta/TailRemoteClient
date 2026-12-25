@@ -86,6 +86,8 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
     let meter = FrameMeter()
     let renderMeter = RenderMeter()
     let clipboard: ClipboardSync?
+    private let clipboardChannel: ClipboardChannel
+    let linked: Bool
     private let input: RTCDataChannel
     private let mouse: RTCDataChannel?
     private var closed = false
@@ -115,7 +117,9 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
         mouse = pc.dataChannel(forLabel: "mouse", configuration: motion)
         input = reliable
         self.clipboard = clipboard
-        reliable.delegate = clipboard
+        self.linked = linked
+        clipboardChannel = ClipboardChannel(clipboard)
+        reliable.delegate = clipboardChannel
         peer = pc
         track = remote
         track.add(meter)
@@ -290,7 +294,8 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
         receivingAudio = false
         closed = true
         input.delegate = nil
-        clipboard?.cancelCopy()
+        clipboardChannel.sync = nil
+        if !linked { clipboard?.cancelCopy() }
         track.remove(meter)
         mouse?.close()
         input.close()

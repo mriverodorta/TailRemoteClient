@@ -1,5 +1,42 @@
 import SwiftUI
 
+struct DeskSeat: Codable, Equatable {
+    let monitor: String
+    let relative: CGRect
+    let fullScreen: Bool
+
+    @MainActor static func identifier(_ screen: NSScreen) -> String? {
+        guard let number = screen.deviceDescription[.init("NSScreenNumber")] as? NSNumber,
+              let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String
+    }
+
+    @MainActor var screen: NSScreen? {
+        let matches = NSScreen.screens.filter { Self.identifier($0) == monitor }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    @MainActor static func capture(_ window: NSWindow?) -> Self? {
+        guard let window, let screen = window.screen, let monitor = identifier(screen) else { return nil }
+        let area = screen.visibleFrame, frame = window.frame
+        guard area.width > 0, area.height > 0 else { return nil }
+        return Self(monitor: monitor, relative: CGRect(x: (frame.minX - area.minX) / area.width,
+            y: (frame.minY - area.minY) / area.height, width: frame.width / area.width,
+            height: frame.height / area.height), fullScreen: window is DisplayWindow)
+    }
+
+    func frame(in area: CGRect, minimum: CGSize) -> CGRect? {
+        guard area.width >= minimum.width, area.height >= minimum.height,
+              [relative.minX, relative.minY, relative.width, relative.height].allSatisfy(\.isFinite),
+              relative.width > 0, relative.height > 0 else { return nil }
+        let w = min(area.width, max(minimum.width, relative.width * area.width))
+        let h = min(area.height, max(minimum.height, relative.height * area.height))
+        return CGRect(x: min(area.maxX - w, max(area.minX, area.minX + relative.minX * area.width)),
+                      y: min(area.maxY - h, max(area.minY, area.minY + relative.minY * area.height)),
+                      width: w, height: h)
+    }
+}
+
 struct DisplaySettings: Codable, Equatable {
     var preferred: String?
     var nativeStreams: Bool?
@@ -10,16 +47,28 @@ struct DisplaySettings: Codable, Equatable {
     var restoreWindows: Bool?
     var lastLayout: DisplayLayout?
     var lastExtended: Bool?
+    var displayIDs: [String]?
+    var seats: [String: DeskSeat]?
+    var adaptive: Bool?
+    var detailDisplay: String?
 
     mutating func remember(_ layout: DisplayLayout, extended: Bool) {
         lastLayout = rememberLayout != false && layout != .single ? layout : nil
         lastExtended = lastLayout != nil && extended ? true : nil
+        if lastLayout == nil { displayIDs = nil; seats = nil }
     }
 
     func resume(for rows: [Host.Display]) -> DisplayLayout? {
         guard rememberLayout != false, let lastLayout, lastLayout != .single else { return nil }
         let count = rows.filter { $0.kind == .physical }.count
         guard lastExtended == true ? count == 1 : count > 1 else { return nil }
+        // An older profile has no inventory. Do not expand a legacy pair
+        // to three or more desktops without an explicit layout selection.
+        if displayIDs == nil && count > 2 { return nil }
+        if let displayIDs {
+            let present = rows.filter { $0.kind == .physical }.map(\.id).sorted()
+            guard displayIDs.sorted() == present, Set(present).count == present.count else { return nil }
+        }
         return lastLayout
     }
 }
@@ -291,6 +340,12 @@ struct DisplaySelector: View {
                     Button(editing ? "Done" : "Arrange") { editing.toggle() }
                 }
             }
+            if readout.switching, let reconnect = readout.reconnectDisplay {
+                Button("Reconnect to verify display") { dismiss(); reconnect() }
+            }
+            if let note = readout.companionNote {
+                Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             if readout.selectLayout != nil && (extending || readout.layout != .single || rows.filter({ $0.kind == .physical }).count > 1) {
                 if extending && !readout.preparing { extensionInfo }
                 HStack(spacing: 4) {
@@ -323,6 +378,28 @@ struct DisplaySelector: View {
                         }))
                         .disabled(readout.preparing)
                         .help("Reduce stream resolution on large displays to target 60 FPS. Remote desktops keep their size.")
+                    if readout.screenSettings.nativeStreams != true {
+                        Toggle("Adapt secondary streams under sustained load", isOn: Binding(
+                            get: { readout.screenSettings.adaptive == true },
+                            set: { enabled in
+                                var next = readout.screenSettings
+                                next.adaptive = enabled
+                                save(next)
+                            }))
+                            .help("Briefly reconnect a secondary display to reduce or restore video detail. Off by default.")
+                        if readout.screenSettings.adaptive == true {
+                            Picker("Preserve detail", selection: Binding(get: { readout.screenSettings.detailDisplay ?? "" },
+                                set: { id in
+                                    var next = readout.screenSettings
+                                    next.detailDisplay = id.isEmpty ? nil : id
+                                    save(next)
+                                })) {
+                                Text("Main stream").tag("")
+                                ForEach(rows, id: \.id) { row in Text(row.title).tag(row.id) }
+                                if !rows.contains(where: { $0.id == "virtual" }) { Text("Virtual display").tag("virtual") }
+                            }
+                        }
+                    }
                 }
                 Text(layoutHint).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

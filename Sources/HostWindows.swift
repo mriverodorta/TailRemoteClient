@@ -8,7 +8,7 @@ import ServiceManagement
     @Published private(set) var status = "Off"
     @Published private(set) var trusted = AXIsProcessTrusted()
     @Published var loginError: String?
-    @Published private(set) var audioPeer = UserDefaults.standard.string(forKey: "allowedAudioViewer") ?? ""
+    @Published private(set) var viewer = CompanionPermissions()
     private let speakers = SpeakerHost()
     private let placement = WindowPlacement()
     private var workspaceSession: String?
@@ -18,23 +18,48 @@ import ServiceManagement
     private var endpoint: Endpoint?
     private var active: WindowScreen?
     private var failures = 0
+    private var lastActive: pid_t?
+    private var changed = Set<pid_t>()
+    private var lastScan: ContinuousClock.Instant?
+    private var sampledScreens = [WindowScreen]()
 
-    var running: Bool { enabled || !audioPeer.isEmpty }
+    private func scanTargets(_ screens: [WindowScreen]) -> [pid_t]? {
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        if let lastActive, front != lastActive { changed.insert(lastActive) }
+        if let front { changed.insert(front) }
+        lastActive = front
+        if screens != sampledScreens || lastScan.map({ ContinuousClock.now - $0 >= .seconds(24) }) != false {
+            sampledScreens = screens
+            lastScan = .now
+            changed.removeAll()
+            return nil
+        }
+        let targets = Array(changed)
+        changed.removeAll()
+        return targets
+    }
+
+    var running: Bool { enabled || viewer.listening }
 
     private init() {
-        if let peer = try? Endpoint(audioPeer) { speakers.start(peer) }
+        // Freeze legacy grants before a future change to local window
+        // management can accidentally enable new viewer privileges.
+        if !viewer.peer.isEmpty && UserDefaults.standard.string(forKey: "approvedViewer") == nil { viewer.save() }
+        if viewer.listening, let peer = try? Endpoint(viewer.peer) { speakers.start(peer) }
         if enabled { start() }
     }
 
-    func allowAudio(from peer: String) {
+    func authorize(_ next: CompanionPermissions) {
+        guard next != viewer else { return }
         speakers.stop()
-        if peer != audioPeer {
-            UserDefaults.standard.removeObject(forKey: "allowedLayoutViewer")
-            forgetWorkspace()
-        }
-        audioPeer = peer
-        UserDefaults.standard.set(peer, forKey: "allowedAudioViewer")
-        if let endpoint = try? Endpoint(peer) { speakers.start(endpoint) }
+        if viewer.peer != next.peer || !next.windows { forgetWorkspace() }
+        viewer = next
+        next.save()
+        if next.listening, let endpoint = try? Endpoint(next.peer) { speakers.start(endpoint) }
+    }
+
+    func permitsWindows(_ peer: String) -> Bool {
+        enabled && viewer.windows && viewer.peer == peer && AXIsProcessTrusted()
     }
 
     func setEnabled(_ value: Bool) {
@@ -49,6 +74,7 @@ import ServiceManagement
             speakers.dragHost.stop()
             monitor?.cancel()
             monitor = nil
+            lastScan = nil
             Task { await restore(); await placement.forget() }
             status = "Off"
         }
@@ -80,6 +106,7 @@ import ServiceManagement
             let observers = [NSWorkspace.didLaunchApplicationNotification,
                              NSWorkspace.didTerminateApplicationNotification,
                              NSWorkspace.didWakeNotification,
+                             NSWorkspace.didActivateApplicationNotification,
                              NSWorkspace.activeSpaceDidChangeNotification].map { name in
                 desktop.addObserver(forName: name, object: nil, queue: .main) { _ in sink.yield(()) }
             }
@@ -115,10 +142,7 @@ import ServiceManagement
     // exists. The status request is read-only and must identify this Mac.
     private nonisolated static func localEndpoint() async throws -> Endpoint {
         try Task.checkCancellation()
-        guard let text = LocalCommand.output("/Applications/TailRemote.app/Contents/MacOS/TailRemote", ["url"])
-        else { throw ViewerError("No TailRemote host") }
-        try Task.checkCancellation()
-        return try Endpoint(text)
+        return try await CompanionEndpoint.shared.resolve()
     }
 
     private var windowProcesses: [pid_t] {
@@ -133,7 +157,7 @@ import ServiceManagement
     }
 
     func workspace(_ action: WorkspaceAction, session: String, peer: String) async -> Bool {
-        guard enabled, AXIsProcessTrusted(), audioPeer == peer, !workspaceBusy,
+        guard permitsWindows(peer), !workspaceBusy,
               action.opening || workspaceSession == session else { return false }
         let screens = WindowScreen.current()
         guard screens.count == 2, screens.contains(where: { $0.virtual }),
@@ -143,9 +167,11 @@ import ServiceManagement
         workspaceSession = session
         if active != nil { await restore() }
         guard !Task.isCancelled, workspaceSession == session else { return false }
-        let count = await workspaceWindows.perform(action, screens: screens, processes: windowProcesses)
+        guard let result = await workspaceWindows.perform(action, screens: screens, processes: windowProcesses, valid: { [weak self] in
+            self?.workspaceSession == session && self?.permitsWindows(peer) == true
+        }) else { return false }
         guard !Task.isCancelled, workspaceSession == session else { return false }
-        show(action.opening ? "Extended desktop · Restored \(count) windows" : "Returned \(count) windows to the main display")
+        show((action.opening ? "Extended desktop · " : "Main display · ") + result.summary)
         return true
     }
 
@@ -155,6 +181,7 @@ import ServiceManagement
         guard access else {
             forgetWorkspace()
             await placement.forget()
+            lastScan = nil
             show("Waiting for Accessibility access")
             return
         }
@@ -168,7 +195,7 @@ import ServiceManagement
                 await restore()
             }
             endpoint = nil
-            await placement.remember(screens: screens, processes: windowProcesses)
+            await placement.remember(screens: screens, processes: windowProcesses, changed: scanTargets(screens))
             guard !Task.isCancelled else { return }
             show("Ready for a virtual display")
             return
@@ -184,7 +211,7 @@ import ServiceManagement
                 // matching. Only the latter should move every physical window.
                 if host.sessions?.contains(where: { AudioLease.tag($0.id) == tag }) == true {
                     if !workspaceBusy {
-                        await workspaceWindows.sample(screens: screens, processes: windowProcesses)
+                        await workspaceWindows.sample(screens: screens, processes: windowProcesses, changed: scanTargets(screens))
                     }
                     return
                 }

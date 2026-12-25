@@ -63,9 +63,17 @@ struct DisplayBarrier {
     var createdVirtual: Bool { change?.created == true }
     private(set) var ownsExtension = false
     var workspace: ((WorkspaceAction) async -> Bool)?
+    var prepareArrangement: (() -> Void)?
     var restoreWindows = true
     var keepVirtual = true
     private var companion = false
+    var workspaceResult: ((String?) -> Void)?
+    private var workspaceFinished = false
+    private func openWorkspace(resuming: Bool) async {
+        guard !companion, let workspace else { return }
+        companion = await workspace(restoreWindows ? (resuming ? .resume : .adopt) : .start)
+        workspaceResult?(companion ? nil : "Window restoration unavailable. Check Remote Access on the other Mac.")
+    }
     private(set) var manual: String?
     private var requested: ScreenMode?
     private var revision = 0
@@ -219,6 +227,10 @@ struct DisplayBarrier {
             if ownsExtension, change?.applied.sameMode(as: row) != true {
                 throw ViewerError("The remote virtual display changed outside this session.")
             }
+            // A late companion can now manage this workspace. Do not replay
+            // old positions after the user has already arranged their windows.
+            prepareArrangement?()
+            if ownsExtension { await openWorkspace(resuming: false) }
             return host.displays
         }
         if ownsExtension { clearOwnership() }
@@ -237,7 +249,9 @@ struct DisplayBarrier {
             throw ViewerError("The remote displays changed during setup.")
         }
         ownsExtension = true
-        companion = await workspace?(restoreWindows ? .resume : .start) == true
+        workspaceFinished = false
+        prepareArrangement?()
+        await openWorkspace(resuming: true)
         return updated.displays
     }
 
@@ -340,11 +354,18 @@ struct DisplayBarrier {
             if !closing { onError?("Shared display left in place. Cleanup will retry on disconnect.") }
             return
         }
-        if ownsExtension && companion {
-            // Only the primary stream remains. Let the remote client take its
-            // snapshot before macOS relocates windows when the display vanishes.
-            _ = await workspace?(restoreWindows ? .save : .discard)
-            companion = false
+        if ownsExtension && !workspaceFinished && workspace != nil {
+            if !companion && restoreWindows { await openWorkspace(resuming: false) }
+            if companion {
+                // Only the primary stream remains. Let the remote client take its
+                // snapshot before macOS relocates windows when the display vanishes.
+                let saved = await workspace?(restoreWindows ? .save : .discard) == true
+                if !saved && restoreWindows {
+                    workspaceResult?("Couldn’t confirm the saved window positions. Check Remote Access on the other Mac.")
+                }
+                companion = false
+                workspaceFinished = true
+            }
             let current = try await status()
             guard current.displays.contains(where: { change.applied.sameMode(as: $0) }) else {
                 clearOwnership()

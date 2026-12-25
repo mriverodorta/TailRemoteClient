@@ -83,6 +83,7 @@ struct WindowScreen: Equatable {
 }
 
 private struct AppWindow {
+    let pid: pid_t
     let app, element: AXUIElement
     let source: WindowScreen
     let original: CGRect
@@ -103,12 +104,45 @@ private struct AppWindow {
         return CGRect(origin: point, size: dimensions)
     }
 
+    // Incremental observations retain only windows of live apps. Never
+    // move a cached window on the strength of a timed-out observation.
+    static func observe(_ screens: [WindowScreen], processes: [pid_t], prior: [Self],
+                        changed: [pid_t]? = nil) -> (live: [Self], retained: [Self]) {
+        var live = [Self](), retained = [Self]()
+        let deadline = ContinuousClock.now + .milliseconds(1250)
+        for pid in processes {
+            if Task.isCancelled || ContinuousClock.now >= deadline || changed?.contains(pid) == false {
+                retained += prior.filter { $0.pid == pid }
+                continue
+            }
+            var timedOut = false
+            let rows = list(pid: pid, screens: screens, failed: &timedOut, deadline: deadline)
+            if timedOut { retained += prior.filter { $0.pid == pid } }
+            else { live += rows }
+        }
+        return (live, retained)
+    }
+
     static func list(pid: pid_t, screens: [WindowScreen]) -> [Self] {
+        var failed = false
+        return list(pid: pid, screens: screens, failed: &failed, deadline: .now + .seconds(1))
+    }
+
+    private static func list(pid: pid_t, screens: [WindowScreen], failed: inout Bool,
+                             deadline: ContinuousClock.Instant) -> [Self] {
         let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.3)
-        guard let elements = value(app, kAXWindowsAttribute) as? [AXUIElement] else { return [] }
+        AXUIElementSetMessagingTimeout(app, 0.15)
+        var raw: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw)
+        guard result == .success, let elements = raw as? [AXUIElement] else {
+            failed = result == .cannotComplete
+            return []
+        }
         return elements.compactMap { element in
-            AXUIElementSetMessagingTimeout(element, 0.3)
+            guard !failed && ContinuousClock.now < deadline else { failed = true; return nil }
+            AXUIElementSetMessagingTimeout(element, 0.15)
+            let start = ContinuousClock.now
+            defer { if ContinuousClock.now - start >= .milliseconds(145) { failed = true } }
             guard value(element, kAXRoleAttribute) as? String == kAXWindowRole,
                   value(element, "AXFullScreen") as? Bool != true else { return nil }
             var movable = DarwinBoolean(false), sizable = DarwinBoolean(false)
@@ -119,7 +153,7 @@ private struct AppWindow {
             // Some maximized apps report AXSize as read-only until they move.
             // Missing AXSubrole is common for custom app windows.
             let filled = source.isMaximized(frame)
-            return Self(app: app, element: element, source: source, original: frame,
+            return Self(pid: pid, app: app, element: element, source: source, original: frame,
                         resizable: sizable.boolValue || filled)
         }
     }
@@ -137,6 +171,8 @@ private struct AppWindow {
             AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
         }
     }
+
+    var currentFrame: CGRect? { Self.readFrame(element) }
 
     func apply(_ frame: CGRect, retry: Bool = false) {
         guard Self.value(element, "AXFullScreen") as? Bool != true,
@@ -183,12 +219,12 @@ actor WindowPlacement {
     private var physical: [AppWindow] = []
     private var sampled: ContinuousClock.Instant?
 
-    func remember(screens: [WindowScreen], processes: [pid_t]) async {
+    func remember(screens: [WindowScreen], processes: [pid_t], changed: [pid_t]? = nil) async {
         guard target == nil, !screens.contains(where: { $0.virtual }),
               sampled.map({ $0.duration(to: .now) >= .seconds(2) }) ?? true else { return }
-        let snapshot = processes.flatMap { AppWindow.list(pid: $0, screens: screens) }
+        let scan = AppWindow.observe(screens, processes: processes, prior: physical, changed: changed)
         guard await WindowScreen.current() == screens, !Task.isCancelled, target == nil else { return }
-        physical = snapshot
+        physical = scan.live + scan.retained
         sampled = .now
     }
 
@@ -252,48 +288,80 @@ actor WorkspaceWindows {
     private var sampling = false
     private var lastSample: ContinuousClock.Instant?
 
-    private func windows(_ screens: [WindowScreen], _ processes: [pid_t]) -> [AppWindow] {
-        processes.flatMap { AppWindow.list(pid: $0, screens: screens) }
-    }
-
     // Retain a recent fallback if transport fails before the final snapshot.
-    func sample(screens: [WindowScreen], processes: [pid_t]) async {
+    func sample(screens: [WindowScreen], processes: [pid_t], changed: [pid_t]? = nil) async {
         guard sampling, screens.count == 2,
               lastSample.map({ ContinuousClock.now - $0 >= .seconds(4) }) ?? true else { return }
         let stamp = ContinuousClock.now
         lastSample = stamp
-        let snapshot = windows(screens, processes).filter { $0.source.virtual }
+        let scan = AppWindow.observe(screens, processes: processes, prior: saved, changed: changed)
         guard await WindowScreen.current() == screens, lastSample == stamp, sampling, !Task.isCancelled else { return }
-        saved = snapshot
+        saved = scan.live.filter { $0.source.virtual } + scan.retained
     }
 
-    func perform(_ action: WorkspaceAction, screens: [WindowScreen], processes: [pid_t]) async -> Int {
+    struct Result: Sendable {
+        var moved = 0, unchanged = 0, skipped = 0
+        var summary: String { "\(moved) moved · \(unchanged) unchanged · \(skipped) skipped" }
+
+        static func matches(_ frame: CGRect?, _ requested: CGRect) -> Bool {
+            guard let frame else { return false }
+            return abs(frame.minX - requested.minX) <= 2 && abs(frame.minY - requested.minY) <= 2 &&
+                abs(frame.width - requested.width) <= 2 && abs(frame.height - requested.height) <= 2
+        }
+    }
+
+    func perform(_ action: WorkspaceAction, screens: [WindowScreen], processes: [pid_t],
+                 valid: @MainActor @Sendable () -> Bool) async -> Result? {
         guard let panel = screens.first(where: { !$0.virtual }),
-              let desktop = screens.first(where: { $0.virtual }) else { return 0 }
+              let desktop = screens.first(where: { $0.virtual }) else { return nil }
         sampling = false
         lastSample = nil
-        if action == .start { saved.removeAll(); return 0 }
-        if action == .resume && saved.isEmpty {
+        if action == .start { saved.removeAll(); return Result() }
+        if action == .adopt || (action == .resume && saved.isEmpty) {
             sampling = true
-            return 0
+            return Result()
         }
-        let live = windows(screens, processes)
-        guard !Task.isCancelled, await WindowScreen.current() == screens else { return 0 }
+        let scan = AppWindow.observe(screens, processes: processes, prior: saved)
+        let live = scan.live
+        func current() async -> Bool {
+            guard !Task.isCancelled, await valid() else { return false }
+            return await WindowScreen.current() == screens
+        }
+        guard await current() else { return nil }
+        var result = Result()
+        var changes: [(AppWindow, CGRect)] = []
         if action == .resume {
-            let changes = saved.compactMap { prior -> (AppWindow, CGRect)? in
-                guard let window = live.first(where: { CFEqual(prior.element, $0.element) }) else { return nil }
-                return (window, desktop.restoredFrame(prior.original, from: prior.source, resizable: window.resizable))
+            for prior in saved {
+                guard let window = live.first(where: { CFEqual(prior.element, $0.element) }) else {
+                    result.skipped += 1
+                    continue
+                }
+                changes.append((window, desktop.restoredFrame(prior.original, from: prior.source, resizable: window.resizable)))
             }
-            for (window, frame) in changes { window.apply(frame) }
-            sampling = true
-            lastSample = .now
-            return changes.count
+        } else {
+            let returning = live.filter { $0.source.virtual }
+            saved = action == .save ? returning + scan.retained : []
+            result.skipped += scan.retained.count
+            changes = returning.map { ($0, panel.place($0.original, from: $0.source, resizable: $0.resizable)) }
         }
-        let returning = live.filter { $0.source.virtual }
-        saved = action == .save ? returning : []
-        for window in returning {
-            window.apply(panel.place(window.original, from: window.source, resizable: window.resizable))
+        var pending: [(AppWindow, CGRect)] = []
+        for (window, frame) in changes {
+            guard await current() else { return nil }
+            if Result.matches(window.currentFrame, frame) { result.unchanged += 1; continue }
+            window.apply(frame)
+            pending.append((window, frame))
         }
-        return returning.count
+        if !pending.isEmpty {
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return nil }
+            for (window, frame) in pending {
+                guard await current() else { return nil }
+                if !Result.matches(window.currentFrame, frame) { window.apply(frame, retry: true) }
+                if Result.matches(window.currentFrame, frame) { result.moved += 1 }
+                else { result.skipped += 1 }
+            }
+        }
+        sampling = action == .resume
+        lastSample = .now
+        return result
     }
 }

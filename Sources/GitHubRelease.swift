@@ -118,8 +118,21 @@ struct GitHubRelease: Sendable {
         }
     }
 
-    func download() async throws -> Data {
-        let (data, status) = try await ReleaseRequest.fetch(image, limit: size)
+    var summary: String {
+        let lines = notes.split(whereSeparator: \.isNewline).compactMap { line -> String? in
+            let plain = String(line)
+                .replacingOccurrences(of: #"^\s*(#{1,6}|[-*])\s+"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
+                .replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return plain.isEmpty ? nil : plain
+        }
+        return String(lines.prefix(8).joined(separator: "\n").prefix(900))
+    }
+
+    func download(progress: (@Sendable (Double) -> Void)? = nil) async throws -> Data {
+        let (data, status) = try await ReleaseRequest.fetch(image, limit: size, progress: progress)
+        try Task.checkCancellation()
         guard status == 200 else { throw ViewerError("GitHub could not download this release (HTTP \(status)).") }
         try validate(data)
         return data
@@ -130,11 +143,12 @@ struct GitHubRelease: Sendable {
 private final class ReleaseRequest: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let limit: Int
     private let asset: Bool
+    private var progress: (@Sendable (Double) -> Void)?
     private var contents = Data()
     private var completion: CheckedContinuation<(Data, Int), Error>?
     private init(_ limit: Int, asset: Bool) { self.limit = limit; self.asset = asset }
 
-    static func fetch(_ url: URL, limit: Int) async throws -> (Data, Int) {
+    static func fetch(_ url: URL, limit: Int, progress: (@Sendable (Double) -> Void)? = nil) async throws -> (Data, Int) {
         let delegate = ReleaseRequest(limit, asset: url.host == "github.com")
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
@@ -144,11 +158,19 @@ private final class ReleaseRequest: NSObject, URLSessionDataDelegate, @unchecked
         config.timeoutIntervalForResource = 120
         let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        return try await withCheckedThrowingContinuation { completion in
-            delegate.completion = completion
-            var request = URLRequest(url: url)
-            request.setValue("TailRemoteClient", forHTTPHeaderField: "User-Agent")
-            session.dataTask(with: request).resume()
+        delegate.progress = progress
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { completion in
+                delegate.completion = completion
+                var request = URLRequest(url: url)
+                request.setValue("TailRemoteClient", forHTTPHeaderField: "User-Agent")
+                let task = session.dataTask(with: request)
+                task.resume()
+                if Task.isCancelled { task.cancel() }
+            }
+        } onCancel: {
+            session.getAllTasks { tasks in tasks.forEach { $0.cancel() } }
         }
     }
 
@@ -162,7 +184,9 @@ private final class ReleaseRequest: NSObject, URLSessionDataDelegate, @unchecked
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         guard contents.count + data.count <= limit else { dataTask.cancel(); return }
+        let before = contents.count * 100 / limit
         contents.append(data)
+        if contents.count * 100 / limit != before { progress?(Double(contents.count) / Double(limit)) }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {

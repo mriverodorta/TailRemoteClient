@@ -44,15 +44,35 @@ struct AudioRelease {
     @Published private(set) var status = ""
     @Published private(set) var checking = false
     @Published private(set) var multiple = false
-    var canToggle: Bool { !checking && (multiple || !supportsGrab || settings.grab) }
+    var canToggle: Bool { !checking && (!supportsGrab || settings.grab) }
+    private var membership: String?
+    private var requiresConfirmation = false
+    @Published private(set) var availability = ""
 
-    // Companion leases require a single host session. Keep standard audio on
-    // one peer only. Never send an extra stream or silence a shared host.
-    func setMultiple(_ enabled: Bool) {
-        guard multiple != enabled else { return }
-        if enabled && settings.grab { setGrab(false) }
-        if !enabled && supportsGrab && !settings.muted { toggle() }
+    // Switching layouts suspends a lease. Only an explicit release or lost
+    // ownership changes the saved preference.
+    func ownershipInterrupted() {
+        guard settings.grab else { return }
+        requiresConfirmation = true
+        settings.setGrab(false)
+        release(reportSuccess: false)
+        store()
+        notice?("Audio returned to the remote Mac. Grab again after the displays reconnect.")
+    }
+
+    func setMultiple(_ enabled: Bool, sessions: [String] = []) {
+        let next = enabled ? AudioLease.membership(sessions) : nil
+        guard multiple != enabled || membership != next else { return }
+        probe?.cancel()
+        if settings.grab {
+            settings.setGrab(false)
+            release()
+        }
         multiple = enabled
+        membership = next
+        supportsGrab = false
+        checking = false
+        if !enabled || next != nil { discover() }
     }
     private var negotiation: Task<Void, Error>?
     private var progress: AudioRelease?
@@ -68,18 +88,28 @@ struct AudioRelease {
     private var task: Task<Void, Never>?
     var notice: ((String) -> Void)?
 
-    func start(_ device: FoundComputer, api: Signaling, session: String, receiver: Receiver) {
+    func start(_ device: FoundComputer, api: Signaling, session: String, receiver: Receiver, deferProbe: Bool = false) {
         stop()
         self.rtc = receiver
         self.api = api
         self.session = session
         endpoint = device.tail
         key = AudioPreference.key(device)
+        requiresConfirmation = false
+        settings = AudioPreference()
+        if deferProbe { multiple = true }
+        else { discover() }
+    }
+
+    private func discover() {
+        guard rtc != nil else { return }
+        let session = membership ?? session
+        let group = multiple
         let saved = UserDefaults.standard.data(forKey: key).flatMap {
             try? JSONDecoder().decode(AudioPreference.self, from: $0)
         } ?? AudioPreference()
-        settings = AudioPreference()
         guard let endpoint else {
+            availability = "Grab Audio needs a Tailscale address."
             if !saved.grab { settings = saved; apply() }
             return
         }
@@ -90,27 +120,30 @@ struct AudioRelease {
             var cached: AudioLink?
             var first = true
             while !Task.isCancelled {
-                if self?.settings.grab == false, self?.multiple == false {
+                if self?.settings.grab == false {
                     if cached?.usable != true {
                         cached = try? await AudioLink.make(peer: endpoint, listening: false)
                     }
-                    let available = await cached?.claim(session, probe: true) ?? false
+                    let reachable = cached != nil
+                    let available = await cached?.claim(session, probe: true, group: group) ?? false
                     if !available { cached = nil }
                     guard !Task.isCancelled, let self else { return }
-                    if settings.grab || multiple { cached = nil; continue }
+                    if settings.grab { cached = nil; continue }
+                    availability = available ? "" : reachable ?
+                        "Grab Audio unavailable. Check Remote Access, other sessions and the remote output." :
+                        "Check the local TailRemote app and Tailscale connection."
                     if supportsGrab != available {
                         supportsGrab = available
                         if available && !settings.muted {
                             settings.setGrab(false)
                             release()
-                            store()
                         }
                     }
                     if first {
                         first = false
                         checking = false
-                        if available && saved.grab && !saved.muted { setGrab(true) }
-                        if !available && !saved.grab && !saved.muted { toggle() }
+                        if available && saved.grab && !saved.muted && !requiresConfirmation { setGrab(true) }
+                        if !available && !saved.grab && !saved.muted && settings.muted { toggle() }
                     }
                 }
                 do { try await Task.sleep(for: .seconds(cached == nil && self?.settings.grab == false ? 40 : 12)) } catch { return }
@@ -124,6 +157,8 @@ struct AudioRelease {
         probe = nil
         supportsGrab = false
         multiple = false
+        membership = nil
+        availability = ""
         checking = false
         release(stopStream: false)
         negotiation?.cancel()
@@ -207,7 +242,8 @@ struct AudioRelease {
         if let link {
             // Same timestamp for each copy. A delayed release cannot cancel
             // a newer grab. The remote lease also expires after four seconds.
-            let packet = AudioLease(sessionID: session, grab: false)
+            var packet = AudioLease(sessionID: membership ?? session, grab: false)
+            if multiple { packet.groupAudio = true }
             link.send(packet)
             if stopStream {
                 progress = AudioRelease()
@@ -243,7 +279,8 @@ struct AudioRelease {
     }
 
     func setGrab(_ enabled: Bool) {
-        guard !multiple, supportsGrab, settings.grab != enabled else { return }
+        guard supportsGrab, settings.grab != enabled else { return }
+        requiresConfirmation = false
         settings.setGrab(enabled)
         if !enabled {
             store()
@@ -263,7 +300,7 @@ struct AudioRelease {
         progress = nil
         let start = enqueue(true, rtc: rtc, api: api)
         status = "Connecting audio"
-        task = Task { [weak self, session, endpoint] in
+        task = Task { [weak self, session = membership ?? session, endpoint, multiple] in
             guard let self else { return }
             do {
                 try await start.value
@@ -273,7 +310,7 @@ struct AudioRelease {
                     let channel = try await AudioLink.make(peer: endpoint, listening: false)
                     try Task.checkCancellation()
                     link = channel
-                    guard await channel.claim(session) else { throw ViewerError("Grab Audio is unavailable.") }
+                    guard await channel.claim(session, group: multiple) else { throw ViewerError("Grab Audio is unavailable.") }
                     try Task.checkCancellation()
                 }
                 ready = true
@@ -296,12 +333,13 @@ struct AudioRelease {
                     if stalls >= 5 {
                         throw ViewerError("No audio received. Check the remote audio source.")
                     }
-                    if let link, !(await link.claim(session)) {
+                    if let link, !(await link.claim(session, group: multiple)) {
                         throw ViewerError("Lost Grab Audio control. Returning sound to the remote Mac.")
                     }
                 }
             } catch {
                 guard !Task.isCancelled else { return }
+                requiresConfirmation = true
                 release(reportSuccess: false)
                 settings.setGrab(false)
                 store()

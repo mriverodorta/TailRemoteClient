@@ -17,6 +17,7 @@ struct CapturedKeyboard {
     }
 
     // This Mac's Raycast Caps Lock mapping uses the F20 HID usage.
+    var mapF20 = true
     private(set) var hyper = false
     private var held = Set<UInt16>()
     // Physical left and right modifiers and synthetic left modifiers can overlap.
@@ -31,7 +32,7 @@ struct CapturedKeyboard {
         }
         // Preserve the system's emergency exit.
         if type == .keyDown && code == 53 && mods == [.command, .option] && !hyper { return .pass }
-        if code == 90, type == .keyDown || type == .keyUp {
+        if mapF20, code == 90, type == .keyDown || type == .keyUp {
             guard hyper != (type == .keyDown) else { return .send([]) }
             hyper = type == .keyDown
             var bits = flags.wireBits | (hyper ? 0 : 15)
@@ -130,6 +131,9 @@ struct CapturedKeyboard {
             CFMachPortInvalidate(tap)
             throw Failure.unavailable
         }
+        // Snapshot for this capture. stop() releases all synthetic modifiers
+        // before a different mapping can become active.
+        keyboard.mapF20 = !UserDefaults.standard.bool(forKey: "literalF20")
         self.window = window
         tapOwner = Tap(tap)
         self.source = source

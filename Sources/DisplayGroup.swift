@@ -63,14 +63,14 @@ struct DisplayCanvas {
             ?? builtIn.indices.first { $0 != current } ?? current
     }
 
-    static func preferred(for window: NSWindow?) -> ExtensionTarget? {
+    static func preferred(for window: NSWindow?, saved: DeskSeat? = nil) -> ExtensionTarget? {
         let screens = NSScreen.screens
         guard let current = window?.screen ?? NSScreen.main, let index = screens.firstIndex(of: current) else { return nil }
         let builtIn = screens.map { screen in
             guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return false }
             return CGDisplayIsBuiltin(id.uint32Value) != 0
         }
-        let screen = screens[preferredIndex(builtIn: builtIn, current: index)]
+        let screen = saved?.screen ?? screens[preferredIndex(builtIn: builtIn, current: index)]
         guard let mode = try? ScreenMode(size: screen.frame.size, scale: screen.backingScaleFactor) else { return nil }
         return ExtensionTarget(screen: screen, mode: mode)
     }
@@ -106,6 +106,116 @@ struct DisplayCanvas {
     private var open = true
     private var presented = false
     private var dragCheck: Task<Void, Never>?
+    private var signaling: Signaling?
+    private var retrying = [String: Task<Void, Never>]()
+    private var recovering = Set<String>()
+    private var reduced = Set<String>()
+    private var quality = StreamQuality()
+    private var lastChange = ContinuousClock.now
+
+    func limit(for id: String, initial: Int?) -> Int? {
+        if reduced.contains(id) { return min(1600, initial ?? streamLimit ?? 1600) }
+        if owner?.options.screens.adaptive == true && owner?.options.screens.detailDisplay == id { return nil }
+        return initial ?? streamLimit
+    }
+
+    func evaluateQuality() {
+        guard presented, open, let owner, owner.options.screens.adaptive == true,
+              owner.options.screens.nativeStreams != true, recovering.isEmpty,
+              let root = owner.surface, !root.busy, !owner.readout.inputBlocked,
+              !owner.playback.settings.grab, !owner.playback.checking,
+              panes.allSatisfy({ !$0.desktop.busy && !$0.session.readout.inputBlocked }),
+              let pane = panes.first(where: {
+                  owner.options.screens.detailDisplay != $0.id &&
+                  (reduced.contains($0.id) || max($0.session.dimensions.width, $0.session.dimensions.height) > 1600)
+              }) else { quality = StreamQuality(); return }
+        let samples = [owner.readout.value] + panes.map { $0.session.readout.value }
+        let low = reduced.contains(pane.id)
+        guard quality.change(samples, reduced: low), ContinuousClock.now - lastChange >= .seconds(45) else { return }
+        lastChange = .now
+        quality = StreamQuality()
+        if low { reduced.remove(pane.id) } else { reduced.insert(pane.id) }
+        restart(pane, qualityChange: true)
+    }
+
+    func recover(_ session: Session) {
+        guard open, let pane = panes.first(where: { $0.session === session }) else { return }
+        restart(pane, qualityChange: false)
+    }
+
+    private func restart(_ pane: DisplayPane, qualityChange: Bool) {
+        guard let owner, let signaling, let expected = screens.first(where: { $0.id == pane.id }) else { return }
+        let id = pane.id
+        if !qualityChange {
+            owner.playback.ownershipInterrupted()
+            if let last = pane.lastFailure, ContinuousClock.now - last < .seconds(45) {
+                remove(pane, failed: true)
+                owner.surface?.showNotice("Additional display unavailable. Select it again to retry.")
+                return
+            }
+            pane.lastFailure = .now
+        }
+        recovering.insert(id)
+        dragCheck?.cancel()
+        owner.playback.setMultiple(true)
+        for view in panes.map(\.desktop) { view.canCrossDisplays = false }
+        owner.surface?.canCrossDisplays = false
+        pane.desktop.suspendInput()
+        pane.session.disconnect()
+        owner.surface?.showNotice(qualityChange ? "Adjusting secondary video detail…" : "Reconnecting \(expected.title)…")
+        let cleanup = pane.session.cleanup
+        retrying[id] = Task { [weak self, weak pane] in
+            await cleanup?.value
+            guard let self, let pane else { return }
+            defer { retrying[id] = nil }
+            for delay in [250, 1000, 2000] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard open, !Task.isCancelled, let owner = self.owner, let primary = owner.streamID else { return }
+                guard let status = try? await signaling.status(timeout: 2) else { continue }
+                guard open, !Task.isCancelled, panes.contains(where: { $0 === pane }) else { return }
+                guard status.displays.contains(where: { $0.id == id && $0.kind == expected.kind }) else { break }
+                let known = Set([primary] + panes.compactMap { $0.session.streamID })
+                guard let sessions = status.sessions, sessions.contains(where: { $0.id == primary }),
+                      sessions.allSatisfy({ known.contains($0.id) }) else { continue }
+                pane.session.openLinked(self, display: id, owner: owner, api: signaling)
+                return
+            }
+            if open && !Task.isCancelled { remove(pane, failed: true) }
+        }
+    }
+
+    func rememberDesk() {
+        guard presented, let owner else { return }
+        var seats: [String: DeskSeat]?
+        if layout == .windows {
+            var found = [String: DeskSeat]()
+            found[anchor] = DeskSeat.capture(owner.surface?.window)
+            for pane in panes { found[pane.id] = DeskSeat.capture(pane.desktop.window) }
+            if found.count == panes.count + 1 { seats = found }
+        }
+        owner.rememberLayout(layout, extended: extensionTarget != nil,
+                             ids: screens.filter { $0.kind == .physical }.map(\.id), seats: seats)
+    }
+
+    private func restoreSeats(_ owner: Session, _ desktop: DesktopView) -> Bool {
+        guard owner.options.screens.rememberLayout != false, let seats = owner.options.screens.seats else { return false }
+        let views = [(anchor, desktop)] + panes.map { ($0.id, $0.desktop) }
+        var assignments = [(DesktopView, NSScreen, CGRect, Bool)]()
+        for (id, view) in views {
+            guard let seat = seats[id], let screen = seat.screen, let panel = view.window,
+                  let frame = seat.frame(in: screen.visibleFrame, minimum: CGSize(width: SessionTitleBar.minimumWidth, height: 230))
+            else { return false }
+            if panel is DisplayWindow && (panel.screen != screen || !seat.fullScreen) { return false }
+            assignments.append((view, screen, frame, seat.fullScreen))
+        }
+        for (view, screen, frame, full) in assignments where !(view.window is DisplayWindow) {
+            view.window?.setFrame(frame, display: true)
+            if full && assignments.filter({ $0.1 == screen }).count == 1 && view.window?.screen == screen {
+                view.stage?.toggleDisplay()
+            }
+        }
+        return true
+    }
 
     private func checkDragging() {
         dragCheck?.cancel()
@@ -113,6 +223,7 @@ struct DisplayCanvas {
         let views = [root] + panes.map(\.desktop)
         for view in views { view.canCrossDisplays = false }
         let ids = ([owner] + panes.map(\.session)).compactMap(\.streamID)
+        owner.playback.setMultiple(true, sessions: ids.count == views.count ? ids : [])
         guard ids.count == views.count, let peer = owner.target?.tail else { return }
         for view in views {
             view.dragPeers = { [weak self] in
@@ -147,6 +258,7 @@ struct DisplayCanvas {
     }
 
     func start(api: Signaling, primary: String, matcher: DisplayMatcher) {
+        signaling = api
         startup = Task { [weak self] in
             await matcher.waitForChanges()
             guard let self, open, let owner else { return }
@@ -154,12 +266,13 @@ struct DisplayCanvas {
                 guard owner.readout.activeDisplay == anchor, matcher.manual == anchor, !matcher.deferred else {
                     throw ViewerError("Couldn’t prepare the original display.")
                 }
-                while owner.playback.checking {
-                    try await Task.sleep(for: .milliseconds(100))
-                    guard open else { return }
-                }
                 guard open else { return }
                 owner.playback.setMultiple(true)
+                var arrangement: Task<Void, Never>?
+                matcher.prepareArrangement = { [weak owner] in
+                    arrangement = Task { await owner?.readout.refreshArrangement?() }
+                }
+                defer { matcher.prepareArrangement = nil; arrangement?.cancel() }
                 if let extensionTarget {
                     let rows = try await matcher.extend(extensionTarget.mode, anchor: anchor)
                     guard open else { return }
@@ -174,7 +287,10 @@ struct DisplayCanvas {
                     }
                     screens = host.displays.filter { $0.kind == .physical }
                     owner.readout.displays = host.displays
+                    matcher.prepareArrangement?()
                 }
+                await arrangement?.value
+                guard open else { return }
                 panes = screens.filter { $0.id != self.anchor }.map { DisplayPane(id: $0.id) }
                 for pane in panes {
                     pane.session.openLinked(self, display: pane.id, owner: owner, api: api)
@@ -187,7 +303,13 @@ struct DisplayCanvas {
 
     func ready(_ session: Session) {
         guard open, let owner, let pane = panes.first(where: { $0.session === session }) else { return }
+        recovering.remove(pane.id)
         pane.attach()
+        if presented {
+            session.readout.layout = layout
+            pane.desktop.needsLayout = true
+            pane.desktop.stage?.resizeAudioControls()
+        }
         let readout = session.readout
         readout.displays = owner.readout.displays
         readout.manual = pane.id
@@ -201,6 +323,7 @@ struct DisplayCanvas {
             else { self.owner?.showDisplays(mode) }
         }
         guard panes.allSatisfy({ $0.session.phase == .live }) else { return }
+        owner.readout.children = panes.map { $0.session.readout }
         presented = true
         present(layout)
         checkDragging()
@@ -208,12 +331,12 @@ struct DisplayCanvas {
 
     func present(_ next: DisplayLayout) {
         guard open, let owner, let desktop = owner.surface, next != .single else { return }
+        if presented && layout == .windows && layout != next { rememberDesk() }
         layout = next
         guard presented, owner.readout.layout != next else { return }
         desktop.releaseInput()
         owner.readout.streamCount = panes.count + 1
         owner.readout.layout = layout
-        owner.rememberLayout(layout, extended: extensionTarget != nil)
         owner.readout.preparing = false
         desktop.clearCanvas()
         for pane in panes {
@@ -226,13 +349,14 @@ struct DisplayCanvas {
             for (index, pane) in panes.enumerated() {
                 pane.showWindow(group: self, owner: owner, index: index)
             }
-            tileWindows()
+            if !restoreSeats(owner, desktop) { tileWindows() }
         } else {
             restoreFrame()
             arrange()
             desktop.window?.makeKeyAndOrderFront(nil)
             desktop.window?.makeFirstResponder(desktop)
         }
+        rememberDesk()
         desktop.stage?.resizeAudioControls()
     }
 
@@ -308,9 +432,15 @@ struct DisplayCanvas {
 
     func checkTopology(_ rows: [Host.Display]) {
         guard open, !screens.isEmpty else { return }
-        guard screens.allSatisfy({ old in rows.contains { $0.id == old.id && $0.kind == old.kind } }) else {
-            failed("The display arrangement changed. Returned to one screen.")
+        guard rows.contains(where: { $0.id == anchor && $0.kind == .physical }) else {
+            failed("The main display disconnected. Returned to one screen.")
             return
+        }
+        for pane in panes {
+            if !rows.contains(where: { $0.id == pane.id && $0.kind == pane.session.displayKind }) {
+                remove(pane, failed: true)
+                guard open else { return }
+            }
         }
         let updated = screens.compactMap { old in rows.first { $0.id == old.id } }
         if updated.map(\.logicalSize) != screens.map(\.logicalSize) {
@@ -332,24 +462,33 @@ struct DisplayCanvas {
         return true
     }
 
-    func remove(_ pane: DisplayPane) {
+    func remove(_ pane: DisplayPane, failed: Bool = false) {
         guard open, let index = panes.firstIndex(where: { $0 === pane }) else { return }
-        if panes.count == 1 { owner?.stopGroup(); return }
+        if failed { owner?.playback.ownershipInterrupted() }
+        if panes.count == 1 { owner?.stopGroup(failed: failed); return }
+        retrying[pane.id]?.cancel()
+        recovering.remove(pane.id)
         panes.remove(at: index)
         owner?.readout.streamCount = panes.count + 1
         screens.removeAll { $0.id == pane.id }
         if let task = pane.close() { pendingClose.append(task) }
+        owner?.readout.children = panes.map { $0.session.readout }
+        if !presented, panes.allSatisfy({ $0.session.phase == .live }) { presented = true; present(layout) }
+        if !failed { rememberDesk() }
+        arrange()
         checkDragging()
     }
 
     func failed(_ message: String) {
         guard open else { return }
+        owner?.playback.ownershipInterrupted()
         owner?.stopGroup(failed: true)
         owner?.surface?.showNotice(message)
     }
 
     func close() -> [Task<Void, Never>] {
         open = false
+        for retry in retrying.values { retry.cancel() }
         dragCheck?.cancel()
         owner?.surface?.dragPeers = nil
         owner?.surface?.canCrossDisplays = false
@@ -371,6 +510,7 @@ struct DisplayCanvas {
 @MainActor final class DisplayPane: NSObject, NSWindowDelegate {
     let id: String
     let session = Session()
+    var lastFailure: ContinuousClock.Instant?
     let desktop = DesktopView(frame: .zero)
     private var window: NSWindow?
     private weak var group: DisplayGroup?
@@ -431,7 +571,7 @@ struct DisplayCanvas {
         desktop.frame = stage.bounds
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(desktop)
-        if group.extensionTarget != nil, owner.surface?.window is DisplayWindow,
+        if owner.options.screens.seats?[id]?.screen == nil, group.extensionTarget != nil, owner.surface?.window is DisplayWindow,
            panel.screen != primary, panel.screen != nil { stage.toggleDisplay() }
     }
 

@@ -96,8 +96,8 @@ struct SessionToolbar: View {
                 metric(readout.value.latencyLabel + " RTT", width: narrow ? 58 : 72,
                        help: "Network round-trip time to \(name) over the active WebRTC connection")
                 separator
-                metric(readout.value.bandwidthLabel, width: narrow ? 59 : 76,
-                       help: "WebRTC bandwidth used by this session, download and upload combined")
+                metric(readout.toolbarBandwidth, width: narrow ? 59 : 76,
+                       help: readout.layout == .combined ? "Total bandwidth across all displays" : "This stream, download and upload combined")
             }
             .contentShape(Rectangle())
             .onTapGesture { showStats.toggle() }
@@ -125,12 +125,12 @@ struct SessionToolbar: View {
         if playback.checking { return "Checking audio support" }
         if !playback.canToggle { return "Grab Audio to enable playback" }
         let action = playback.settings.muted ? "Unmute on this Mac" : "Mute on this Mac"
-        return playback.multiple ? action + " · Remote speakers stay on" : action
+        return playback.availability.isEmpty ? action : action + " · " + playback.availability
     }
 
     private var buttons: some View {
         HStack(spacing: 3) {
-            if playback.supportsGrab && !playback.multiple {
+            if playback.supportsGrab {
                 ToolbarIcon(symbol: "headphones",
                             label: playback.settings.grab ? "Release Audio to \(name)" : "Grab Audio from \(name)",
                             selected: playback.settings.grab,

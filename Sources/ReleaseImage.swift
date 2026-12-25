@@ -17,12 +17,41 @@ final class ReleaseImage: Sendable {
 
     func install() throws {
         // The user may have installed a different build while this one was staged.
-        guard try Self.version(at: candidate) == version,
-              let before = ReleaseVersion(try Self.version(at: ViewerUpdate.installed)),
+        guard try Self.version(at: candidate) == version else { throw ViewerError("Staged version changed.") }
+        try Self.requireNewer(version, installed: ViewerUpdate.installed)
+        try ViewerUpdate.install(candidate)
+    }
+
+    private static func requireNewer(_ version: String, installed: URL) throws {
+        #if PUBLIC_RELEASE
+        guard let before = ReleaseVersion(try Self.version(at: installed)),
               let after = ReleaseVersion(version), before < after else {
             throw ViewerError("The installed version or the staged update changed. Check again.")
         }
-        try ViewerUpdate.install(candidate)
+        #endif
+        // Private builds can share a marketing version. ViewerUpdate always
+        // requires a newer signed build timestamp immediately before swapping.
+    }
+
+    static func manual(_ source: URL) throws -> ReleaseImage {
+        let installed = ViewerUpdate.installed
+        guard Bundle.main.bundleURL.standardizedFileURL == installed else {
+            throw ViewerError("Open TailRemote Client from Applications to install an update.")
+        }
+        let rule = try ViewerUpdate.runningRule()
+        let current = try ViewerUpdate.verify(installed, using: rule)
+        let build = try ViewerUpdate.verify(source, using: rule)
+        guard build > current else { throw ViewerError("Choose a newer signed build.") }
+        let version = try version(at: source)
+        try requireNewer(version, installed: installed)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("TailRemoteClient-update-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                               attributes: [.posixPermissions: 0o700])
+        let staged = ReleaseImage(directory: directory, version: version)
+        try FileManager.default.copyItem(at: source, to: staged.candidate)
+        guard try ViewerUpdate.verify(staged.candidate, using: rule) == build,
+              try Self.version(at: staged.candidate) == version else { throw ViewerError("The selected app changed.") }
+        return staged
     }
 
     static func prepare(_ data: Data, for release: GitHubRelease) throws -> ReleaseImage {

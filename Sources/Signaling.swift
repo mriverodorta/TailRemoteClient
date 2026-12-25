@@ -9,6 +9,17 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 final class Signaling: DisplayAPI {
+    // Only coalesce overlapping observations on this authenticated client.
+    // Ownership changes, authorization and cleanup always request fresh state.
+    @MainActor private var observing: Task<Host, Error>?
+    @MainActor func liveStatus() async throws -> Host {
+        if let observing { return try await observing.value }
+        let task = Task { try await status(timeout: 2) }
+        observing = task
+        defer { observing = nil }
+        return try await task.value
+    }
+
     private let base: URL
     private let pair: LANPair?
     private let http: URLSession

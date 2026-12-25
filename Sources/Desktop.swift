@@ -50,7 +50,7 @@ final class DesktopView: NSView {
             root.releaseInput()
         }
         releaseInput()
-        receiver?.clipboard?.cancelCopy()
+        if receiver?.linked != true { receiver?.clipboard?.cancelCopy() }
     }
     private var keys = Set<UInt16>()
     private var paste: Task<Void, Never>?
@@ -58,6 +58,8 @@ final class DesktopView: NSView {
     private var notice: NSView?
     private var dismissNotice: Task<Void, Never>?
     private var buttons = Set<UInt8>()
+    var busy: Bool { paste != nil || !buttons.isEmpty || crossing || !keys.isEmpty }
+    private var pointerArea: NSTrackingArea?
     private var last = Point(x: 0, y: 0)
     private var sequence: UInt32 = 0
     var videoSize = CGSize.zero
@@ -89,7 +91,9 @@ final class DesktopView: NSView {
 
     func attach(_ rtc: Receiver?) {
         receiver = rtc
-        rtc?.clipboard?.onError = { [weak self] in self?.showNotice($0) }
+        if rtc?.linked != true {
+            rtc?.clipboard?.onError = { [weak self] in self?.showNotice($0) }
+        }
         addSubview(video)
         guard let rtc else { return }
         let display = AVSampleBufferDisplayLayer()
@@ -113,15 +117,19 @@ final class DesktopView: NSView {
         }
         renderer = direct
         rtc.track.add(direct)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
-                                       owner: self, userInfo: nil))
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        pointerArea = area
+        addTrackingArea(area)
+        if window != nil { observeFocus() }
     }
 
     func detach() {
+        if let pointerArea { removeTrackingArea(pointerArea); self.pointerArea = nil }
         if stage != nil { (window as? DisplayWindow)?.stopCapture() }
         releaseInput()
-        receiver?.clipboard?.cancelCopy()
-        receiver?.clipboard?.onError = nil
+        if receiver?.linked != true { receiver?.clipboard?.cancelCopy() }
+        if receiver?.linked != true { receiver?.clipboard?.onError = nil }
         dismissNotice?.cancel()
         notice?.removeFromSuperview()
         if let renderer { receiver?.track.remove(renderer) }
@@ -179,6 +187,10 @@ final class DesktopView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        observeFocus()
+    }
+
+    private func observeFocus() {
         NotificationCenter.default.removeObserver(self)
         guard let window else { releaseInput(); return }
         guard tileSession == nil || stage != nil else { return }

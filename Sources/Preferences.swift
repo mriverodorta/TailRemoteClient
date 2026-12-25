@@ -73,6 +73,31 @@ struct ViewerOptions: Codable, Equatable {
         var raw = [String: Any]()
         var fields = Overrides()
         var unsafe = false
+        // Isolate malformed or future screen fields. A damaged consent flag
+        // is off until the user explicitly turns it on again.
+        static func screenFields(_ raw: [String: Any]) -> DisplaySettings {
+            var valid = [String: Any]()
+            for (name, value) in raw {
+                var fragment: [String: Any] = ["positions": [String: Any]()]
+                fragment[name] = value
+                if let data = try? JSONSerialization.data(withJSONObject: fragment),
+                   (try? JSONDecoder().decode(DisplaySettings.self, from: data)) != nil,
+                   !(value is NSNull) {
+                    valid[name] = value
+                } else if name == "displayIDs" {
+                    valid[name] = [String]()
+                } else if ["restoreWindows", "keepVirtual", "rememberLayout"].contains(name) {
+                    valid[name] = false
+                }
+            }
+            if valid["positions"] == nil { valid["positions"] = [String: Any]() }
+            guard let data = try? JSONSerialization.data(withJSONObject: valid),
+                  let settings = try? JSONDecoder().decode(DisplaySettings.self, from: data) else {
+                return DisplaySettings(keepVirtual: false, rememberLayout: false, restoreWindows: false)
+            }
+            return settings
+        }
+
         init(_ key: String, _ store: UserDefaults) {
             guard let object = store.object(forKey: key) else { return }
             guard let data = object as? Data,
@@ -92,7 +117,11 @@ struct ViewerOptions: Codable, Equatable {
             fields.mode = field("mode")
             fields.clipboardToRemote = field("clipboardToRemote")
             fields.clipboardFromRemote = field("clipboardFromRemote")
-            fields.screens = field("screens")
+            if let nested = dictionary["screens"] as? [String: Any] {
+                fields.screens = Self.screenFields(nested)
+            } else if dictionary["screens"] != nil {
+                fields.screens = DisplaySettings(keepVirtual: false, rememberLayout: false, restoreWindows: false)
+            }
             fields.matchDisplay = field("matchDisplay")
             fields.reconnect = field("reconnect")
             fields.resumeCapture = field("resumeCapture")
@@ -182,12 +211,26 @@ struct ViewerOptions: Codable, Equatable {
         let record = Record(name, store)
         guard !record.unsafe, !needsReview(store: store), !id.isEmpty else { return false }
         var raw = record.raw
-        if value == DisplaySettings() { raw.removeValue(forKey: "screens") }
-        else {
-            guard let json = try? JSONEncoder().encode(value),
-                  let object = try? JSONSerialization.jsonObject(with: json) else { return false }
-            raw["screens"] = object
+        func encoded(_ settings: DisplaySettings) -> [String: Any]? {
+            guard let data = try? JSONEncoder().encode(settings) else { return nil }
+            return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         }
+        guard let new = encoded(value), let old = encoded(record.fields.screens ?? DisplaySettings()) else { return false }
+        var merged = raw["screens"] as? [String: Any] ?? [:]
+        if raw["screens"] != nil && merged.isEmpty && !(raw["screens"] is [String: Any]) {
+            store.set(store.object(forKey: name), forKey: name + ".recovery." + UUID().uuidString)
+            merged = old
+        }
+        for key in Set(old.keys).union(new.keys) {
+            if let prior = old[key] as? NSObject, prior.isEqual(new[key]) { continue }
+            merged[key] = new[key]
+        }
+        if value.rememberLayout == false {
+            for key in ["lastLayout", "lastExtended", "displayIDs", "seats"] { merged.removeValue(forKey: key) }
+        }
+        if merged.count == 1, let positions = merged["positions"] as? [String: Any], positions.isEmpty { merged = [:] }
+        if !merged.isEmpty && merged["positions"] == nil { merged["positions"] = [String: Any]() }
+        raw["screens"] = merged.isEmpty ? nil : merged
         if raw.isEmpty { store.removeObject(forKey: name) }
         else if let data = try? JSONSerialization.data(withJSONObject: raw) { store.set(data, forKey: name) }
         else { return false }

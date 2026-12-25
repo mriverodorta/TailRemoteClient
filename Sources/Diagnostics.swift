@@ -4,6 +4,14 @@ private typealias DiagnosticState<Value> = SwiftUI.State<Value>
 
 @MainActor final class VideoReadout: ObservableObject {
     @Published var value = VideoPerformance()
+    @Published var children = [VideoReadout]()
+    @Published var totalMbps: Double?
+    @Published var raster = CGSize.zero
+    @Published var routeNote: String?
+    var toolbarBandwidth: String {
+        guard layout == .combined && !isAdditional else { return value.bandwidthLabel }
+        return VideoPerformance(mbps: totalMbps).bandwidthLabel
+    }
     @Published var history = [VideoPerformance]()
     @Published var mode = PlaybackMode.balanced
     @Published var serverFPS: Double?
@@ -21,6 +29,8 @@ private typealias DiagnosticState<Value> = SwiftUI.State<Value>
     @Published var streamCount = 1
     @Published var extensionAlive = false
     var isAdditional = false
+    @Published var companionNote: String?
+    var reconnectDisplay: (() -> Void)?
     var createdVirtual: (() -> Bool)?
     var extensionTarget: (() -> ExtensionTarget?)?
     var extendDesktop: ((DisplayLayout) -> Void)?
@@ -44,6 +54,10 @@ private typealias DiagnosticState<Value> = SwiftUI.State<Value>
 
     func reset() {
         value = VideoPerformance()
+        children = []
+        totalMbps = nil
+        raster = .zero
+        routeNote = nil
         history.removeAll()
         serverFPS = nil
         stalled = false
@@ -58,6 +72,8 @@ private typealias DiagnosticState<Value> = SwiftUI.State<Value>
         extensionAlive = false
         preparing = false
         isAdditional = false
+        companionNote = nil
+        reconnectDisplay = nil
         createdVirtual = nil
         extensionTarget = nil
         extendDesktop = nil
@@ -74,6 +90,34 @@ private typealias DiagnosticState<Value> = SwiftUI.State<Value>
 }
 
 struct Diagnostics: View {
+    @ObservedObject var readout: VideoReadout
+    @ObservedObject var playback: Playback
+    let setup: String
+    @DiagnosticState private var selection = ""
+
+    var body: some View {
+        let streams = [readout] + readout.children
+        let selected = streams.first { $0.activeDisplay == selection } ?? readout
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Connection details", systemImage: "waveform.path.ecg").font(.headline)
+                if streams.count > 1 {
+                    Picker("Display", selection: Binding(get: { selected.activeDisplay ?? "" }, set: { selection = $0 })) {
+                        ForEach(Array(streams.enumerated()), id: \.offset) { index, stream in
+                            let title = readout.displays.first { $0.id == stream.activeDisplay }?.title ?? "Reconnecting"
+                            Text("\(index + 1) · \(title)").tag(stream.activeDisplay ?? "")
+                        }
+                    }
+                    LabeledContent("All displays", value: VideoPerformance(mbps: readout.totalMbps).bandwidthLabel)
+                }
+                if let note = readout.routeNote { Text(note).font(.caption).foregroundStyle(.secondary) }
+                StreamDetails(readout: selected, playback: playback, setup: setup)
+            }.padding(16)
+        }.frame(width: 366, height: min(700, (NSScreen.main?.visibleFrame.height ?? 800) - 140))
+    }
+}
+
+private struct StreamDetails: View {
     @ObservedObject var readout: VideoReadout
     @ObservedObject var playback: Playback
     let setup: String
@@ -94,7 +138,6 @@ struct Diagnostics: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Connection details", systemImage: "waveform.path.ecg").font(.headline)
             Picker("History", selection: $chart) {
                 Text("RTT · ms").tag(0)
                 Text("FPS").tag(1)
@@ -111,9 +154,14 @@ struct Diagnostics: View {
             VStack(spacing: 6) {
                 row("Session setup", setup)
                 row("Media route", data.mediaRoute)
+                row("Native pixels", readout.displays.first { $0.id == readout.activeDisplay }?.pixelSize)
+                row("Delivered pixels", readout.raster == .zero ? nil : "\(Int(readout.raster.width)) × \(Int(readout.raster.height))")
+                if readout.stalled { row("Video", "Waiting for frames") }
+                else if data.idle { row("Video", "Idle · host frames unchanged") }
+                else if data.resumed { row("Video", "Resumed · gap includes idle") }
                 row("Video codec", data.codec)
                 row("Renderer", data.metal ? "Metal fallback" : "AVFoundation")
-                row("Delivery gap · p95 / max", data.p95Gap.flatMap { p95 in
+                row("Delivery · p95 / raw max", data.p95Gap.flatMap { p95 in
                     data.maxGap.map { String(format: "%.1f / %.1f ms", p95, $0) }
                 })
                 row("Scheduled gap · p95 / max", data.scheduledP95.flatMap { p95 in
@@ -129,7 +177,7 @@ struct Diagnostics: View {
                 row("Packet loss", data.loss.map { String(format: "%.2f%%", $0) })
                 row("Stream / renderer drops", "\(data.dropped.map(String.init) ?? "—") / \(data.rendererDrops.map(String.init) ?? "—")")
                 row("WebRTC freezes", data.freezes.map(String.init))
-                row("Bandwidth", data.bandwidthLabel)
+                row("This stream", data.bandwidthLabel)
                 row("Audio", playback.status.isEmpty ? "Off" : playback.status)
             }.font(.callout)
             Divider()
@@ -137,8 +185,8 @@ struct Diagnostics: View {
                 ForEach(PlaybackMode.allCases, id: \.self) { Text($0.rawValue) }
             }
             Text(readout.mode.detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }.padding(18).frame(width: 324)
-        .task {
+        }
+        .task(id: ObjectIdentifier(readout)) {
             readout.diagnosticsVisible = true
             defer { readout.diagnosticsVisible = false }
             while !Task.isCancelled {

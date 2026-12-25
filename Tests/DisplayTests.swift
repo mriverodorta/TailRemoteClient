@@ -491,6 +491,18 @@ private func checkCrossDisplayDrag() throws {
     await shared.finish()
     guard host.virtual == nil else { throw ViewerError("Deferred workspace cleanup did not retry") }
 
+    let late = DisplayMatcher(api: host, session: "viewer", original: "panel")
+    var attempts = [WorkspaceAction]()
+    var feedback: String?
+    late.workspace = { action in attempts.append(action); return action == .adopt }
+    late.workspaceResult = { feedback = $0 }
+    late.choose("panel")
+    await late.waitForChanges()
+    _ = try await late.extend(mode, anchor: "panel")
+    _ = try await late.extend(mode, anchor: "panel")
+    await late.finish()
+    guard feedback?.contains("confirm") == true, attempts == [.resume, .adopt, .save],
+          host.virtual == nil else { throw ViewerError("Late companion or failed save not handled") }
     let legacy = DisplayMatcher(api: host, session: "viewer", original: "panel")
     legacy.workspace = { _ in false }
     legacy.choose("panel")
@@ -512,9 +524,42 @@ private func checkCrossDisplayDrag() throws {
           try JSONDecoder().decode(AudioLease.self, from: JSONEncoder().encode(request)) == request else {
         throw ViewerError("Workspace authorization accepted an unrelated session")
     }
+    let membership = AudioLease.membership(["a","b"])!
+    var audio = AudioLease(sessionID: membership, grab: true)
+    audio.groupAudio = true
+    guard audio.matchesAudio(status(["b","a"])), !audio.matchesAudio(status(["a","c"])),
+          !audio.matchesAudio(status(["a","b","c"])), !audio.matchesAudio(status(["a","b"], local: false)),
+          !audio.matches(status([membership])), AudioLease.membership(["a","a"]) == nil else {
+        throw ViewerError("Group audio ownership mismatch")
+    }
     let suite = "test.workspace." + UUID().uuidString
     let store = UserDefaults(suiteName: suite)!
     defer { store.removePersistentDomain(forName: suite) }
+    store.set("approved", forKey: "allowedAudioViewer")
+    store.set(true, forKey: "manageHostWindows")
+    let legacyAccess = CompanionPermissions(store: store)
+    guard legacyAccess.audio && legacyAccess.windows && !legacyAccess.group && !legacyAccess.layout else {
+        throw ViewerError("Legacy grants expanded")
+    }
+    var next = CompanionPermissions(peer: "new")
+    next.windows = true
+    next.save(store: store)
+    guard CompanionPermissions(store: store) == next, !next.audio else { throw ViewerError("Access coupled") }
+    let seat = DeskSeat(monitor: "left", relative: CGRect(x: -3, y: 4, width: 1.5, height: 0.8), fullScreen: false)
+    let area = CGRect(x: -1600, y: 20, width: 1600, height: 850)
+    guard let frame = seat.frame(in: area, minimum: CGSize(width: 500, height: 220)), area.contains(frame),
+          WorkspaceWindows.Result.matches(frame.offsetBy(dx: 2, dy: -2), frame),
+          !WorkspaceWindows.Result.matches(frame.offsetBy(dx: 4, dy: 0), frame) else { throw ViewerError("Placement") }
+    let legacyPair = DisplaySettings(lastLayout: .windows)
+    let desk = DisplaySettings(lastLayout: .windows, displayIDs: ["panel", "other"], seats: ["panel": seat])
+    func extra(_ id: String) -> Host.Display {
+        .init(id: id, primary: false, isVirtual: false, canRestore: nil, width: 100, height: 100,
+              pixelWidth: 200, pixelHeight: 200)
+    }
+    guard legacyPair.resume(for: [extra("other"), host.primary, extra("third")]) == nil,
+          desk.resume(for: [extra("other"), host.primary]) == .windows,
+          desk.resume(for: [extra("other"), host.primary, extra("third")]) == nil,
+          desk.resume(for: [extra("third"), host.primary]) == nil else { throw ViewerError("Unexpected displays") }
     var options = try JSONDecoder().decode(DisplaySettings.self, from: Data(#"{"positions":{}}"#.utf8))
     guard options.keepVirtual != false, options.restoreWindows != false, options.rememberLayout != false else {
         throw ViewerError("Legacy settings did not pick up workspace defaults")
