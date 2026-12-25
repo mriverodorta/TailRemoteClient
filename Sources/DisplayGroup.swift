@@ -57,13 +57,15 @@ struct DisplayCanvas {
 @MainActor struct ExtensionTarget {
     let screen: NSScreen
     let mode: ScreenMode
+    let choice: VirtualResolution
 
     static func preferredIndex(builtIn: [Bool], current: Int) -> Int {
         builtIn.indices.first { $0 != current && !builtIn[$0] }
             ?? builtIn.indices.first { $0 != current } ?? current
     }
 
-    static func preferred(for window: NSWindow?, saved: DeskSeat? = nil) -> ExtensionTarget? {
+    static func preferred(for window: NSWindow?, saved: DeskSeat? = nil, rows: [Host.Display] = [],
+                          choice: VirtualResolution = .local) -> ExtensionTarget? {
         let screens = NSScreen.screens
         guard let current = window?.screen ?? NSScreen.main, let index = screens.firstIndex(of: current) else { return nil }
         let builtIn = screens.map { screen in
@@ -71,8 +73,9 @@ struct DisplayCanvas {
             return CGDisplayIsBuiltin(id.uint32Value) != 0
         }
         let screen = saved?.screen ?? screens[preferredIndex(builtIn: builtIn, current: index)]
-        guard let mode = try? ScreenMode(size: screen.frame.size, scale: screen.backingScaleFactor) else { return nil }
-        return ExtensionTarget(screen: screen, mode: mode)
+        let local = try? ScreenMode(size: screen.frame.size, scale: screen.backingScaleFactor)
+        guard let mode = choice.resolve(rows, local: local) else { return nil }
+        return ExtensionTarget(screen: screen, mode: mode, choice: choice)
     }
 }
 
@@ -102,6 +105,12 @@ struct DisplayCanvas {
     private var startup: Task<Void, Never>?
     private var screens = [Host.Display]()
     private var panes = [DisplayPane]()
+    var virtualSession: Session? {
+        guard open, presented, extensionTarget != nil, recovering.isEmpty,
+              panes.count == 1, let pane = panes.first, pane.id == "virtual",
+              pane.session.phase == .live, pane.session.streamID != nil else { return nil }
+        return pane.session
+    }
     private var pendingClose = [Task<Void, Never>]()
     private var open = true
     private var presented = false
@@ -120,7 +129,7 @@ struct DisplayCanvas {
     }
 
     func evaluateQuality() {
-        guard presented, open, let owner, owner.options.screens.adaptive == true,
+        guard presented, open, let owner, !owner.readout.preparing, owner.options.screens.adaptive == true,
               owner.options.screens.nativeStreams != true, recovering.isEmpty,
               let root = owner.surface, !root.busy, !owner.readout.inputBlocked,
               !owner.playback.settings.grab, !owner.playback.checking,
@@ -274,8 +283,10 @@ struct DisplayCanvas {
                 }
                 defer { matcher.prepareArrangement = nil; arrangement?.cancel() }
                 if let extensionTarget {
+                    let creating = !owner.readout.displays.contains { $0.kind == .virtual }
                     let rows = try await matcher.extend(extensionTarget.mode, anchor: anchor)
                     guard open else { return }
+                    if creating && matcher.createdVirtual { owner.rememberResolution(extensionTarget.choice) }
                     screens = rows.sorted { $0.kind == .physical && $1.kind == .virtual }
                     owner.readout.displays = screens
                 } else {
@@ -316,6 +327,12 @@ struct DisplayCanvas {
         readout.screenSettings = owner.readout.screenSettings
         readout.arrangement = owner.readout.arrangement
         readout.chooseDisplay = { [weak self] id in self?.owner?.readout.chooseDisplay?(id) }
+        if extensionTarget != nil {
+            readout.manageVirtual = owner.readout.manageVirtual
+            readout.extensionTarget = owner.readout.extensionTarget
+            readout.canManageVirtual = owner.readout.canManageVirtual
+            readout.createdVirtual = owner.readout.createdVirtual
+        }
         let id = pane.id
         readout.selectLayout = { [weak self] mode in
             guard let self else { return }
@@ -456,9 +473,10 @@ struct DisplayCanvas {
     func focusWindow(_ id: String) -> Bool {
         guard open, presented, layout == .windows else { return false }
         let desktop = id == anchor ? owner?.surface : panes.first { $0.id == id }?.desktop
-        guard let desktop, let window = desktop.window else { return false }
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(desktop)
+        guard let desktop, desktop.window != nil, let target = desktop.stage else { return false }
+        let viewers = [owner?.surface?.stage] + panes.map { $0.desktop.stage }
+        let source = viewers.compactMap { $0 }.first { $0.capturesShortcuts && $0.canCapture }
+        target.focusDisplay(from: source)
         return true
     }
 
@@ -530,9 +548,9 @@ struct DisplayCanvas {
         let title = owner.target?.name ?? "Remote Desktop"
         let child = session
         let audio = owner.playback
-        let stage = StageView(desktop: desktop) { [weak self] capture in
+        let stage = StageView(desktop: desktop) { [weak self] fullScreen, capture in
             AnyView(SessionToolbar(name: title, dimensions: child.dimensions, kind: child.displayKind,
-                fullScreen: capture != nil, capture: capture ?? .off,
+                fullScreen: fullScreen, capture: capture,
                 route: child.isLAN ? .lan : .tailscale, readout: child.readout, playback: audio,
                 shortcuts: { child.surface?.stage?.toggleShortcuts() },
                 toggle: { child.surface?.stage?.toggleDisplay() },

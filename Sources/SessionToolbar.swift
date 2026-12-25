@@ -143,10 +143,8 @@ struct SessionToolbar: View {
                 .disabled(!playback.canToggle)
                 .opacity(playback.canToggle ? 1 : 0.4)
                 .accessibilityValue(playback.status)
-            if fullScreen {
-                ToolbarIcon(symbol: capture == .active ? "keyboard.fill" : "keyboard",
-                            label: shortcutHelp, selected: capture == .active, action: shortcuts)
-            }
+            ToolbarIcon(symbol: capture == .active ? "keyboard.fill" : "keyboard",
+                        label: shortcutHelp, selected: capture == .active, action: shortcuts)
             ToolbarIcon(symbol: fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                         label: fullScreen ? "Exit full screen" : "Enter full screen", action: toggle)
             ToolbarIcon(symbol: "power", label: readout.isAdditional ? "Close this display" : readout.layout == .single ? "Disconnect from \(name)" : "Disconnect all displays from \(name)", destructive: true, action: disconnect)
@@ -185,7 +183,7 @@ private struct ToolbarIcon: View {
             Image(systemName: symbol)
                 .font(.system(size: controlSize == .small ? 13 : 14, weight: .semibold))
                 .foregroundStyle(selected ? Color.white : destructive ? .red : .primary)
-                .frame(width: controlSize == .small ? 26 : 30, height: controlSize == .small ? 26 : 30)
+                .frame(width: controlSize == .regular ? 30 : 26, height: controlSize == .regular ? 30 : 26)
                 .background {
                     Circle().fill(selected ? Color.accentColor :
                         (destructive ? Color.red : .primary).opacity(hovered ? 0.13 : 0))

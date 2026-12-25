@@ -2,6 +2,12 @@ import SwiftUI
 import Charts
 private typealias DiagnosticState<Value> = SwiftUI.State<Value>
 
+enum VirtualDisplayAction {
+    case add(VirtualResolution)
+    case resize(Host.Display, VirtualResolution)
+    case remove(Host.Display)
+}
+
 @MainActor final class VideoReadout: ObservableObject {
     @Published var value = VideoPerformance()
     @Published var children = [VideoReadout]()
@@ -31,14 +37,17 @@ private typealias DiagnosticState<Value> = SwiftUI.State<Value>
     var isAdditional = false
     @Published var companionNote: String?
     var reconnectDisplay: (() -> Void)?
+    var manageVirtual: ((VirtualDisplayAction) -> Void)?
     var createdVirtual: (() -> Bool)?
     var extensionTarget: (() -> ExtensionTarget?)?
-    var extendDesktop: ((DisplayLayout) -> Void)?
+    var canManageVirtual: ((Host.Display) -> Bool)?
+    var extendDesktop: ((DisplayLayout, VirtualResolution) -> Void)?
     var selectLayout: ((DisplayLayout) -> Void)?
     var saveScreens: ((DisplaySettings) -> Bool)?
     var refreshArrangement: (() async -> Void)?
     var selectorVisible = false
     var toolbarBusy: Bool { selectorVisible || diagnosticsVisible }
+    weak var desktop: DesktopView?
     var chooseDisplay: ((String?) -> Void)?
     var changeMode: ((PlaybackMode) -> Void)?
     var refreshHost: (() async -> Void)?
@@ -74,8 +83,10 @@ private typealias DiagnosticState<Value> = SwiftUI.State<Value>
         isAdditional = false
         companionNote = nil
         reconnectDisplay = nil
+        manageVirtual = nil
         createdVirtual = nil
         extensionTarget = nil
+        canManageVirtual = nil
         extendDesktop = nil
         selectLayout = nil
         saveScreens = nil

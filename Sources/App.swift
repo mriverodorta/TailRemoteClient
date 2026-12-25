@@ -182,8 +182,8 @@ struct ViewerWindow: View {
                     }.controlSize(.large)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             case .live:
-                Desktop(session: session, size: session.dimensions) { capture in
-                    AnyView(controls(fullScreen: capture != nil, capture: capture ?? .off))
+                Desktop(session: session, size: session.dimensions) { fullScreen, capture in
+                    AnyView(controls(fullScreen: fullScreen, capture: capture))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(.black)
                 .onReceive(session.playback.$supportsGrab.removeDuplicates()) { _ in

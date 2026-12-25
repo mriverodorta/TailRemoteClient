@@ -25,13 +25,15 @@ struct CapturedKeyboard {
     private static let hyperKeys: [UInt16] = [59, 58, 56, 55]
 
     mutating func route(_ type: CGEventType, code: UInt16, flags: NSEvent.ModifierFlags,
-                        repeated: Bool = false) -> Action {
+                        repeated: Bool = false, switching: Bool = false) -> Action {
         let mods = flags.intersection([.control, .command, .option, .shift])
         if type == .keyDown && code == ShortcutChoice.capture.code && mods == [.control, .option, .shift] && !hyper {
             return repeated ? .send([]) : .release
         }
         // Preserve the system's emergency exit.
         if type == .keyDown && code == 53 && mods == [.command, .option] && !hyper { return .pass }
+        // Swallow captured keys during a display change, with no delayed replay.
+        if switching, Keyboard.keys[code] != nil || (mapF20 && code == 90) { return .send([]) }
         if mapF20, code == 90, type == .keyDown || type == .keyUp {
             guard hyper != (type == .keyDown) else { return .send([]) }
             hyper = type == .keyDown
@@ -78,7 +80,7 @@ struct CapturedKeyboard {
 }
 
 @MainActor final class KeyboardCapture {
-    private weak var window: DisplayWindow?
+    private weak var stage: StageView?
     private final class Tap {
         let port: CFMachPort
         init(_ port: CFMachPort) { self.port = port }
@@ -87,16 +89,18 @@ struct CapturedKeyboard {
     private var tapOwner: Tap?
     private var source: CFRunLoopSource?
     private var keyboard = CapturedKeyboard()
+    private let gestures = SpaceGestureCapture()
+    private(set) var capturingGestures = false
 
     enum Failure: String, Error {
         case permission = "Allow TailRemote Client in Privacy & Security, then try again."
         case secure = "Secure Input is active. Remote shortcuts are off."
         case unavailable = "Keyboard capture unavailable. Remote shortcuts are off."
-        case focus = "Focus the full-screen viewer and try again."
+        case focus = "Focus the viewer and try again."
         case interrupted = "Keyboard capture stopped. Remote shortcuts are off."
     }
 
-    func start(in window: DisplayWindow, promptForPermission: Bool) throws {
+    func start(in stage: StageView, promptForPermission: Bool) throws {
         guard AXIsProcessTrusted() else {
             if promptForPermission {
                 let prompt = ["AXTrustedCheckOptionPrompt": true]
@@ -104,7 +108,7 @@ struct CapturedKeyboard {
             }
             throw Failure.permission
         }
-        guard window.canCapture else { throw Failure.focus }
+        guard stage.canCapture else { throw Failure.focus }
         guard !IsSecureEventInputEnabled() else { throw Failure.secure }
         let mask = [CGEventType.keyDown, .keyUp, .flagsChanged].reduce(CGEventMask(0)) {
             $0 | (1 << $1.rawValue)
@@ -134,30 +138,45 @@ struct CapturedKeyboard {
         // Snapshot for this capture. stop() releases all synthetic modifiers
         // before a different mapping can become active.
         keyboard.mapF20 = !UserDefaults.standard.bool(forKey: "literalF20")
-        self.window = window
+        self.stage = stage
         tapOwner = Tap(tap)
         self.source = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
         guard CGEvent.tapIsEnabled(tap: tap) else { stop(); throw Failure.unavailable }
         sessionOnly = hidTap == nil
+        capturingGestures = gestures.start(stage, keyboardAtHID: !sessionOnly)
+    }
+
+    func resetHeldInput() {
+        let mapping = keyboard.mapF20
+        keyboard = CapturedKeyboard()
+        keyboard.mapF20 = mapping
+        gestures.cancelSwipe()
+    }
+
+    func transfer(to stage: StageView) {
+        resetHeldInput()
+        self.stage = stage
+        if capturingGestures { gestures.transfer(to: stage) }
     }
 
     private(set) var sessionOnly = false
 
     private func receive(_ type: CGEventType, _ event: CGEvent) -> Bool {
-        guard let window, window.capturesShortcuts else { return false }
+        guard let stage, stage.capturesShortcuts else { return false }
         guard type != .tapDisabledByTimeout, type != .tapDisabledByUserInput,
               !IsSecureEventInputEnabled() else {
-            window.stopCapture(.interrupted)
+            stage.stopCapture(.interrupted)
             return false
         }
-        guard let desktop = window.stage?.desktop, desktop.inputReady else {
-            window.stopCapture()
+        let desktop = stage.desktop
+        guard desktop.captureReady else {
+            stage.stopCapture()
             return false
         }
-        guard window.canCapture else {
-            window.pauseCapture()
+        guard stage.canCapture else {
+            stage.pauseCapture()
             return false
         }
         let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
@@ -167,10 +186,10 @@ struct CapturedKeyboard {
            desktop.stage?.session?.readout.displayShortcut(code, flags: flags, repeated: repeated) == true {
             return true
         }
-        switch keyboard.route(type, code: code, flags: flags, repeated: repeated) {
+        switch keyboard.route(type, code: code, flags: flags, repeated: repeated, switching: desktop.switchingDisplay) {
         case .pass: return false
         case .release:
-            window.stopCapture()
+            stage.stopCapture()
             return true
         case .send(let strokes):
             for stroke in strokes { desktop.sendKey(stroke) }
@@ -179,12 +198,14 @@ struct CapturedKeyboard {
     }
 
     func stop() {
+        gestures.stop()
+        capturingGestures = false
         if let tapOwner { CGEvent.tapEnable(tap: tapOwner.port, enable: false) }
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         source = nil
         tapOwner = nil
         sessionOnly = false
-        window = nil
+        stage = nil
         keyboard = CapturedKeyboard()
     }
 

@@ -262,9 +262,9 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         let originalAspect = window.contentAspectRatio
         let size = CGSize(width: 3456, height: 2234)
         let readout = VideoReadout()
-        let stage = StageView { capture in
+        let stage = StageView { fullScreen, capture in
             AnyView(SessionToolbar(name: "Studio", dimensions: size, kind: .physical,
-                                   fullScreen: capture != nil, capture: capture ?? .off,
+                                   fullScreen: fullScreen, capture: capture,
                                    readout: readout, playback: Playback(), shortcuts: {}, toggle: {}, disconnect: {}))
         }
         stage.desktop.videoSize = size
@@ -321,7 +321,7 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
                                  backing: .buffered, defer: false)
         viewer.isReleasedWhenClosed = false
         defer { viewer.close() }
-        let stage = StageView { _ in AnyView(EmptyView()) }
+        let stage = StageView { _, _ in AnyView(EmptyView()) }
         viewer.contentView = stage
         for userExit in [true, false] {
             let child = DisplayWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -461,7 +461,8 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
                 context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
         }
         let center = click(300)
-        let mode = window.capture
+        guard let stage = window.stage else { throw ViewerError("Missing capture stage") }
+        let mode = stage.capture
         var starts = 0
         func simulateClick(ready: @escaping () -> Bool) {
             mode.resume(while: { true }, focus: {}, when: ready) { starts += 1; mode.started() }
@@ -511,13 +512,13 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         try await Task.sleep(for: .milliseconds(100))
         simulateEntry()
         simulateClick { true }
-        guard focusRequests == 2, starts == 1, window.capturesShortcuts else {
+        guard focusRequests == 2, starts == 1, stage.capturesShortcuts else {
             throw ViewerError("Pointer re-entry failed or captured twice")
         }
-        window.pauseCapture()
+        stage.pauseCapture()
         simulateEntry()
-        guard starts == 2, window.capturesShortcuts else { throw ViewerError("Second resume failed") }
-        window.pauseCapture()
+        guard starts == 2, stage.capturesShortcuts else { throw ViewerError("Second resume failed") }
+        stage.pauseCapture()
         focused = false
         simulateClick { focused }
         window.restorePresentation()
@@ -526,7 +527,7 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         guard starts == 2, mode.state == .paused else { throw ViewerError("Stale click survived focus loss") }
         focused = false
         simulateEntry()
-        window.toggleShortcuts()
+        stage.toggleShortcuts()
         focused = true
         simulateEntry()
         simulateClick { true }
@@ -534,11 +535,11 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         guard focusRequests == 4, starts == 2, mode.state == .off, !desktop.acceptsFirstMouse(for: center) else {
             throw ViewerError("Manual release did not cancel automatic resume")
         }
-        window.capture.started()
-        window.pauseCapture()
+        stage.capture.started()
+        stage.pauseCapture()
         simulateClick { true }
-        guard starts == 3, window.capturesShortcuts else { throw ViewerError("Click fallback failed") }
-        window.toggleShortcuts()
+        guard starts == 3, stage.capturesShortcuts else { throw ViewerError("Click fallback failed") }
+        stage.toggleShortcuts()
         simulateEntry()
         guard mode.state == .off, starts == 3 else {
             throw ViewerError("Toggling active capture did not disable automatic resume")
@@ -548,7 +549,7 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
 
     @MainActor static func checkCapture(viewer: Receiver, server: TestHost) async throws {
         // Feed only this test's AppKit objects. Nothing enters the system event queue.
-        let stage = StageView { _ in AnyView(EmptyView()) }
+        let stage = StageView { _, _ in AnyView(EmptyView()) }
         let frame = NSRect(x: 0, y: 0, width: 800, height: 600)
         let window = DisplayWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -577,7 +578,7 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
               Keyboard.route(48, flags: .command, capture: true) == .remote,
               Keyboard.route(12, flags: .command, capture: true) == .remote,
               Keyboard.route(13, flags: .command, capture: true) == .remote,
-              !window.capturesShortcuts else { throw ViewerError("Unexpected shortcut routing") }
+              !stage.capturesShortcuts else { throw ViewerError("Unexpected shortcut routing") }
         let start = server.received.count
         let letter = [Wire.key("KeyA", down: true, mods: 0), Wire.key("KeyA", down: false, mods: 0)]
         func typeLetter() {
@@ -586,8 +587,8 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         }
         // This offscreen window must never install a real event tap.
         typeLetter()
-        window.toggleShortcuts()
-        guard !window.capturesShortcuts else { throw ViewerError("Unfocused capture started") }
+        stage.toggleShortcuts()
+        guard !stage.capturesShortcuts else { throw ViewerError("Unfocused capture started") }
         var keyboard = CapturedKeyboard()
         func send(_ type: CGEventType, _ code: UInt16, _ flags: NSEvent.ModifierFlags) throws {
             guard case let .send(strokes) = keyboard.route(type, code: code, flags: flags)
@@ -1046,6 +1047,7 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
     }
     let start = host.received.count
     root.mouseDown(with: mouse(.leftMouseDown,720))
+    guard !root.sendSpace(.previous), !tile.sendSpace(.next) else { throw ViewerError("Space switch while dragging") }
     root.mouseUp(with: mouse(.leftMouseUp,240))
     for _ in 0..<80 where other.received.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
     let down = Wire.pointer(Point(x:32768,y:32768),button:0,down:true,mods:0,sequence:1)
@@ -1074,6 +1076,51 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
             throw ViewerError("Incorrect cross-screen drag routing")
         }
     }
+    func verifySpaces(_ view: DesktopView, _ recipient: TestHost, _ idle: TestHost) async throws {
+        let before = recipient.received.count, untouched = idle.received.count
+        for action in SpaceAction.allCases {
+            guard view.sendSpace(action, at: Point(x: 123, y: 456)) else { throw ViewerError("Space send failed") }
+        }
+        for _ in 0..<60 where recipient.received.count < before + 20 { try await Task.sleep(for: .milliseconds(20)) }
+        let packets = Array(recipient.received.dropFirst(before))
+        guard packets.count == 20, idle.received.count == untouched else { throw ViewerError("Wrong Space destination") }
+        for (index, key) in ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].enumerated() {
+            let start = index * 5
+            guard packets[start].prefix(6) == Data([1, 0, 123, 0, 200, 1]),
+                  Array(packets[start+1...start+4]) == [
+                    Wire.key("ControlLeft", down: true, mods: 2), Wire.key(key, down: true, mods: 2),
+                    Wire.key(key, down: false, mods: 2), Wire.key("ControlLeft", down: false, mods: 0)
+                  ] else { throw ViewerError("Remote Space pointer or shortcut order") }
+        }
+    }
+    // Drive the same route as the session event filter using samples in
+    // memory only. The tests never post events to WindowServer.
+    var gesture = SpaceSwipeRoute()
+    func sample(_ phase: SpaceSwipe.Phase, x: CGFloat, y: CGFloat = 240, buttons: Int = 0) -> Bool {
+        let point = window.convertPoint(toScreen: root.convert(CGPoint(x: x, y: y), to: nil))
+        return gesture.handle(.init(axis: .horizontal, phase: phase, distance: -0.32, velocity: 0),
+                              in: root, at: point, buttons: buttons, now: 1, reverse: false)
+    }
+    let prior = (host.received.count, other.received.count)
+    guard !sample(.began, x: 720, y: 20), !sample(.began, x: 720, buttons: 1),
+          sample(.began, x: 240), sample(.changed, x: 720), sample(.ended, x: 240),
+          sample(.began, x: 720), sample(.cancelled, x: 720),
+          sample(.began, x: 720, buttons: 8), sample(.ended, x: 720, buttons: 8),
+          sample(.began, x: 240), sample(.ended, x: 240) else {
+        throw ViewerError("Gesture ownership, thumb button or letterbox routing failed")
+    }
+    for _ in 0..<60 where host.received.count < prior.0 + 5 || other.received.count < prior.1 + 5 {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    for batch in [host.received.dropFirst(prior.0), other.received.dropFirst(prior.1)] {
+        guard batch.count == 5, batch.first?.prefix(6) == Data([1,0,0,128,0,128]),
+              batch.dropFirst(2).first == Wire.key("ArrowRight", down: true, mods: 2) else {
+            throw ViewerError("Swipe leaked across panes or sent the wrong direction")
+        }
+    }
+    print("End-to-end swipe targeting, thumb button, cancellation and letterbox checks passed")
+    try await verifySpaces(root, host, other)
+    try await verifySpaces(tile, other, host)
     root.clearCanvas()
     root.layoutSubtreeIfNeeded()
     guard tile.superview == nil, root.target(at: CGPoint(x:720,y:240)) === root else {
@@ -1094,22 +1141,109 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         guard let p = tile.dragPoint(at: screen), p.x == 16384, p.y == 49151,
               root.dragPoint(at: screen) == nil else { throw ViewerError("Window drag transform failed") }
     }
+    try await verifySpaces(tile, other, host)
+    print("Ordered Space commands on both panes and a separate window passed")
     // The full-screen edge pauses keyboard capture without dropping a held
     // button. Losing focus must still release the button on the first stream.
     window.contentView = nil
-    let stage = StageView(desktop: root) { _ in AnyView(EmptyView()) }
+    var toolbarState: CaptureMode.State?
+    let stage = StageView(desktop: root) { fullScreen, state in
+        toolbarState = fullScreen ? nil : state
+        return AnyView(EmptyView())
+    }
     window.contentView = stage
     root.frame = rect
     root.layout()
+    // Never install a system tap from a test. Simulate the successful start
+    // and drive the actual window notifications, shortcut and WebRTC channel.
+    guard window.makeFirstResponder(root), toolbarState == .off, !stage.canCapture,
+          !root.acceptsFirstMouse(for: mouse(.leftMouseDown, 480)) else {
+        throw ViewerError("An inactive window armed capture without opt-in")
+    }
+    let before = host.received.count
+    stage.capture.started()
+    stage.refreshToolbar()
+    guard let videoArea = stage.trackingAreas.first(where: { $0.owner === stage }),
+          let frameArea = stage.superview?.trackingAreas.first(where: { $0.owner === stage }) else {
+        throw ViewerError("Missing windowed capture tracking areas")
+    }
+    stage.handleWindowExit(from: videoArea, at: CGPoint(x: 150, y: rect.height + 4))
+    guard toolbarState == .active else { throw ViewerError("Title bar interrupted window capture") }
+    stage.handleWindowExit(from: frameArea, at: CGPoint(x: -1, y: 200))
+    guard toolbarState == .paused else { throw ViewerError("Window exit retained capture") }
+    stage.capture.started()
+    root.sendKey(.init(code: 55, down: true, mods: 8))
+    NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+    for _ in 0..<60 where host.received.count < before + 2 { try await Task.sleep(for: .milliseconds(20)) }
+    let held = [Wire.key("MetaLeft", down: true, mods: 8), Wire.key("MetaLeft", down: false, mods: 0)]
+    guard Array(host.received.dropFirst(before)) == held, toolbarState == .paused,
+          root.acceptsFirstMouse(for: mouse(.leftMouseDown, 480)),
+          !root.acceptsFirstMouse(for: mouse(.leftMouseDown, -10)) else {
+        throw ViewerError("Window focus loss failed to release held keys or arm click resume")
+    }
+    func toggle(repeated: Bool) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .option, .shift],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "G",
+            charactersIgnoringModifiers: "g", isARepeat: repeated, keyCode: 5)!
+    }
+    guard root.performKeyEquivalent(with: toggle(repeated: true)), toolbarState == .paused,
+          root.performKeyEquivalent(with: toggle(repeated: false)), toolbarState == .off else {
+        throw ViewerError("Window capture toggle failed or auto-repeated")
+    }
+    stage.capture.started()
+    NotificationCenter.default.post(name: NSWindow.didMiniaturizeNotification, object: window)
+    guard toolbarState == .paused else { throw ViewerError("Minimizing kept capture active") }
+    root.keyDown(with: toggle(repeated: false))
+    guard toolbarState == .off else { throw ViewerError("Window shortcut failed to release capture") }
+    stage.capture.started()
+    NotificationCenter.default.post(name: NSApplication.willResignActiveNotification, object: NSApp)
+    guard toolbarState == .paused else { throw ViewerError("Application switch kept capture active") }
+    stage.leave()
+    guard stage.capture.state == .off else { throw ViewerError("Closing kept capture armed") }
+    print("Windowed capture, title bar state, held keys, click resume, shortcut, focus, minimize and close passed")
+    // Simulate a single-stream switch between two confirmed desktops.
+    // The user's grab survives, but no input should hit a stale picture.
+    let session = Session()
+    stage.session = session
+    let startSwitch = host.received.count
+    stage.capture.started()
+    root.sendKey(.init(code: 55, down: true, mods: 8))
+    root.suspendInput(forDisplayChange: true)
+    session.readout.switching = true
+    root.sendKey(.init(code: 48, down: true, mods: 8))
+    root.mouseDown(with: mouse(.leftMouseDown, 480))
+    var filter = CapturedKeyboard()
+    guard stage.capturesShortcuts, root.captureReady, !root.inputReady,
+          !root.sendSpace(.next), sample(.began, x: 480),
+          filter.route(.keyDown, code: 48, flags: .command, switching: true) == .send([]),
+          filter.route(.keyDown, code: 5, flags: [.control, .option, .shift], switching: true) == .release,
+          filter.route(.keyDown, code: 53, flags: [.command, .option], switching: true) == .pass else {
+        throw ViewerError("Display change dropped capture, leaked input or blocked release")
+    }
+    session.readout.switching = false
+    guard sample(.ended, x: 480), stage.capturesShortcuts, root.inputReady else {
+        throw ViewerError("Display change failed to drain a swipe or restore input")
+    }
+    root.sendKey(.init(code: 0, down: true, mods: 0))
+    root.sendKey(.init(code: 0, down: false, mods: 0))
+    for _ in 0..<60 where host.received.count < startSwitch + 4 { try await Task.sleep(for: .milliseconds(20)) }
+    guard Array(host.received.dropFirst(startSwitch)) == held + [
+        Wire.key("KeyA", down: true, mods: 0), Wire.key("KeyA", down: false, mods: 0)
+    ] else { throw ViewerError("Display change replayed input or left Command held") }
+    session.readout.stalled = true
+    guard !root.captureReady else { throw ViewerError("Capture allowed on stalled display") }
+    stage.session = nil
+    stage.stopCapture(notify: false)
+    print("Continuous capture, safe switch interval, emergency exit, swipe cancellation and fresh input passed")
     let full = DisplayWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
     full.isReleasedWhenClosed = false
     defer { full.close() }
     full.stage = stage
-    full.capture.started()
+    stage.capture.started()
     let count = host.received.count
     root.mouseDown(with: mouse(.leftMouseDown,480))
-    full.pauseCapture(leavingScreen: true)
-    guard root.crossing, full.capture.state == .paused else { throw ViewerError("Crossing lost the held button") }
+    stage.pauseCapture(leavingScreen: true)
+    guard root.crossing, stage.capture.state == .paused else { throw ViewerError("Crossing lost the held button") }
     full.restorePresentation()
     for _ in 0..<60 where host.received.count < count + 2 { try await Task.sleep(for: .milliseconds(20)) }
     guard !root.crossing, host.received.dropFirst(count).map({ $0.first }) == [2,3] else {

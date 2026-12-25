@@ -44,107 +44,6 @@ import SwiftUI
     override var canBecomeKey: Bool { true }
     private var previousPresentation: NSApplication.PresentationOptions?
     weak var stage: StageView?
-    let capture = CaptureMode()
-    var capturesShortcuts: Bool { capture.state == .active }
-    private let keyboard = KeyboardCapture()
-    var canCapture: Bool {
-        guard let desktop = stage?.desktop else { return false }
-        return NSApp.isActive && isKeyWindow && isVisible && parent != nil &&
-            firstResponder === desktop && desktop.inputReady &&
-            NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
-    }
-
-    func toggleShortcuts() {
-        if capture.state != .off { stopCapture(); return }
-        guard let stage else { return }
-        guard isKeyWindow, isVisible, parent != nil else { return }
-        stage.desktop.releaseKeys()
-        makeFirstResponder(stage.desktop)
-        startCapture(manual: true)
-    }
-
-    private var pointerOverViewer: Bool {
-        guard isVisible, parent != nil, stage?.desktop.inputReady == true,
-              NSEvent.pressedMouseButtons == 0, let surface = contentView as? OverlaySurface else { return false }
-        let point = NSEvent.mouseLocation
-        return frame.contains(point) && !surface.covers(convertPoint(fromScreen: point)) &&
-            NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == windowNumber
-    }
-
-    enum ResumeTrigger { case entry, click }
-
-    func resumeCapture(on trigger: ResumeTrigger) {
-        if trigger == .entry && stage?.session?.options.resumeCapture == false { return }
-        capture.resume(while: { [weak self] in
-            trigger == .click || self?.pointerOverViewer == true
-        }, focus: {
-            guard let desktop = stage?.desktop else { return }
-            if trigger == .entry {
-                if !NSApp.isActive { NSApp.activate() }
-                if !isKeyWindow { makeKeyAndOrderFront(nil) }
-            }
-            makeFirstResponder(desktop)
-        }, when: { [weak self] in self?.canCapture == true }) { [weak self] in
-            self?.startCapture(manual: false)
-        }
-    }
-
-    private func startCapture(manual: Bool) {
-        guard let stage, let surface = contentView as? OverlaySurface else { return }
-        do {
-            try keyboard.start(in: self, promptForPermission: manual)
-            capture.started()
-            stage.refreshToolbar()
-            surface.showShortcutMode(true, limited: keyboard.sessionOnly)
-        } catch {
-            capture.stop()
-            stage.refreshToolbar()
-            surface.showShortcutMode(false, failure: error as? KeyboardCapture.Failure ?? .unavailable)
-        }
-    }
-
-    private var resumeAfterDisplay = false
-    func pauseForSwitch() {
-        guard capturesShortcuts else { return }
-        resumeAfterDisplay = true
-        capture.pause()
-        keyboard.stop()
-        stage?.refreshToolbar()
-    }
-
-    func resumeAfterSwitch() {
-        guard resumeAfterDisplay else { return }
-        resumeAfterDisplay = false
-        if capture.state == .paused, canCapture { startCapture(manual: false) }
-    }
-
-    func pauseCapture(leavingScreen: Bool = false) {
-        resumeAfterDisplay = false
-        let wasActive = capturesShortcuts
-        capture.pause()
-        stage?.refreshToolbar()
-        guard wasActive else { return }
-        keyboard.stop()
-        // AppKit still owns the drag in this window while the pointer crosses
-        // onto another monitor. Focus loss must always release everything.
-        if leavingScreen, let desktop = stage?.desktop, desktop.crossing {
-            desktop.releaseKeys()
-        } else {
-            stage?.desktop.releaseInput()
-        }
-        (contentView as? OverlaySurface)?.showShortcutMode(false, paused: true)
-    }
-
-    func stopCapture(_ failure: KeyboardCapture.Failure? = nil) {
-        resumeAfterDisplay = false
-        guard capture.state != .off else { return }
-        capture.stop()
-        keyboard.stop()
-        stage?.desktop.releaseKeys()
-        stage?.refreshToolbar()
-        (contentView as? OverlaySurface)?.showShortcutMode(false, failure: failure)
-    }
-
     // The full-screen transition can reset the menu policy after didEnter.
     // Apply it to the active display window, including after switching apps.
     override func becomeKey() {
@@ -172,7 +71,7 @@ import SwiftUI
     }
 
     @objc func restorePresentation() {
-        pauseCapture()
+        stage?.pauseCapture()
         stage?.desktop.releaseInput()
         level = .normal
         if let previousPresentation { NSApp.presentationOptions = previousPresentation }
@@ -211,9 +110,9 @@ import SwiftUI
         if stage.session?.readout.displayShortcut(event.keyCode, flags: event.modifierFlags, repeated: event.isARepeat) == true {
             return true
         }
-        switch Keyboard.route(event.keyCode, flags: event.modifierFlags, capture: capturesShortcuts) {
+        switch Keyboard.route(event.keyCode, flags: event.modifierFlags, capture: stage.capturesShortcuts) {
         case .toggle:
-            if !event.isARepeat { toggleShortcuts() }
+            if !event.isARepeat { stage.toggleShortcuts() }
         case .exit:
             if !event.isARepeat { toggleFullScreen(nil) }
         case .remote:
@@ -298,7 +197,7 @@ private final class ToolbarRegion: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        (window as? DisplayWindow)?.resumeCapture(on: .entry)
+        (window as? DisplayWindow)?.stage?.resumeCapture(on: .entry)
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -306,7 +205,7 @@ private final class ToolbarRegion: NSView {
         guard let display = window as? DisplayWindow else { return }
         let point = display.convertPoint(toScreen: event.locationInWindow)
         if !display.frame.contains(point), NSScreen.screens.contains(where: { $0.frame.contains(point) }) {
-            display.pauseCapture(leavingScreen: true)
+            display.stage?.pauseCapture(leavingScreen: true)
         }
     }
 
@@ -357,14 +256,8 @@ private final class ToolbarRegion: NSView {
         }
     }
 
-    func showShortcutMode(_ captured: Bool, failure: KeyboardCapture.Failure? = nil, limited: Bool = false,
-                          paused: Bool = false) {
-        let enabled = limited ? "Limited capture · Raycast may keep shortcuts" : "Remote shortcuts on"
-        let auto = (window as? DisplayWindow)?.stage?.session?.options.resumeCapture != false
-        let resume = auto ? "Move the pointer back to resume" : "Click the viewer to resume"
-        let disabled = paused ? "Remote shortcuts off  ·  " + resume : "Remote shortcuts off"
-        let title = failure?.rawValue ?? (captured ? "\(enabled)  ·  \(Keyboard.captureShortcut) to release" : disabled)
-        let duration: Duration = failure == nil ? .seconds(1.8) : .seconds(5)
+    func showShortcutMode(_ title: String, failed: Bool) {
+        let duration: Duration = failed ? .seconds(5) : .seconds(1.8)
         noticeTimeout?.cancel()
         modeNotice?.removeFromSuperview()
         let notice = ShortcutNotice(rootView: Text(title).font(.body.weight(.medium))
@@ -410,62 +303,89 @@ private final class ToolbarRegion: NSView {
     weak var session: Session?
     let desktop: DesktopView
     private var display: DisplayWindow?
-    private var toolbar: (CaptureMode.State?) -> AnyView
+    let capture = CaptureMode()
+    private var keyboard = KeyboardCapture()
+    private weak var trackedFrame: NSView?
+    private var frameTracking: NSTrackingArea?
+    private var toolbar: (Bool, CaptureMode.State) -> AnyView
     private var host: NSHostingView<AnyView>?
     private var titleBar: SessionTitleBar?
     private weak var greenButton: NSButton?
     private weak var originalTarget: AnyObject?
     private var originalAction: Selector?
 
-    convenience init(toolbar: @escaping (CaptureMode.State?) -> AnyView) {
+    convenience init(toolbar: @escaping (Bool, CaptureMode.State) -> AnyView) {
         self.init(desktop: DesktopView(frame: .zero), toolbar: toolbar)
     }
 
-    init(desktop: DesktopView, toolbar: @escaping (CaptureMode.State?) -> AnyView) {
+    init(desktop: DesktopView, toolbar: @escaping (Bool, CaptureMode.State) -> AnyView) {
         self.desktop = desktop
         self.toolbar = toolbar
         super.init(frame: .zero)
         desktop.stage = self
         desktop.autoresizingMask = [.width, .height]
         addSubview(desktop)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseEnteredAndExited,
+            .inVisibleRect, .enabledDuringMouseDrag], owner: self, userInfo: nil))
     }
 
     required init?(coder: NSCoder) { fatalError("Programmatic view") }
 
-    func updateToolbar(_ view: @escaping (CaptureMode.State?) -> AnyView) {
+    func updateToolbar(_ view: @escaping (Bool, CaptureMode.State) -> AnyView) {
         toolbar = view
-        if display == nil { titleBar?.update(view: toolbar(nil), video: desktop.fittingVideoSize) }
         refreshToolbar()
     }
 
-    func resizeAudioControls() {
-        if display == nil { titleBar?.update(view: toolbar(nil), video: desktop.fittingVideoSize) }
-        else { refreshToolbar() }
-    }
+    func resizeAudioControls() { refreshToolbar() }
 
     func refreshToolbar() {
-        guard let host, let display else { return }
+        guard let display else {
+            titleBar?.update(view: toolbar(false, capture.state), video: desktop.fittingVideoSize)
+            return
+        }
+        guard let host else { return }
         let width = display.frame.width
         let size: ControlSize = width < 740 ? .mini : width < 890 ? .small : .regular
         guard let surface = display.contentView as? OverlaySurface else { return }
         // Follow the fixed-size SwiftUI content, including optional audio controls.
         // The hosting frame itself is constrained by the AppKit slide animation.
-        host.rootView = AnyView(toolbar(display.capture.state).controlSize(size)
+        host.rootView = AnyView(toolbar(true, capture.state).controlSize(size)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { [weak surface] width in
                 surface?.centerToolbar(measurement: width)
             })
         surface.centerToolbar()
     }
 
-    func toggleShortcuts() { display?.toggleShortcuts() }
+    // Track entry into the video and exit from the entire window. Moving
+    // onto the title-bar keyboard button must not pause it before the click.
+    override func mouseEntered(with event: NSEvent) {
+        guard display == nil, event.trackingArea !== frameTracking else { return }
+        resumeCapture(on: .entry)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        handleWindowExit(from: event.trackingArea, at: event.locationInWindow)
+    }
+
+    func handleWindowExit(from area: NSTrackingArea?, at point: NSPoint) {
+        guard display == nil, let window else { return }
+        if let frameTracking {
+            guard area === frameTracking else { return }
+        } else if window.frame.contains(window.convertPoint(toScreen: point)) { return }
+        pauseCapture(leavingScreen: true)
+    }
+
+    @objc private func pauseWindowCapture() {
+        if display == nil { pauseCapture() }
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         NotificationCenter.default.removeObserver(self)
         restoreWindow()
         guard let window else { leave(); return }
-        titleBar = SessionTitleBar(window: window, view: toolbar(nil))
-        titleBar?.update(view: toolbar(nil), video: desktop.fittingVideoSize)
+        titleBar = SessionTitleBar(window: window, view: toolbar(false, capture.state))
+        titleBar?.update(view: toolbar(false, capture.state), video: desktop.fittingVideoSize)
         if let button = window.standardWindowButton(.zoomButton) {
             greenButton = button
             originalTarget = button.target
@@ -473,7 +393,17 @@ private final class ToolbarRegion: NSView {
             button.target = self
             button.action = #selector(toggleDisplay)
         }
+        if let frame = window.contentView?.superview {
+            let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseEnteredAndExited,
+                .inVisibleRect, .enabledDuringMouseDrag], owner: self, userInfo: nil)
+            frame.addTrackingArea(area)
+            trackedFrame = frame
+            frameTracking = area
+        }
         let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(pauseWindowCapture), name: NSWindow.didResignKeyNotification, object: window)
+        center.addObserver(self, selector: #selector(pauseWindowCapture), name: NSWindow.didMiniaturizeNotification, object: window)
+        center.addObserver(self, selector: #selector(pauseWindowCapture), name: NSApplication.willResignActiveNotification, object: NSApp)
         center.addObserver(self, selector: #selector(resizeTitleBar), name: NSWindow.didResizeNotification, object: window)
         center.addObserver(self, selector: #selector(fitWindow), name: NSWindow.didEndLiveResizeNotification, object: window)
         center.addObserver(self, selector: #selector(enterSpace), name: NSWindow.didEnterFullScreenNotification, object: window)
@@ -493,7 +423,7 @@ private final class ToolbarRegion: NSView {
     }
 
     @objc private func resizeTitleBar() {
-        if display == nil { titleBar?.windowResized(view: toolbar(nil)) }
+        if display == nil { titleBar?.windowResized(view: toolbar(false, capture.state)) }
     }
 
     @objc private func fitWindow() {
@@ -501,6 +431,10 @@ private final class ToolbarRegion: NSView {
     }
 
     func restoreWindow() {
+        stopCapture(notify: false)
+        if let area = frameTracking { trackedFrame?.removeTrackingArea(area) }
+        frameTracking = nil
+        trackedFrame = nil
         titleBar?.restore()
         titleBar = nil
         if let button = greenButton, button.target === self, button.action == #selector(toggleDisplay) {
@@ -529,6 +463,8 @@ private final class ToolbarRegion: NSView {
 
     private func enter() {
         guard display == nil, let window, let screen = window.screen else { return }
+        stopCapture(notify: false)
+        desktop.hideNotice()
         let child = DisplayWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         child.stage = self
         child.collectionBehavior = window.styleMask.contains(.fullScreen) ? [.fullScreenAuxiliary] : [.fullScreenNone]
@@ -536,7 +472,7 @@ private final class ToolbarRegion: NSView {
         child.animationBehavior = .none
         child.acceptsMouseMovedEvents = true
         child.title = window.title
-        let controls = NSHostingView(rootView: toolbar(.off))
+        let controls = NSHostingView(rootView: toolbar(true, .off))
         controls.sizingOptions = [.intrinsicContentSize]
         host = controls
         let surface = OverlaySurface(frame: screen.frame, bar: controls)
@@ -569,10 +505,10 @@ private final class ToolbarRegion: NSView {
     @objc func leave() { endDisplay(restoringFocus: false) }
 
     private func endDisplay(restoringFocus: Bool) {
+        stopCapture(notify: false)
         guard let child = display else { return }
         display = nil
         session?.matchFullScreen(nil)
-        child.stopCapture()
         child.stage = nil
         NotificationCenter.default.removeObserver(child, name: NSApplication.didBecomeActiveNotification, object: NSApp)
         NotificationCenter.default.removeObserver(child, name: NSApplication.willResignActiveNotification, object: NSApp)
@@ -593,7 +529,7 @@ private final class ToolbarRegion: NSView {
         if restoringFocus { viewer?.makeKeyAndOrderFront(nil) }
         child.restorePresentation()
         child.close()
-        titleBar?.update(view: toolbar(nil), video: desktop.fittingVideoSize)
+        titleBar?.update(view: toolbar(false, capture.state), video: desktop.fittingVideoSize)
 
         guard restoringFocus, let viewer, viewer.isVisible else { return }
         if !NSApp.isActive { NSApp.activate() }
@@ -607,5 +543,145 @@ private final class ToolbarRegion: NSView {
             viewer.makeKeyAndOrderFront(nil)
             viewer.makeFirstResponder(self.desktop)
         }
+    }
+}
+
+// One capture owner travels with the desktop. The regular window and its
+// borderless child never install competing keyboard or gesture filters.
+extension StageView {
+    var capturesShortcuts: Bool { capture.state == .active }
+
+    private var inputWindow: NSWindow? {
+        guard let window, let panel = desktop.window,
+              panel.isVisible, !panel.isMiniaturized, panel.attachedSheet == nil else { return nil }
+        if let display {
+            guard panel === display, display.parent === window else { return nil }
+        } else if panel !== window || desktop.superview !== self { return nil }
+        return panel
+    }
+
+    var canCapture: Bool {
+        guard let panel = inputWindow else { return false }
+        return NSApp.isActive && panel.isKeyWindow && panel.firstResponder === desktop && desktop.captureReady &&
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+    }
+
+    func toggleShortcuts() {
+        if capture.state != .off { stopCapture(); return }
+        guard let panel = inputWindow, panel.isKeyWindow, desktop.inputReady else { return }
+        desktop.releaseKeys()
+        panel.makeFirstResponder(desktop)
+        startCapture(manual: true)
+    }
+
+    private var pointerOverViewer: Bool {
+        guard let panel = inputWindow, desktop.inputReady, NSEvent.pressedMouseButtons == 0,
+              session?.readout.toolbarBusy != true else { return false }
+        let point = NSEvent.mouseLocation
+        let local = panel.convertPoint(fromScreen: point)
+        return desktop.bounds.contains(desktop.convert(local, from: nil)) &&
+            (panel.contentView as? OverlaySurface)?.covers(local) != true &&
+            NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == panel.windowNumber
+    }
+
+    enum ResumeTrigger { case entry, click }
+
+    func resumeCapture(on trigger: ResumeTrigger) {
+        guard capture.state == .paused, desktop.inputReady, let panel = inputWindow else { return }
+        if trigger == .entry && session?.options.resumeCapture == false { return }
+        capture.resume(while: { [weak self, weak panel] in
+            guard let self, let panel, inputWindow === panel else { return false }
+            return trigger == .click || pointerOverViewer
+        }, focus: {
+            if trigger == .entry {
+                if !NSApp.isActive { NSApp.activate() }
+                if !panel.isKeyWindow { panel.makeKeyAndOrderFront(nil) }
+            }
+            panel.makeFirstResponder(desktop)
+        }, when: { [weak self] in self?.canCapture == true && self?.desktop.inputReady == true }) { [weak self] in
+            self?.startCapture(manual: false)
+        }
+    }
+
+    private func showCapture(_ captured: Bool, failure: KeyboardCapture.Failure? = nil, paused: Bool = false) {
+        let limited = keyboard.sessionOnly
+        let gestures = keyboard.capturingGestures
+        var enabled = limited ? "Limited capture · Raycast may keep shortcuts" : "Remote shortcuts on"
+        if gestures { enabled += " · Swipes on" }
+        else if SpaceGestureCapture.enabled { enabled += " · Swipes unavailable" }
+        let auto = session?.options.resumeCapture != false
+        let resume = auto ? "Move the pointer back to resume" : "Click the viewer to resume"
+        let disabled = paused ? "Remote shortcuts off  ·  " + resume : "Remote shortcuts off"
+        let title = failure?.rawValue ?? (captured ? "\(enabled)  ·  \(Keyboard.captureShortcut) to release" : disabled)
+        if let surface = display?.contentView as? OverlaySurface {
+            surface.showShortcutMode(title, failed: failure != nil)
+        } else {
+            desktop.showNotice(title)
+        }
+    }
+
+    private func startCapture(manual: Bool) {
+        do {
+            try keyboard.start(in: self, promptForPermission: manual)
+            capture.started()
+            refreshToolbar()
+            showCapture(true)
+        } catch {
+            capture.stop()
+            refreshToolbar()
+            showCapture(false, failure: error as? KeyboardCapture.Failure ?? .unavailable)
+        }
+    }
+
+    func prepareDisplaySwitch() {
+        if capturesShortcuts { keyboard.resetHeldInput() }
+    }
+
+    // Only an explicit numbered selection in this display group can pass a
+    // live filter to another window. Ordinary focus changes still pause it.
+    func focusDisplay(from source: StageView?) {
+        guard let panel = desktop.window else { return }
+        let transfer = source.flatMap { previous -> KeyboardCapture? in
+            guard previous !== self, previous.capturesShortcuts, previous.canCapture,
+                  !capturesShortcuts, desktop.inputReady else { return nil }
+            previous.capture.pause()
+            previous.desktop.releaseInput()
+            previous.refreshToolbar()
+            let active = previous.keyboard
+            previous.keyboard = KeyboardCapture()
+            return active
+        }
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(desktop)
+        guard let transfer else { return }
+        guard canCapture, desktop.inputReady, !capturesShortcuts else {
+            transfer.stop()
+            return
+        }
+        desktop.releaseInput()
+        keyboard = transfer
+        keyboard.transfer(to: self)
+        capture.started()
+        refreshToolbar()
+    }
+
+    func pauseCapture(leavingScreen: Bool = false) {
+        let wasActive = capturesShortcuts
+        capture.pause()
+        guard wasActive else { return }
+        keyboard.stop()
+        if leavingScreen && desktop.crossing { desktop.releaseKeys() }
+        else { desktop.releaseInput() }
+        refreshToolbar()
+        showCapture(false, paused: true)
+    }
+
+    func stopCapture(_ failure: KeyboardCapture.Failure? = nil, notify: Bool = true) {
+        guard capture.state != .off else { return }
+        capture.stop()
+        keyboard.stop()
+        desktop.releaseKeys()
+        refreshToolbar()
+        if notify { showCapture(false, failure: failure) }
     }
 }

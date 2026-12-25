@@ -48,6 +48,8 @@ import SwiftUI
     try checkDisplayGroup()
     try checkCrossDisplayDrag()
     try await checkExtension()
+    try await checkStandaloneVirtual()
+    try await checkVirtualResolutions()
     try await checkWorkspace()
     try await checkMonitorSelection()
     let builtIn = try ScreenMode(size: CGSize(width: 1728, height: 1117), scale: 2)
@@ -144,6 +146,138 @@ import SwiftUI
         throw ViewerError("Removed an externally changed display")
     }
     print("Display matching, Retina, rapid exit, sharing, rollback and restoration passed")
+}
+
+@MainActor private func checkVirtualResolutions() async throws {
+    let host = DisplayHost()
+    let main = try ScreenMode(size: host.primary.logicalSize, scale: 2)
+    let standard = try ScreenMode(size: CGSize(width: 1920, height: 1080), scale: 1)
+    let retina = try ScreenMode(size: CGSize(width: 1920, height: 1080), scale: 2)
+    let other = Host.Display(id: "wide", primary: false, isVirtual: false, canRestore: false,
+                             width: 1920, height: 1080, pixelWidth: 1920, pixelHeight: 1080)
+    let rows = [other, host.primary]
+    let legacy = try JSONDecoder().decode(DisplaySettings.self, from: Data(#"{"positions":{}}"#.utf8))
+    guard (legacy.virtualResolution ?? .main).resolve(rows, local: standard) == main,
+          VirtualResolution.local.resolve(rows, local: standard) == standard else {
+        throw ViewerError("Default virtual display did not follow the remote primary")
+    }
+    var draft = ResolutionDraft(.fixed(retina), mode: retina)
+    guard draft.choice == .fixed(retina) else { throw ViewerError("Invalid virtual draft") }
+    for width in ["", "abc", "-1", "639", "4097", "99999999999999999999"] {
+        draft.width = width
+        guard draft.choice == nil else { throw ViewerError("Invalid virtual width accepted") }
+    }
+    draft.width = "1920"
+    draft.retina = false
+    guard draft.choice == .fixed(standard) else { throw ViewerError("Retina toggle ignored") }
+    let suite = "test.resolution." + UUID().uuidString
+    let store = UserDefaults(suiteName: suite)!
+    defer { store.removePersistentDomain(forName: suite) }
+    for pref in [VirtualResolution.fixed(retina), .local, .main] {
+        let settings = DisplaySettings(virtualResolution: pref == .main ? nil : pref)
+        guard ViewerOptions.saveScreens(settings, for: "one", store: store),
+              ViewerOptions.read("one", store: store).screens.virtualResolution == settings.virtualResolution,
+              ViewerOptions.read("two", store: store).screens.virtualResolution == nil else {
+            throw ViewerError("Per-computer virtual mode changed")
+        }
+    }
+    let matcher = DisplayMatcher(api: host, session: "viewer", original: "panel")
+    try await matcher.addVirtual(main, beside: "panel")
+    let original = host.virtual!
+    let first = try await matcher.resizeVirtual(original, to: standard, active: "panel")
+    guard matcher.canManage(first), matcher.createdVirtual, standard.matches(first),
+          host.calls == ["create","resize"] else { throw ViewerError("Resizing replaced the screen") }
+    host.shared = true
+    for id in [nil, "foreign"] as [String?] {
+        var refused = false
+        do { _ = try await matcher.resizeVirtual(first, to: retina, active: "panel", additionalSession: id) }
+        catch is ViewerError { refused = true }
+        guard refused else { throw ViewerError("Changed a shared display") }
+    }
+    let second = try await matcher.resizeVirtual(first, to: retina, active: "panel", additionalSession: "other")
+    var barrier = DisplayBarrier(count: 8, display: second, limit: 2304)
+    let now = ContinuousClock.now
+    guard !barrier.ready(count: 9, size: CGSize(width: 1920, height: 1080), now: now),
+          !barrier.ready(count: 10, size: CGSize(width: 2304, height: 1296), now: now),
+          barrier.ready(count: 11, size: CGSize(width: 2304, height: 1296), now: now + .milliseconds(150)) else {
+        throw ViewerError("Scaled resize barrier did not verify the new video")
+    }
+    host.shared = false
+    try await matcher.removeVirtual(second, active: "panel")
+    guard host.calls == ["create", "resize", "resize", "remove"], host.virtual == nil else {
+        throw ViewerError("Resize lost removal rights")
+    }
+    let existing = try await host.configureVirtual(main, create: true)
+    let resized = try await matcher.resizeVirtual(existing, to: standard, active: "panel")
+    guard !matcher.createdVirtual, matcher.canManage(resized), !matcher.canManage(existing) else {
+        throw ViewerError("Resizing adopted a pre-existing display")
+    }
+    await matcher.finish()
+    guard let restored = host.virtual, main.matches(restored), host.calls.last == "restore" else {
+        throw ViewerError("Did not restore a pre-existing display")
+    }
+    print("Main-display default, custom dimensions, Retina, saved choices, live resizing, scaled streams and cleanup passed")
+}
+
+@MainActor private func checkStandaloneVirtual() async throws {
+    let host = DisplayHost()
+    let native = try ScreenMode(size: host.primary.logicalSize, scale: 2)
+    let other = try ScreenMode(size: CGSize(width: 1920, height: 1080), scale: 1)
+    let matcher = DisplayMatcher(api: host, session: "viewer", original: "panel")
+    var snapshots = [[String]]()
+    matcher.onDisplays = { snapshots.append($0.map(\.id)) }
+    var workspace = [WorkspaceAction]()
+    matcher.workspace = { action in workspace.append(action); return true }
+    try await matcher.addVirtual(native, beside: "panel")
+    guard let first = host.virtual, first.removableVirtual, !host.primary.removableVirtual,
+          host.calls == ["create"], matcher.ownsExtension, matcher.manual == "panel",
+          snapshots.last == ["panel", "virtual"], workspace == [.resume] else {
+        throw ViewerError("Standalone add changed the stream or skipped workspace restoration")
+    }
+    var refused = false
+    do { try await matcher.addVirtual(native, beside: "panel") }
+    catch is ViewerError { refused = true }
+    guard refused, host.calls == ["create"] else { throw ViewerError("Created duplicate virtual display") }
+    matcher.choose("virtual")
+    await matcher.waitForChanges()
+    var confirmed = false
+    matcher.onTransition = { if case .confirmed(let row) = $0 { confirmed = row?.id == "panel" } }
+    try await matcher.removeVirtual(first, active: "virtual")
+    guard host.calls == ["create", "virtual", "panel", "remove"], host.virtual == nil,
+          confirmed, snapshots.last == ["panel"], !matcher.ownsExtension, matcher.manual == "panel",
+          workspace == [.resume, .save] else { throw ViewerError("Active virtual removal did not return to physical") }
+    try await matcher.addVirtual(native, beside: "panel")
+    try await matcher.removeVirtual(first, active: "panel")
+    guard host.calls.suffix(2) == ["create","remove"], workspace.suffix(2) == [.resume, .save] else {
+        throw ViewerError("Removal disturbed the main video stream")
+    }
+    let leftover = try await host.configureVirtual(other, create: true)
+    host.calls = []
+    func deny(_ display: Host.Display) async throws {
+        do { try await matcher.removeVirtual(display, active: "panel") }
+        catch is ViewerError { return }
+        throw ViewerError("Removed an ineligible screen")
+    }
+    try await deny(host.primary)
+    try await deny(first)
+    host.shared = true
+    try await deny(leftover)
+    host.shared = false
+    guard host.calls.isEmpty, host.virtual != nil, !matcher.createdVirtual else {
+        throw ViewerError("Adopted a shared, changed or pre-existing display")
+    }
+    try await matcher.removeVirtual(leftover, active: "panel")
+    guard host.calls == ["remove"], host.virtual == nil else { throw ViewerError("Explicit leftover removal failed") }
+    host.roundSize = true
+    refused = false
+    do { try await matcher.addVirtual(other, beside: "panel") }
+    catch is ViewerError { refused = true }
+    guard refused, host.virtual == nil else { throw ViewerError("Failed standalone creation leaked a display") }
+    host.roundSize = false
+    try await matcher.addVirtual(native, beside: "panel")
+    await matcher.finish()
+    guard host.virtual == nil else { throw ViewerError("Standalone display survived disconnect") }
+    print("Standalone add, active and inactive removal, duplicate, shared, stale, workspace and disconnect checks passed")
 }
 
 @MainActor private func checkExtension() async throws {
@@ -336,6 +470,14 @@ import SwiftUI
     guard readout.activeDisplay == "panel", matcher.manual == nil else { throw ViewerError("Unplug recovery failed") }
 
     for controlSize in [ControlSize.regular, .small, .mini] {
+        for count in 2...(controlSize == .regular ? 4 : 3) {
+            let slots = MonitorSlots(size: controlSize, count: count)
+            let used = CGFloat(count) * slots.icon + CGFloat(count - 1) * slots.gap + slots.arrow + slots.label
+            guard used <= slots.width, slots.gap >= 2, slots.icon >= 19,
+                  controlSize == .mini || (used == slots.width && slots.label >= 50) else {
+                throw ViewerError("Numbered monitor spacing or resolution width failed")
+            }
+        }
         var widths = Set<CGFloat>()
         for row in rows {
             readout.activeDisplay = row.id

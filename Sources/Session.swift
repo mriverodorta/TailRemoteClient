@@ -23,7 +23,9 @@ import WebRTC
     private var matcher: DisplayMatcher?
     private(set) var cleanup: Task<Void, Never>?
     private var generation = 0
-    weak var surface: DesktopView?
+    weak var surface: DesktopView? {
+        didSet { readout.desktop = surface }
+    }
     private(set) var target: FoundComputer?
     private(set) var reservations = Set<String>()
 
@@ -332,12 +334,24 @@ import WebRTC
                 guard let self, generation == token, let target else { return }
                 connect(target, tailscaleOnly: secureOnly, start: DisplayStart(display: readout.activeDisplay, layout: .single))
             }
+            readout.manageVirtual = { [weak self] action in
+                guard let self, generation == token else { return }
+                self.manageVirtual(action)
+            }
+            readout.canManageVirtual = { [weak self] row in self?.matcher?.canManage(row) == true }
             readout.createdVirtual = { [weak self] in self?.matcher?.createdVirtual == true }
             readout.extensionTarget = { [weak self] in
                 ExtensionTarget.preferred(for: self?.surface?.window, saved: self?.options.screens.seats?["virtual"])
             }
-            readout.extendDesktop = { [weak self] layout in
-                guard let self, generation == token, let target = readout.extensionTarget?() else { return }
+            readout.extendDesktop = { [weak self] layout, choice in
+                guard let self, generation == token else { return }
+                let existing = readout.displays.first(where: { $0.kind == .virtual }).flatMap(ScreenMode.init)
+                guard let target = ExtensionTarget.preferred(for: surface?.window, saved: options.screens.seats?["virtual"],
+                    rows: readout.displays, choice: existing.map(VirtualResolution.fixed) ?? choice) else {
+                    surface?.showNotice("Choose a supported resolution in Displays.")
+                    playback.setMultiple(false)
+                    return
+                }
                 showDisplays(layout, extending: target)
             }
             readout.selectLayout = { [weak self] layout in
@@ -346,7 +360,7 @@ import WebRTC
             }
             readout.chooseDisplay = { [weak self] choice in
                 guard let self, generation == token else { return }
-                if readout.preparing && group == nil { return }
+                if readout.preparing { return }
                 if let group {
                     if let choice, group.focusWindow(choice) { return }
                     stopGroup(then: choice, select: true)
@@ -370,8 +384,8 @@ import WebRTC
                     barrier = nil
                 case .unchanged:
                     readout.switching = false
-                    (surface?.window as? DisplayWindow)?.resumeAfterSwitch()
                 case .failed:
+                    surface?.stage?.stopCapture(notify: false)
                     readout.switching = true
                     barrier = nil
                 case .confirmed(let display):
@@ -433,6 +447,117 @@ import WebRTC
         guard value != options.screens, ViewerOptions.saveScreens(value, for: target.id) else { return }
         options.screens = value
         readout.screenSettings = value
+    }
+
+    func rememberResolution(_ resolution: VirtualResolution) {
+        guard let target else { return }
+        var value = options.screens
+        value.virtualResolution = resolution == .main ? nil : resolution
+        guard value != options.screens else { return }
+        guard ViewerOptions.saveScreens(value, for: target.id) else {
+            surface?.showNotice("Could not save the virtual resolution for this Mac.")
+            return
+        }
+        options.screens = value
+        readout.screenSettings = value
+    }
+
+    private func resizeVirtual(_ row: Host.Display, choice: VirtualResolution, matcher: DisplayMatcher, active: String) {
+        let secondary = group?.virtualSession
+        guard group == nil || secondary != nil, secondary?.readout.inputBlocked != true,
+              let mode = choice.resolve(readout.displays, local: readout.extensionTarget?()?.mode) else {
+            surface?.showNotice("Wait for the display to reconnect and choose a supported resolution.")
+            return
+        }
+        let visible = active == "virtual" ? self : secondary
+        let token = generation
+        let stream = secondary?.streamID
+        let previous = draining
+        readout.preparing = true
+        secondary?.readout.preparing = true
+        draining = Task { [weak self, weak secondary, weak visible] in
+            await previous?.value
+            guard let self, generation == token else { return }
+            defer {
+                if generation == token {
+                    readout.preparing = false
+                    readout.manual = matcher.manual
+                    secondary?.readout.preparing = false
+                }
+            }
+            let changing = !mode.matches(row)
+            if changing, let visible {
+                visible.surface?.suspendInput(forDisplayChange: true)
+                visible.readout.switching = true
+            }
+            do {
+                let applied = try await matcher.resizeVirtual(row, to: mode, active: active, additionalSession: stream)
+                guard generation == token else { return }
+                if changing, let visible, let rtc = visible.receiver {
+                    visible.barrier = DisplayBarrier(count: rtc.meter.snapshot.count, display: applied,
+                                                     limit: visible.videoLimit)
+                }
+                if mode.matches(applied) { rememberResolution(choice) }
+                group?.checkTopology(readout.displays)
+                (visible?.surface ?? surface)?.showNotice(mode.matches(applied) ?
+                    "Virtual display · " + mode.label : "The remote Mac applied a different resolution.")
+            } catch {
+                guard generation == token else { return }
+                visible?.readout.switching = false
+                (visible?.surface ?? surface)?.showNotice(error.localizedDescription)
+            }
+        }
+    }
+
+    private func manageVirtual(_ action: VirtualDisplayAction) {
+        guard phase == .live, !readout.inputBlocked, !readout.preparing,
+              let matcher, let active = readout.activeDisplay else { return }
+        let token = generation
+        if case .resize(let row, let choice) = action {
+            resizeVirtual(row, choice: choice, matcher: matcher, active: active)
+            return
+        }
+        if let group {
+            guard case .remove = action, group.extensionTarget != nil else { return }
+            // Drain the secondary stream before checking exclusive access.
+            // Explicit removal validates the confirmed row, even for a screen
+            // that existed before the current connection.
+            stopGroup(removingVirtual: true)
+        }
+        let previous = draining
+        readout.preparing = true
+        draining = Task { [weak self] in
+            await previous?.value
+            guard let self, self.generation == token else { return }
+            defer {
+                if self.generation == token {
+                    readout.preparing = false
+                    readout.extensionAlive = matcher.ownsExtension
+                    readout.manual = matcher.manual
+                }
+            }
+            do {
+                let notice: String
+                switch action {
+                case .resize: return
+                case .add(let choice):
+                    guard let mode = choice.resolve(readout.displays, local: readout.extensionTarget?()?.mode) else { throw ViewerError("This monitor’s size is unsupported.") }
+                    try await matcher.addVirtual(mode, beside: active)
+                    guard generation == token else { return }
+                    rememberResolution(choice)
+                    notice = "Virtual display added. Select its number to view it."
+                case .remove(let row):
+                    try await matcher.removeVirtual(row, active: active)
+                    notice = "Virtual display removed."
+                }
+                guard self.generation == token else { return }
+                rememberLayout(.single, extended: false)
+                readout.arrangement = [:]
+                surface?.showNotice(notice)
+            } catch {
+                if self.generation == token { surface?.showNotice(error.localizedDescription) }
+            }
+        }
     }
 
     func showDisplays(_ layout: DisplayLayout, extending extensionTarget: ExtensionTarget? = nil) {
@@ -501,7 +626,8 @@ import WebRTC
         receiver?.renderMeter.configure(mode: mode, jitter: (readout.value.jitterMS ?? 0) / 1000)
     }
 
-    func stopGroup(then choice: String? = nil, select: Bool = false, closing: Bool = false, failed: Bool = false) {
+    func stopGroup(then choice: String? = nil, select: Bool = false, closing: Bool = false,
+                   failed: Bool = false, removingVirtual: Bool = false) {
         guard let group else { return }
         let automatic = select && choice == nil
         let keep = group.extensionTarget != nil && options.screens.keepVirtual != false &&
@@ -516,9 +642,11 @@ import WebRTC
         readout.streamCount = 1
         readout.preparing = !closing
         let token = generation
+        let previous = draining
         draining = Task { [weak self, matcher] in
+            await previous?.value
             for task in tasks { await task.value }
-            if group.extensionTarget != nil, choice != "virtual", !closing, !keep {
+            if group.extensionTarget != nil, choice != "virtual", !closing, !keep, !removingVirtual {
                 await matcher?.endExtension()
             }
             guard let self, generation == token, !closing else { return }
@@ -529,7 +657,7 @@ import WebRTC
             }
             playback.setMultiple(false)
             readout.extensionAlive = matcher?.ownsExtension == true
-            readout.preparing = false
+            readout.preparing = removingVirtual
             surface?.stage?.resizeAudioControls()
             if select {
                 matcher?.choose(choice)
@@ -609,9 +737,9 @@ import WebRTC
                     if waiting.ready(count: count, size: size, now: now) {
                         barrier = nil
                         readout.switching = false
-                        (surface?.window as? DisplayWindow)?.resumeAfterSwitch()
                     } else {
                         if waiting.shouldWarn(now) {
+                            surface?.stage?.stopCapture(notify: false)
                             surface?.showNotice("Waiting for a new display frame. Select another display or reconnect.")
                         }
                         barrier = waiting
@@ -659,7 +787,7 @@ import WebRTC
                                 }
                                 guard generation == token else { return }
                                 if surface?.window != nil, readout.manual == nil, group == nil {
-                                    readout.extendDesktop?(layout)
+                                    readout.extendDesktop?(layout, options.screens.virtualResolution ?? .main)
                                 }
                             }
                             if restoring && group == nil { playback.setMultiple(false) }

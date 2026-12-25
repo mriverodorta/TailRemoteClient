@@ -18,19 +18,25 @@ struct DisplayBarrier {
     private var first: ContinuousClock.Instant?
     private var warned = false
 
-    // Earlier Swift compilers make the synthesized initializer private
-    // because the timing state is private.
-    #if compiler(<6.4)
-    init(count: Int, display: Host.Display?) {
+    private let limit: Int?
+    init(count: Int, display: Host.Display?, limit: Int? = nil) {
         self.count = count
         self.display = display
+        self.limit = limit
     }
-    #endif
+
+    private func matches(_ size: CGSize) -> Bool {
+        guard let width = display?.pixelWidth, let height = display?.pixelHeight else { return true }
+        if width == Int(size.width), height == Int(size.height) { return true }
+        guard let limit, max(width, height) > limit, min(width, height) > 0 else { return false }
+        // An optimized secondary stream can be downsampled to the offer's
+        // long edge. Allow for even-pixel rounding of the shorter edge.
+        let scale = CGFloat(limit) / CGFloat(max(width, height))
+        return abs(size.width - CGFloat(width) * scale) <= 2 && abs(size.height - CGFloat(height) * scale) <= 2
+    }
 
     mutating func ready(count: Int, size: CGSize, now: ContinuousClock.Instant) -> Bool {
-        guard count > self.count,
-              display?.pixelWidth.map({ $0 == Int(size.width) }) != false,
-              display?.pixelHeight.map({ $0 == Int(size.height) }) != false else {
+        guard count > self.count, matches(size) else {
             first = nil
             return false
         }
@@ -60,6 +66,7 @@ struct DisplayBarrier {
     private var original: String
     private var switched = false
     private var change: (applied: Host.Display, created: Bool)?
+    private var manuallySized = false
     var createdVirtual: Bool { change?.created == true }
     private(set) var ownsExtension = false
     var workspace: ((WorkspaceAction) async -> Bool)?
@@ -144,6 +151,16 @@ struct DisplayBarrier {
         schedule()
     }
 
+    private func finishTransition(failed: Bool) {
+        guard changing else { return }
+        changing = false
+        if failed { onTransition?(.failed) }
+        else if let accepted {
+            onTransition?(.confirmed(displays.first { $0.id == accepted }))
+        } else { onTransition?(.unchanged) }
+        accepted = nil
+    }
+
     private func schedule() {
         let mode = requested
         let choice = manual
@@ -156,17 +173,10 @@ struct DisplayBarrier {
             guard revision == token else { return }
             var failed = false
             defer {
-                if revision == token && changing {
-                    changing = false
-                    if failed { onTransition?(.failed) }
-                    else if let accepted {
-                        onTransition?(.confirmed(displays.first { $0.id == accepted }))
-                    } else { onTransition?(.unchanged) }
-                    accepted = nil
-                }
+                if revision == token { finishTransition(failed: failed) }
             }
             do {
-                if choice == nil && ownsExtension {
+                if choice == nil && (ownsExtension || manuallySized) {
                     try await restore()
                     guard revision == token, !deferred else { return }
                 }
@@ -186,7 +196,7 @@ struct DisplayBarrier {
                         try await select(choice)
                         switched = choice != original
                     } else { onSelection?(choice) }
-                    if choice != "virtual", !ownsExtension || !keepVirtual { try await undoChange() }
+                    if choice != "virtual", !(ownsExtension || manuallySized) || !keepVirtual { try await undoChange() }
                 } else if let mode {
                     try await match(mode, token: token)
                 } else {
@@ -211,17 +221,19 @@ struct DisplayBarrier {
 
     // Extend the desktop without selecting the new display on the main stream.
     // A virtual display that was already present belongs to the host.
-    func extend(_ mode: ScreenMode, anchor: String) async throws -> [Host.Display] {
+    func extend(_ mode: ScreenMode, anchor: String, standalone: Bool = false) async throws -> [Host.Display] {
         let host = try await status()
-        guard !closing, manual == anchor, !changing, !deferred, (change == nil || ownsExtension),
+        let physical = host.displays.filter { $0.kind == .physical }.map(\.id)
+        guard !closing, manual == anchor, !changing, !deferred, (change == nil || ownsExtension || manuallySized),
               exclusive(host), host.platform == "macos",
-              host.displays.filter({ $0.kind == .physical }).map(\.id) == [anchor] else {
+              physical.contains(anchor), standalone || physical.count == 1 else {
             throw ViewerError("Check the displays and close other sessions before extending this Mac.")
         }
         let existing = host.displays.filter { $0.kind == .virtual }
         if !existing.isEmpty {
+            guard !standalone else { throw ViewerError("A virtual display already exists. Select it in Displays.") }
             guard existing.count == 1, let row = existing.first, row.id == "virtual",
-                  row.isVirtual == true, row.canRestore != true else {
+                  canManage(row) else {
                 throw ViewerError("The remote virtual display is busy or unavailable.")
             }
             if ownsExtension, change?.applied.sameMode(as: row) != true {
@@ -243,8 +255,8 @@ struct DisplayBarrier {
         change = (row, true)
         guard mode.matches(row) else { throw ViewerError("The host could not match this resolution.") }
         let updated = try await status()
-        guard exclusive(updated), updated.displays.count == 2,
-              updated.displays.contains(where: { $0.id == anchor && $0.kind == .physical }),
+        guard exclusive(updated), updated.displays.count == physical.count + 1,
+              updated.displays.filter({ $0.kind == .physical }).map(\.id).sorted() == physical.sorted(),
               updated.displays.contains(where: { row.sameMode(as: $0) }) else {
             throw ViewerError("The remote displays changed during setup.")
         }
@@ -255,8 +267,135 @@ struct DisplayBarrier {
         return updated.displays
     }
 
+    // Pin the current screen so automatic matching cannot resize the new
+    // desktop or race a change of full-screen mode while the POST is pending.
+    func addVirtual(_ mode: ScreenMode, beside anchor: String) async throws {
+        await waitForChanges()
+        guard !closing, !changing, change == nil || ownsExtension, anchor != "virtual" else { throw ViewerError("Select a physical display first.") }
+        let previous = manual
+        manual = anchor
+        do {
+            _ = try await extend(mode, anchor: anchor, standalone: true)
+        } catch {
+            if createdVirtual && !ownsExtension { await retryUndo() }
+            manual = previous
+            throw error
+        }
+    }
+
+    // The host marks a resized display as restorable. Only this session's
+    // verified change permits further edits to a temporary mode.
+    func canManage(_ row: Host.Display) -> Bool {
+        guard row.id == "virtual", row.isVirtual == true, row.primary != true else { return false }
+        if let change { return change.applied.sameMode(as: row) && change.applied.canRestore == row.canRestore }
+        return row.removableVirtual
+    }
+
+    // Keep the existing display and input channels. A second session is
+    // allowed only when it is our known, live stream for the virtual pane.
+    func resizeVirtual(_ expected: Host.Display, to mode: ScreenMode, active: String,
+                       additionalSession: String? = nil) async throws -> Host.Display {
+        await waitForChanges()
+        guard !closing, !changing, !deferred, canManage(expected) else {
+            throw ViewerError("This virtual display is busy or has changed.")
+        }
+        let previous = manual
+        manual = active
+        var configured = false
+        defer { if !configured { manual = previous } }
+        let host = try await status()
+        let allowed = Set([session, additionalSession].compactMap { $0 })
+        guard host.platform == "macos", let sessions = host.sessions, sessions.count == allowed.count,
+              Set(sessions.map(\.id)) == allowed, additionalSession != session else {
+            throw ViewerError("Close other sessions before resizing the virtual display.")
+        }
+        guard host.displays.contains(where: { $0.id == active }),
+              host.displays.filter({ $0.kind == .virtual }).count == 1,
+              let row = host.displays.first(where: { $0.kind == .virtual }),
+              expected.sameMode(as: row), expected.canRestore == row.canRestore, canManage(row) else {
+            throw ViewerError("The display changed. Review Displays and try again.")
+        }
+        if mode.matches(row) { return row }
+        try Task.checkCancellation()
+        let applied = try await api.configureVirtual(mode, create: false)
+        guard applied.id == "virtual", applied.isVirtual == true, applied.primary != true else {
+            throw ViewerError("The host did not confirm a virtual display.")
+        }
+        // Track even a rounded response so we can clean up safely later.
+        change = (applied, createdVirtual)
+        manuallySized = true
+        configured = true
+        displays = displays.map { $0.id == "virtual" ? applied : $0 }
+        onDisplays?(displays)
+        return applied
+    }
+
+    // A pre-existing screen can only be removed through an explicit request.
+    // Never adopt it for automatic cleanup, even when the DELETE fails.
+    func removeVirtual(_ expected: Host.Display, active: String) async throws {
+        await waitForChanges()
+        guard !closing, !changing, canManage(expected) else {
+            throw ViewerError("This display cannot be removed right now.")
+        }
+        let previous = manual
+        manual = active
+        var selectedPhysical = false
+        defer { if !selectedPhysical { manual = previous } }
+
+        func checkedHost() async throws -> Host {
+            let host = try await status()
+            guard host.platform == "macos", exclusive(host) else {
+                throw ViewerError("Close other sessions before removing the virtual display.")
+            }
+            guard host.displays.filter({ $0.kind == .virtual }).count == 1,
+                  let row = host.displays.first(where: { canManage($0) }),
+                  expected.sameMode(as: row), expected.canRestore == row.canRestore else {
+                throw ViewerError("The virtual display changed. Review Displays and try again.")
+            }
+            return host
+        }
+
+        let host = try await checkedHost()
+        let physical = host.displays.filter { $0.kind == .physical }
+        guard let anchor = physical.first(where: { $0.id == active }) ??
+            physical.first(where: { $0.primary == true }) ?? physical.first else {
+            throw ViewerError("Connect a physical display before removing the virtual display.")
+        }
+        if active != anchor.id {
+            do {
+                try await select(anchor.id)
+                switched = anchor.id != original
+                finishTransition(failed: false)
+            } catch {
+                finishTransition(failed: true)
+                throw error
+            }
+        }
+        manual = anchor.id
+        selectedPhysical = true
+        if createdVirtual {
+            try await undoChange(requiring: anchor.id)
+            guard !deferred else { throw ViewerError("The virtual display is in use. Try removal again later.") }
+        } else {
+            if active != anchor.id {
+                let current = try await checkedHost()
+                guard current.displays.contains(where: { $0.kind == .physical && $0.id == anchor.id }) else {
+                    throw ViewerError("The physical display disconnected. Check the remote Mac.")
+                }
+            }
+            try await api.resetVirtual(remove: true)
+            clearOwnership()
+            displays.removeAll { $0.id == "virtual" }
+            onDisplays?(displays)
+        }
+        guard !displays.contains(where: { $0.kind == .virtual }) else {
+            throw ViewerError("The virtual display changed. Check the remote Mac.")
+        }
+    }
+
     private func clearOwnership() {
         change = nil
+        manuallySized = false
         ownsExtension = false
         companion = false
         deferred = false
@@ -340,8 +479,14 @@ struct DisplayBarrier {
         host.sessions?.count == 1 && host.sessions?.first?.id == session
     }
 
-    private func undoChange() async throws {
+    private func undoChange(requiring anchor: String? = nil) async throws {
         guard let change else { return }
+        func safeToUndo(_ host: Host) -> Bool {
+            guard exclusive(host) else { return false }
+            guard let anchor else { return true }
+            return host.displays.contains { $0.kind == .physical && $0.id == anchor } &&
+                host.displays.contains { canManage($0) }
+        }
         let host = try await status()
         guard let row = host.displays.first(where: { $0.id == "virtual" && $0.isVirtual == true }),
               change.applied.sameMode(as: row) else {
@@ -349,7 +494,7 @@ struct DisplayBarrier {
             clearOwnership()
             return
         }
-        guard exclusive(host) else {
+        guard safeToUndo(host) else {
             deferred = true
             if !closing { onError?("Shared display left in place. Cleanup will retry on disconnect.") }
             return
@@ -371,7 +516,7 @@ struct DisplayBarrier {
                 clearOwnership()
                 return
             }
-            guard exclusive(current) else { deferred = true; return }
+            guard safeToUndo(current) else { deferred = true; return }
         }
         try await api.resetVirtual(remove: change.created)
         if change.created {

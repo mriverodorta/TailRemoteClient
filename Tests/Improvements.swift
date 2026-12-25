@@ -13,6 +13,7 @@ private actor ProbeCount {
 }
 
 @MainActor func checkImprovements() async throws {
+    try checkSpaceSwipes()
     try checkReleaseFeed()
     let suite = "test.viewer." + UUID().uuidString
     let store = UserDefaults(suiteName: suite)!
@@ -345,4 +346,42 @@ private func checkReleaseFeed() throws {
           !due(100), !due(86_499), due(86_500) else { throw ViewerError("Release schedule failed") }
     print("Candidate ordering, separate channels, transition to stable and release check schedule passed")
     print("Stable release ordering, draft exclusion, asset origin, size and checksum checks passed")
+}
+
+private func checkSpaceSwipes() throws {
+    var swipe = SpaceSwipe()
+    func send(_ phase: SpaceSwipe.Phase, _ distance: Double, axis: SpaceSwipe.Axis = .horizontal,
+              velocity: Double = 0, eligible: Bool = true, now: Double = 1, reverse: Bool = false) -> SpaceSwipe.Result {
+        swipe.route(.init(axis: axis, phase: phase, distance: distance, velocity: velocity),
+                    now: now, eligible: eligible, reverse: reverse)
+    }
+    guard send(.changed, 0.3) == .pass, send(.ended, 0.5) == .pass,
+          send(.began, 0, eligible: false) == .pass, send(.ended, 1) == .pass,
+          send(.began, 0) == .consume, send(.changed, -0.4) == .consume,
+          send(.ended, 0) == .send(.next), send(.ended, 0.5) == .pass,
+          send(.began, 0) == .consume, send(.ended, 0.3) == .send(.previous),
+          send(.began, 0) == .consume, send(.ended, 0.3, reverse: true) == .send(.next),
+          send(.began, 0) == .consume, send(.ended, 0, velocity: -2) == .send(.next),
+          send(.began, 0) == .consume, send(.ended, 0.01) == .consume,
+          send(.began, 0) == .consume, send(.cancelled, -2) == .consume, send(.ended, -2) == .pass,
+          send(.began, 0) == .consume, send(.ended, -1, now: 3) == .pass,
+          send(.began, 0) == .consume, send(.changed, 0.9, eligible: false) == .consume,
+          send(.ended, 0.8) == .consume, send(.began, 0) == .consume,
+          send(.ended, .nan) == .consume, send(.began, 0, axis: .vertical) == .consume,
+          send(.ended, 0.4, axis: .vertical) == .send(.overview),
+          send(.began, 0, axis: .vertical) == .consume,
+          send(.ended, -0.4, axis: .vertical) == .send(.windows),
+          SpaceAction.shortcut(123, modifiers: 2) == .previous,
+          SpaceAction.shortcut(124, modifiers: 18) == .next,
+          SpaceAction.shortcut(125, modifiers: 2) == .windows,
+          SpaceAction.shortcut(126, modifiers: 2) == .overview,
+          SpaceAction.shortcut(124, modifiers: 10) == nil,
+          SpaceAction.shortcut(124, modifiers: 0) == nil,
+          SpaceAction.shortcut(12, modifiers: 2) == nil else {
+        throw ViewerError("Space swipe direction, cancellation, shortcut or routing failure")
+    }
+    for action in SpaceAction.allCases where NSImage(systemSymbolName: action.symbol, accessibilityDescription: nil) == nil {
+        throw ViewerError("Missing Space action icon: " + action.symbol)
+    }
+    print("Space swipes, Mission Control, App Exposé, mouse shortcuts, cancellation and expiry passed")
 }

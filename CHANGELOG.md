@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+## [1.5.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.5.0) · Remote Spaces and virtual display controls
+
+### Remote Spaces and input
+
+- Click the keyboard button or press **Control-Option-Shift-G** to capture shortcuts and gestures in a regular window or full screen. Leaving the viewer or switching apps pauses capture.
+- Swipe left or right to switch Spaces on the remote display under the pointer. Swipe up for Mission Control or down for App Exposé. Configure trackpad behavior in **Settings → Input**.
+- Use **Remote Spaces** in the display menu for the same actions without capture. The remote Mac must have the corresponding Mission Control keyboard shortcuts enabled.
+- Switch displays with the numbered monitors without losing capture. In Separate Windows, capture follows the selected window. During a single-stream switch, the viewer discards input until the new picture arrives.
+- Both toolbars now center each number inside its monitor icon and leave space between buttons.
+
+### Virtual displays
+
+- Choose **Displays → Add Virtual Display** to add a desktop without starting a second stream. Select its number to view it.
+- New virtual displays match the remote main display by default, including Retina scaling. Choose a local monitor, preset or custom size instead. The client remembers the last successful choice for each computer.
+- Use **Apply Resolution** to resize the existing virtual display in Single, Combined or Separate Windows. TailRemote supports one virtual display at a time. An extended desktop pauses automatic full-screen matching.
+- Choose **Remove Virtual Display** to close the extra desktop, including one left behind after a lost connection. The client checks for other viewers first. macOS may move windows to the remaining display.
+
+### Video guides
+
+Watch the 3-minute, 36-second [product tour](https://mriverodorta.github.io/TailRemoteClient/) or search [25 short tutorials](https://mriverodorta.github.io/TailRemoteClient/#tutorials) by title or narration. Each video includes AI narration and optional English captions. Jump to any of the tour’s 21 chapters and resume where you left off. The site loads video only on request.
+
+[Compare with 1.4.0](https://github.com/mriverodorta/TailRemoteClient/compare/v1.4.0...v1.5.0)
+
 ## [1.4.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.4.0) · Multi-display recovery and access controls
 
 ### Workspaces and displays

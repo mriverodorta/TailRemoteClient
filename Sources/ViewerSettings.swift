@@ -118,6 +118,8 @@ struct ViewerSettings: View {
     @ObservedObject var windows: HostWindows
     @ViewState private var options = ViewerOptions.read()
     @ViewState private var repair = ViewerOptions.needsReview()
+    @AppStorage("localSpaceGestures") private var localGestures = false
+    @AppStorage("reverseSpaceSwipes") private var reverseSpaces = false
     @AppStorage("literalF20") private var literalF20 = false
     @AppStorage("showViewerMenu") private var menu = false
     @AppStorage("computers") private var saved = Data()
@@ -260,8 +262,17 @@ struct ViewerSettings: View {
                 }.help("Applies when you next start keyboard capture.")
                 Text("Switch displays with ⌃⌘1–9. Use ⌃⌘0 for Automatic.").foregroundStyle(.secondary)
                 Toggle("Resume capture on pointer entry", isOn: $options.resumeCapture)
-                Text("Capture always starts manually. When capture is active, release it before using the full-screen shortcut.")
+                Text("Start capture with the keyboard button in the title bar or full-screen toolbar. Release capture before using the local full-screen shortcut.")
                     .foregroundStyle(.secondary)
+            }
+            Section("Trackpad") {
+                Toggle("Capture desktop swipes with keyboard shortcuts",
+                       isOn: Binding(get: { !localGestures }, set: { localGestures = !$0 }))
+                if !localGestures {
+                    Toggle("Reverse horizontal swipes", isOn: $reverseSpaces)
+                    Text("Swipe over a remote display to switch Spaces. Swipe up for Mission Control or down for App Exposé. Use the gestures enabled in macOS. Changes apply when you start capture again.")
+                        .foregroundStyle(.secondary)
+                }
             }
         case .audio:
             Section("Playback") {

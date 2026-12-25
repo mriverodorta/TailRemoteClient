@@ -5,8 +5,7 @@ import WebRTC
 struct Desktop: NSViewRepresentable {
     let session: Session
     let size: CGSize
-    // The window title bar has no keyboard capture control.
-    let toolbar: (CaptureMode.State?) -> AnyView
+    let toolbar: (Bool, CaptureMode.State) -> AnyView
     func makeNSView(context: Context) -> StageView {
         let view = StageView(toolbar: toolbar)
         view.session = session
@@ -41,11 +40,18 @@ final class DesktopView: NSView {
     private var video = NSView(frame: .zero)
     private var renderer: RTCVideoRenderer?
     private var receiver: Receiver?
-    var inputReady: Bool { receiver?.ready == true && (stage?.session ?? tileSession)?.readout.inputBlocked != true }
+    private var readout: VideoReadout? { (stage?.session ?? tileSession)?.readout }
+    var switchingDisplay: Bool { readout?.switching == true }
+    // The active filter stays installed while the video changes, but the
+    // transport must never receive input for an unconfirmed display.
+    var captureReady: Bool {
+        receiver?.ready == true && readout?.stalled != true && readout?.rendererBlocked != true
+    }
+    var inputReady: Bool { captureReady && !switchingDisplay }
     func suspendInput(forDisplayChange: Bool = false) {
         if stage != nil {
-            if forDisplayChange { (window as? DisplayWindow)?.pauseForSwitch() }
-            else { (window as? DisplayWindow)?.stopCapture() }
+            if forDisplayChange { stage?.prepareDisplaySwitch() }
+            else { stage?.stopCapture() }
         } else if let root = superview as? DesktopView {
             root.releaseInput()
         }
@@ -126,12 +132,11 @@ final class DesktopView: NSView {
 
     func detach() {
         if let pointerArea { removeTrackingArea(pointerArea); self.pointerArea = nil }
-        if stage != nil { (window as? DisplayWindow)?.stopCapture() }
+        stage?.stopCapture(notify: false)
         releaseInput()
         if receiver?.linked != true { receiver?.clipboard?.cancelCopy() }
         if receiver?.linked != true { receiver?.clipboard?.onError = nil }
-        dismissNotice?.cancel()
-        notice?.removeFromSuperview()
+        hideNotice()
         if let renderer { receiver?.track.remove(renderer) }
         renderer = nil
         video.removeFromSuperview()
@@ -200,7 +205,7 @@ final class DesktopView: NSView {
     }
 
     override func resignFirstResponder() -> Bool {
-        (window as? DisplayWindow)?.pauseCapture()
+        stage?.pauseCapture()
         releaseInput()
         return super.resignFirstResponder()
     }
@@ -284,10 +289,17 @@ final class DesktopView: NSView {
         receiver?.send(Wire.key(name, down: stroke.down, mods: stroke.mods, repeated: stroke.repeated))
     }
 
-    func showNotice(_ message: String) {
+    func hideNotice() {
         dismissNotice?.cancel()
+        dismissNotice = nil
         notice?.removeFromSuperview()
+        notice = nil
+    }
+
+    func showNotice(_ message: String) {
+        hideNotice()
         let label = NSHostingView(rootView: Text(message).font(.body.weight(.medium))
+            .multilineTextAlignment(.center).frame(maxWidth: max(1, bounds.width - 64))
             .foregroundStyle(.white).padding(.horizontal, 18).padding(.vertical, 10)
             .background(.black.opacity(0.85), in: Capsule()))
         let size = label.fittingSize
@@ -317,7 +329,15 @@ final class DesktopView: NSView {
         guard let flag = Keyboard.modifiers[event.keyCode] else { return }
         key(event, down: event.modifierFlags.contains(flag) && !keys.contains(event.keyCode))
     }
+    private func handleCaptureShortcut(_ event: NSEvent) -> Bool {
+        guard let stage, window?.firstResponder === self, event.type == .keyDown,
+              Keyboard.route(event.keyCode, flags: event.modifierFlags, capture: stage.capturesShortcuts) == .toggle else { return false }
+        if !event.isARepeat { stage.toggleShortcuts() }
+        return true
+    }
+
     override func keyDown(with event: NSEvent) {
+        if handleCaptureShortcut(event) { return }
         if Keyboard.systemVolume(event.keyCode) { super.keyDown(with: event); return }
         key(event, down: true)
     }
@@ -327,13 +347,14 @@ final class DesktopView: NSView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if handleCaptureShortcut(event) { return true }
         guard window?.firstResponder === self, event.type == .keyDown,
               event.modifierFlags.contains(.command), Keyboard.keys[event.keyCode] != nil else { return false }
         if stage?.session?.readout.displayShortcut(event.keyCode, flags: event.modifierFlags, repeated: event.isARepeat) == true {
             return true
         }
         // Keep Quit, Close and full-screen controls on the viewing Mac.
-        if Keyboard.route(event.keyCode, flags: event.modifierFlags, capture: false) == .exit {
+        if Keyboard.route(event.keyCode, flags: event.modifierFlags, capture: stage?.capturesShortcuts == true) == .exit {
             stage?.toggleDisplay()
             return true
         }
@@ -343,9 +364,23 @@ final class DesktopView: NSView {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-        guard let event, (window as? DisplayWindow)?.capture.state == .paused,
+        guard let event, stage?.capture.state == .paused,
               (superview as? OverlaySurface)?.covers(event.locationInWindow) != true else { return false }
         return target(at: convert(event.locationInWindow, from: nil)) != nil
+    }
+
+    // Send pointer placement and the entire shortcut on one ordered input
+    // channel. Mission Control chooses a display from the remote pointer.
+    @discardableResult
+    func sendSpace(_ action: SpaceAction, at position: Point = Point(x: 32768, y: 32768)) -> Bool {
+        guard inputReady, !busy, (superview as? DesktopView)?.busy != true, let receiver else { return false }
+        sequence &+= 1
+        guard receiver.send(Wire.pointer(position, mods: 0, sequence: sequence)),
+              receiver.send(Wire.key("ControlLeft", down: true, mods: 2)) else { return false }
+        let down = receiver.send(Wire.key(action.key, down: true, mods: 2))
+        let up = receiver.send(Wire.key(action.key, down: false, mods: 2))
+        let released = receiver.send(Wire.key("ControlLeft", down: false, mods: 0))
+        return down && up && released
     }
 
     func dragPoint(at screen: CGPoint) -> Point? {
@@ -393,8 +428,8 @@ final class DesktopView: NSView {
               let p = Geometry.point(target.convert(location, from: self), target.video.frame, clamp: !buttons.isEmpty)
         else { return }
         if down == true, (0...2).contains(event.buttonNumber),
-           let display = window as? DisplayWindow, display.capture.state == .paused {
-            display.resumeCapture(on: .click)
+           let stage, stage.capture.state == .paused {
+            stage.resumeCapture(on: .click)
         }
         guard window?.isKeyWindow == true else { return }
         if crossing, buttons == [0], event.type == .leftMouseDragged || event.type == .leftMouseUp {

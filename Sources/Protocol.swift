@@ -49,6 +49,9 @@ struct Host: Decodable {
         let id: String
         let primary, isVirtual, canRestore: Bool?
         var name: String?
+        var removableVirtual: Bool {
+            id == "virtual" && isVirtual == true && primary != true && canRestore != true
+        }
         var kind: DisplayKind { isVirtual == true || id == "virtual" ? .virtual : .physical }
         let width, height, pixelWidth, pixelHeight: Int?
     }
@@ -85,7 +88,7 @@ struct Host: Decodable {
     }
 }
 
-struct ScreenMode: Encodable, Equatable {
+struct ScreenMode: Codable, Equatable {
     let width, height: Int
     let hiDPI: Bool
 
@@ -99,6 +102,22 @@ struct ScreenMode: Encodable, Equatable {
         height = Int(size.height.rounded())
         hiDPI = scale == 2
     }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let w = try fields.decode(Int.self, forKey: .width)
+        let h = try fields.decode(Int.self, forKey: .height)
+        try self.init(size: CGSize(width: w, height: h), scale: fields.decode(Bool.self, forKey: .hiDPI) ? 2 : 1)
+    }
+
+    init?(_ display: Host.Display) {
+        guard let width = display.width, let height = display.height else { return nil }
+        let scale: CGFloat = display.pixelWidth == width ? 1 : 2
+        try? self.init(size: CGSize(width: width, height: height), scale: scale)
+        guard matches(display) else { return nil }
+    }
+
+    var label: String { "\(width) × \(height)" + (hiDPI ? " Retina" : "") }
 
     func matches(_ display: Host.Display) -> Bool {
         let scale = hiDPI ? 2 : 1

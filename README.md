@@ -1,17 +1,17 @@
 # TailRemote Client
 
-[Download for Mac](https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.4.0/TailRemoteClient-1.4.0-arm64.dmg) · [What’s new in 1.4.0](CHANGELOG.md) · [Feature tour](https://mriverodorta.github.io/TailRemoteClient/) · [Installation guide](https://mriverodorta.github.io/TailRemoteClient/#install)
+[Download for Mac](https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.5.0/TailRemoteClient-1.5.0-arm64.dmg) · [What’s new in 1.5.0](CHANGELOG.md) · [Feature tour](https://mriverodorta.github.io/TailRemoteClient/) · [Installation guide](https://mriverodorta.github.io/TailRemoteClient/#install)
 
-**New in 1.4.0** · Reopen each desktop on its previous monitor, compare video quality per display and use Grab Audio across screens. Choose which permissions to grant in **Settings → Access** on the remote client. [See all changes](https://mriverodorta.github.io/TailRemoteClient/#whats-new).
+**New in 1.5.0** · Switch remote Spaces with a swipe and capture shortcuts in a regular window. Add a virtual display, resize it without recreating it, or remove it from the viewer. [See all changes](https://mriverodorta.github.io/TailRemoteClient/#whats-new).
 
 Independent native SwiftUI viewer for Apple Silicon Macs running macOS 14 or later. The viewer supports Tailscale HTTPS and trusted LAN connections, WebRTC for hardware HEVC or H.264 video and input, and AVFoundation for rendering with a Metal fallback. The remote session runs without a browser or WebView. The viewer does not serve a desktop. First-party app code uses Swift with SwiftUI, AppKit and system frameworks. The embedded native WebRTC library includes Objective-C and C++. The release build checks that both Mach-O binaries contain only arm64 code.
 
 ## Install the stable release
 
-**Updating from 1.0.0 through 1.3.0?** Choose **TailRemote Client → Check for Updates…**. Select **Install Now** to quit and reopen the viewer, or **Install on Restart** to apply the update when you next quit. Stable builds receive only stable updates. From RC1 or RC2, update to 1.0.0 first, then check again for 1.4.0.
+**Updating from 1.0.0 through 1.4.0?** Choose **TailRemote Client → Check for Updates…**. Select **Install Now** to quit and reopen the viewer, or **Install on Restart** to apply the update when you next quit. Stable builds receive only stable updates. From RC1 or RC2, update to 1.0.0 first, then check again for 1.5.0.
 
 1. Download the Apple silicon DMG and matching SHA-256 file from the [latest stable release](https://github.com/mriverodorta/TailRemoteClient/releases/latest). Run the separate [TailRemote](https://github.com/LewisOrton/tailremote) host on the remote computer.
-2. Compare the DMG with the published digest before opening it. From the download directory, run `shasum -a 256 -c TailRemoteClient-1.4.0-arm64.dmg.sha256`, substituting the version you downloaded. The release certificate SHA-256 fingerprint is `0E:B8:98:80:4B:FB:A9:86:2D:94:59:4B:2F:69:EC:35:DB:BC:D6:92:92:AB:6A:49:C2:4C:93:7E:71:B2:9C:F1`.
+2. Compare the DMG with the published digest before opening it. From the download directory, run `shasum -a 256 -c TailRemoteClient-1.5.0-arm64.dmg.sha256`, substituting the version you downloaded. The release certificate SHA-256 fingerprint is `0E:B8:98:80:4B:FB:A9:86:2D:94:59:4B:2F:69:EC:35:DB:BC:D6:92:92:AB:6A:49:C2:4C:93:7E:71:B2:9C:F1`.
 3. Copy **TailRemote Client** into Applications. If you already have a local development build, keep it and install the public copy in your personal `~/Applications` folder. Public builds use their own settings, pairing records and macOS permission identity. Eject the disk image.
 4. The app is self-signed and has no Apple notarization. macOS may block launch. Review [Apple's instructions](https://support.apple.com/en-us/102445) and proceed only if you trust the verified download. Never disable Gatekeeper. Do not open a damaged or malware-flagged download.
 
@@ -76,7 +76,7 @@ For computers with a Tailscale address, **HTTPS setup · Direct media allowed** 
 
 The title bar and full-screen toolbar show numbered monitors when the host has multiple displays. Click a number to switch directly. The resolution moves to the selected monitor. This includes an iPad extending a remote Mac through Sidecar when the host lists it as a display. Reduce Motion disables that animation. Narrow windows use a compact layout. Click the selected monitor or the down arrow to see the full list, including display names and the main display.
 
-- **Control-Command-1 through 9** select a monitor by number. **Control-Command-0** resumes automatic matching. These shortcuts work during keyboard capture. Display switching releases held input until the new picture arrives.
+- **Control-Command-1 through 9** select a monitor by number. **Control-Command-0** resumes automatic matching. These shortcuts work during keyboard capture. Numbered display buttons and shortcuts keep keyboard and gesture capture active. In Separate Windows, capture follows the window you select. When a single video stream changes displays, the viewer releases held keys and mouse buttons and discards input until it confirms the new picture. Grab Audio stays with the session.
 - **Start on** saves the starting physical display for that computer. It uses the host’s display ID, so two monitors can share a name or resolution. If the preferred display is missing at connection time, the viewer opens the main display and keeps the preference. Picking a numbered monitor changes only the current session.
 - **Arrange** lets you drag the monitor tiles to match your desk. The viewer saves this diagram locally. It never rearranges the remote Mac’s screens. TailRemote Server 2.4.0 reports monitor names and sizes but omits desktop coordinates.
 - For the **actual Mac arrangement**, open **Settings → Access** on the remote Mac. Choose an approved viewer and enable **Share screen positions**. This shares monitor coordinates over Tailscale during a matching session. The viewer checks positions before opening extra streams, including on automatic restore. Without permission or a reply, the manual arrangement stays available. Changing the approved viewer resets all its permissions.
@@ -99,13 +99,23 @@ Each additional screen has its own WebRTC network and processing threads. Openin
 
 Multiple streams use more network bandwidth and decoding power. Both layouts pause automatic virtual display matching. Switching layouts suspends handoff during negotiation and preserves the saved playback choice. Multi-display Grab Audio requires separate approval. The optional remote client manages windows during an approved extended desktop session. Standard playback uses one audio stream across the windows and leaves the remote speakers unchanged. No changes to TailRemote Server are required.
 
+### Add, resize or remove a virtual display
+
+Open **Displays** with the arrow beside the resolution.
+
+- **Match main display** uses the remote Mac’s main screen size and Retina scaling by default. Choose **Match local monitor**, a preset or **Custom** to override it. Custom dimensions are desktop points. **Retina** doubles both pixel dimensions, so 1920 × 1080 points becomes 3840 × 2160 pixels. The resolution menu shows the desktop size. The toolbar reports the video size, which can be lower with motion optimization.
+- Choose **Add Virtual Display** to create a desktop while staying in **Single**. The current physical display stays in view. Select the new number to view the virtual desktop. This uses one video stream and leaves Grab Audio alone.
+- To resize an existing virtual display, choose a size and click **Apply Resolution**. The display stays in place in Single, Combined or Separate Windows. The client waits for a fresh video frame before sending input to the resized desktop. It remembers the last successful choice for this computer. Choose **Match main display** again to follow the remote main display.
+- Choose **Remove Virtual Display**, then **Remove** to confirm. If you are viewing the virtual desktop, the client switches back to a physical display first. In **Combined** or **Separate Windows**, removal also closes the extra stream. macOS may move windows to the remaining display.
+- Removal also works for a TailRemote virtual display left behind by an earlier session. The client checks for other sessions, a physical display and a matching virtual display before removal. It leaves shared displays and temporary modes alone. Automatic cleanup only removes a display the current session created.
+
 ### Extend a Mac with one display
 
 A remote Mac with only its built-in panel can supply a second, independent desktop. Use the existing TailRemote Server on that Mac. The remote client companion is optional.
 
 1. Move the viewer to the local monitor where you want the remote Mac’s main screen. For two full-screen windows, take this window full screen first.
-2. Open the arrow beside the resolution. Under **Add Virtual Display**, choose **Separate Windows**. The viewer prefers another external monitor, matches its logical size and Retina scaling, and opens the extra desktop there. The original window shows the remote physical screen at its own aspect ratio. It may have margins if your monitors differ.
-3. Choose **Combined** to see both desktops in one window. With one local monitor, the virtual display uses that monitor’s size. Separate Windows tiles both windows when space permits.
+2. Open the arrow beside the resolution and choose **Separate Windows**. This can create the virtual display directly. The viewer prefers another external monitor for the extra window. The virtual desktop uses the selected resolution. The original window shows the remote physical screen at its own aspect ratio. It may have margins if your monitors differ.
+3. Choose **Combined** to see both desktops in one window. Separate Windows tiles both windows when space permits.
 4. Choose **Single** on the main window or close the extra window. The second desktop stays available on the remote Mac. Select **Combined** or **Separate Windows** to see it again. **Automatic** ends the extension and resumes full-screen matching.
 
 ### Remember a workspace
@@ -120,13 +130,13 @@ Window restoration requires TailRemote Client on the remote Mac. Grant Accessibi
 
 The viewer reports unconfirmed saves. The remote client verifies final frames and reports moved, unchanged and skipped windows. The remote client keeps window references and frames in memory. It never reads window titles or contents for restoration. Closing a window, quitting the remote client, disabling window management or changing the approved viewer can invalidate the saved positions. The client never relaunches closed apps. macOS can prevent movement of full-screen windows or windows in other Spaces.
 
-The viewer leaves an existing host virtual display at its current size. Motion optimization can reduce the second stream’s video dimensions while the main stream stays native. The same audio and display matching limits apply as with multiple physical screens. The app waits for cleanup on normal quit. A network outage, force quit or another viewer can prevent removal. Check the host’s displays before reusing a leftover virtual display.
+The viewer keeps an existing host virtual display at its current size unless you explicitly resize it. It restores that display’s original mode when you disconnect, provided the display is unchanged and no other viewer is using it. Motion optimization can reduce the second stream’s video dimensions while the main stream stays native. The same audio and display matching limits apply as with multiple physical screens. The app waits for cleanup on normal quit. A network outage, force quit or another viewer can prevent removal. Check the host’s displays before reusing a leftover virtual display.
 
 ### Full-screen display matching
 
 By default, windowed sessions use the remote Mac's original display. Click the resolution to select a display from the current list. The viewer refreshes this list during the session. Manual selection suspends matching for this session. Select **Automatic** to resume. Turn off matching in **Display** to keep the original size even in full screen. In full screen, the client compares that display with the local screen containing the viewer, including Retina scaling. If they match, the client keeps the original display. Otherwise it switches the live session to a matching TailRemote virtual display. This extends the remote desktop. By default, windows stay on the original display.
 
-On exit, the client switches back to the original display. It removes the virtual display it created or restores the previous virtual resolution on the host. It also attempts cleanup on disconnect and normal quit. The client avoids resizing physical displays or changing a virtual display shared with other sessions. If matching fails, the viewer keeps the original view and shows a notice. If the connection fails during cleanup, the remote Mac can retain a virtual display. You can remove it from the TailRemote host's display controls.
+On exit, the client switches back to the original display. It removes the virtual display it created or restores the previous virtual resolution on the host. It also attempts cleanup on disconnect and normal quit. The client avoids resizing physical displays or changing a virtual display shared with other sessions. If matching fails, the viewer keeps the original view and shows a notice. If the connection fails during cleanup, the remote Mac can retain a virtual display. Use **Displays → Remove Virtual Display** to remove an unused virtual display after reconnecting.
 
 For one display, both the title bar and the floating full-screen toolbar show **Physical** or **Virtual** beside the incoming video resolution. Narrow windows use the display icon. At the smallest sizes, hover over the route and resolution to see the computer name and display type. The indicator follows the display selected by the host, even when both displays have the same pixel dimensions. On macOS 26 and later the floating toolbar uses Liquid Glass. Earlier versions use a translucent material. Reduce Transparency gives the toolbar a solid background.
 
@@ -171,7 +181,7 @@ While window management is enabled, the client responds to display, app, Space a
 
 macOS and individual apps can restrict movement of minimized windows, native full-screen windows, dialogs and windows on other Spaces. Windows opened after the switch use macOS's normal placement rules. A forced quit loses the in-memory positions.
 
-Regular typing and mouse input always go to the remote desktop. In full screen, click the **keyboard icon** in the floating toolbar or press **Control-Option-Shift-G** to send shortcuts to the remote Mac too. The keyboard icon turns blue while capture is active. Command-Tab switches remote apps, Command-Q quits the remote app, and Control-Command-F toggles the remote app's full screen. Hold Command while pressing Tab to keep the remote switcher open.
+Regular typing and mouse input always go to the remote desktop. Click the **keyboard icon** in the window title bar or full-screen toolbar to send shortcuts to the remote Mac. You can also press **Control-Option-Shift-G** in either mode. The keyboard icon turns blue while capture is active. Command-Tab switches remote apps, Command-Q quits the remote app, and Control-Command-F toggles the remote app's full screen. Hold Command while pressing Tab to keep the remote switcher open.
 
 ### Copy and paste
 
@@ -187,13 +197,25 @@ Shortcut capture requires permission for **TailRemote Client** under **Privacy &
 
 When migrating from ad hoc signing or replacing the signing identity, grant access once for the new identity. If the switch is already on but the client still asks for permission, select the viewer and remove that entry with **−**. Leave **TailRemote** alone. Click **+**, press Command-Shift-G and select `/Applications/TailRemote Client.app`. Adding the app without first removing the old entry can leave the old approval in place.
 
-The client installs a temporary keyboard event filter only during opt-in capture in the focused full-screen viewer. It forwards key presses and releases without recording text. In this setup, Raycast maps Caps Lock to F20. During capture, F20 acts as Control-Option-Shift-Command for remote Hyper shortcuts. To send a literal F20 instead, choose **Settings → Input → F20 during capture → Send F20**. Release and resume capture to apply the new mapping. The “Limited capture” message means macOS only allowed filtering after hardware-level shortcuts. macOS, Secure Input and utilities that handle keys earlier may reserve some combinations.
+The client installs a temporary keyboard event filter only during opt-in capture in the focused viewer window. It forwards key presses and releases without recording text. In this setup, Raycast maps Caps Lock to F20. During capture, F20 acts as Control-Option-Shift-Command for remote Hyper shortcuts. To send a literal F20 instead, choose **Settings → Input → F20 during capture → Send F20**. Release and resume capture to apply the new mapping. The “Limited capture” message means macOS only allowed filtering after hardware-level shortcuts. macOS, Secure Input and utilities that handle keys earlier may reserve some combinations.
 
-After you enable capture, moving the pointer to another display or switching away pauses it. Move the pointer back into the visible full-screen viewer to focus it and resume capture automatically. The viewer skips automatic focus during a drag or when another window covers the pointer. Clicking the remote desktop also resumes capture if macOS keeps focus elsewhere.
+After you enable capture, moving the pointer outside the viewer window or switching away pauses it. You can still use the title bar without leaving the window. Move the pointer back over the remote desktop to focus it and resume capture automatically. The viewer skips automatic focus during a drag or when another window covers the pointer. Clicking the remote desktop also resumes capture if macOS keeps focus elsewhere.
 
-Press **Control-Option-Shift-G** again or click the highlighted keyboard icon in the toolbar to turn off capture and automatic resume. Then Control-Command-F exits the viewer's full screen. You can always exit with the toolbar. Leaving full screen or disconnecting also clears automatic resume.
+Press **Control-Option-Shift-G** again or click the highlighted keyboard icon in the toolbar to turn off capture and automatic resume. Then Control-Command-F exits the viewer's full screen. You can always exit with the toolbar. Entering or leaving full screen or disconnecting clears capture. Use the keyboard button to start again.
 
 TailRemote refuses connections from a computer to itself. For a connection error, check that the remote host is awake, its address is current, and its screen and input permissions are enabled.
+
+### Remote Spaces and trackpad gestures
+
+In a window or full screen, enable keyboard capture with the keyboard button or **Control-Option-Shift-G**. Point at the remote desktop you want to control. In Combined, the pointer selects the pane. In Separate Windows, capture follows explicit numbered display selections. Switching to another app or window normally pauses capture.
+
+- Swipe horizontally with the three- or four-finger gesture configured for switching Spaces on your Mac. One completed gesture sends one **Control-Left** or **Control-Right** shortcut.
+- Swipe up for **Mission Control** or down for **App Exposé**. These send **Control-Up** and **Control-Down**. App Exposé shows the active app’s windows.
+- In the display menu, **Remote Spaces** offers the same four actions without capture, including in windowed mode. These buttons move the remote pointer to the center of the selected display.
+
+For independent desktops, enable **Displays have separate Spaces** on the remote Mac and add a second desktop to each display in Mission Control. Check the remote Mac’s Mission Control keyboard shortcuts if an action does nothing. No additional client or server configuration is required.
+
+**Settings → Input → Trackpad** lets you keep swipes local or reverse horizontal direction. Release and resume capture after a change. The client uses a temporary session event filter during capture. It recognizes macOS desktop swipe events using undocumented event fields that can change with macOS. It does not change system gesture preferences. macOS must generate the gesture. Swipes reserved by other utilities, disabled in Trackpad settings or handled directly by a mouse driver might stay local. For a programmable mouse, assign Control and the corresponding arrow key to the thumb gesture. Regular two-finger scrolling stays separate.
 
 ## Build locally
 
@@ -237,13 +259,13 @@ The updater needs write access to the installed app in `/Applications` or, for p
 Use the dedicated **TailRemote Client Release Signing** identity in the login Keychain. Keep an encrypted, tested backup of the release identity. Store its password separately. Keep all private keys, credentials and export files outside the repository. A replacement certificate requires a manual installation. Ordinary development builds use a separate local signing identity.
 
 ```sh
-scripts/build.sh --release 1.4.0
-scripts/release-image.sh --release 1.4.0
+scripts/build.sh --release 1.5.0
+scripts/release-image.sh --release 1.5.0
 ```
 
 Both scripts require the same version. They use `.build/releases/<version>/` and leave the development installation alone. The packaging script verifies the disk image, includes license notices, checks tamper rejection and installs into a disposable test copy. It produces the DMG and checksum. Neither script creates a tag or publishes files. Include the matching source tag and mark each candidate as a prerelease. Attach only the intended DMG and its checksum. The original `scripts/release-image.sh` command without arguments still tests a local development build.
 
-After publication, run `scripts/test-hosted-upgrade.sh 1.3.0 1.4.0` on the signing Mac. It downloads the first image, verifies the release signature and uses the viewer’s GitHub updater to install and launch the expected next version in a temporary directory. The test leaves installed viewers alone. Run this while the target version is the newest eligible offer.
+After publication, run `scripts/test-hosted-upgrade.sh 1.4.0 1.5.0` on the signing Mac. It downloads the first image, verifies the release signature and uses the viewer’s GitHub updater to install and launch the expected next version in a temporary directory. The test leaves installed viewers alone. Run this while the target version is the newest eligible offer.
 
 ### Private updates
 

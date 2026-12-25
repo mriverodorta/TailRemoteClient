@@ -39,6 +39,7 @@ struct DeskSeat: Codable, Equatable {
 
 struct DisplaySettings: Codable, Equatable {
     var preferred: String?
+    var virtualResolution: VirtualResolution?
     var nativeStreams: Bool?
     var positions = [String: CGPoint]()
     // Absence means enabled, including profiles saved by previous versions.
@@ -158,6 +159,43 @@ private struct ResolutionReveal: AnimatableModifier {
     }
 }
 
+// Draw the numeral inside one screen. Overlapping SF Symbols leave no
+// clear area for a number and their optical bounds vary with the symbol.
+struct MonitorSlots {
+    let width, gap, icon, arrow, label: CGFloat
+    init(size: ControlSize, count: Int) {
+        let compact = size == .small, mini = size == .mini
+        width = mini ? 78 : compact ? 130 : 184
+        gap = mini ? 2 : compact ? 3 : 4
+        icon = mini ? 19 : compact ? (count > 2 ? 20 : 24) : (count > 3 ? 23 : 27)
+        arrow = compact ? 14 : 16
+        label = mini ? 0 : max(0, width - arrow - CGFloat(count) * icon - CGFloat(max(0, count - 1)) * gap)
+    }
+}
+
+private struct NumberedMonitor: View {
+    let number: Int
+    let size: ControlSize
+    private var mini: Bool { size == .mini }
+    private var large: Bool { size == .regular }
+    var body: some View {
+        VStack(spacing: 0) {
+            RoundedRectangle(cornerRadius: mini ? 2 : 2.5, style: .continuous)
+                .strokeBorder(lineWidth: large ? 1.5 : 1.25)
+                .frame(width: mini ? 15 : large ? 20 : 16, height: mini ? 11 : large ? 15 : 12)
+                .overlay {
+                    Text(String(number))
+                        .font(.system(size: mini ? 8 : large ? 11 : 9, weight: .bold, design: .rounded))
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(width: mini ? 12 : large ? 16 : 13)
+                }
+            Rectangle().frame(width: 2, height: mini ? 1 : 1.5)
+            Capsule().frame(width: large ? 9 : 7, height: mini ? 1 : 1.5)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 struct DisplayStrip: View {
     @ObservedObject var readout: VideoReadout
     let resolution: String
@@ -166,7 +204,8 @@ struct DisplayStrip: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     @ScreenState private var open = false
     private var mini: Bool { size == .mini }
-    private var width: CGFloat { mini ? 78 : size == .small ? 115 : 172 }
+    private var slots: MonitorSlots { MonitorSlots(size: size, count: visible.count) }
+    private var width: CGFloat { slots.width }
     private var rows: [Host.Display] { readout.displays }
     private var current: Host.Display? { rows.first { $0.id == readout.activeDisplay } }
     private var selected: String { current?.id ?? rows.first?.id ?? "" }
@@ -207,10 +246,9 @@ struct DisplayStrip: View {
                 .help((current?.title ?? kind.rawValue) + " · " + activeSize + " · Display options")
                 .accessibilityLabel("Display options, \(current?.title ?? kind.rawValue), \(activeSize)")
             } else {
-                let iconWidth: CGFloat = size == .regular ? (visible.count == 4 ? 22 : 25) : mini ? 20 : 18
-                let labelWidth = width - (size == .small ? 12 : 16) - CGFloat(visible.count) * iconWidth
+                let slots = slots
                 VStack(spacing: 0) {
-                    HStack(spacing: 0) {
+                    HStack(spacing: slots.gap) {
                         ForEach(visible, id: \.self) { index in
                             let row = rows[index]
                             let active = row.id == selected
@@ -218,15 +256,12 @@ struct DisplayStrip: View {
                                 if active { open = true } else { readout.chooseDisplay?(row.id) }
                             } label: {
                                 HStack(spacing: 0) {
-                                    ZStack {
-                                        Image(systemName: row.kind == .virtual ? "rectangle.on.rectangle" : "display")
-                                            .font(.system(size: mini ? 12 : size == .regular ? 17 : 15))
-                                        Text("\(index + 1)").font(.system(size: mini ? 8 : 9, weight: .bold, design: .rounded))
-                                            .offset(y: -1)
-                                    }.frame(width: iconWidth, height: mini ? 15 : 25)
+                                    NumberedMonitor(number: index + 1, size: size)
+                                        .frame(width: slots.icon, height: mini ? 15 : 25)
                                     if !mini {
                                         pixels(active ? activeSize : row.pixelSize ?? "")
-                                            .modifier(ResolutionReveal(fraction: active ? 1 : 0, width: labelWidth))
+                                            .padding(.trailing, 4)
+                                            .modifier(ResolutionReveal(fraction: active ? 1 : 0, width: slots.label))
                                     }
                                 }
                                 .foregroundStyle(active ? Color.accentColor : Color.primary)
@@ -248,7 +283,7 @@ struct DisplayStrip: View {
             }
             Button { open = true } label: {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-                    .frame(width: size == .small ? 12 : 16, height: 25).contentShape(Rectangle())
+                    .frame(width: slots.arrow, height: 25).contentShape(Rectangle())
             }
             .help("Displays, arrangement and preferred screen")
             .accessibilityLabel("Display options")
@@ -285,24 +320,84 @@ struct DisplaySelector: View {
             rows.filter { $0.kind == .physical }.count == 1
     }
 
-    @ViewBuilder private var extensionInfo: some View {
-        if readout.extensionAlive {
-            Label("Virtual display ready", systemImage: "rectangle.on.rectangle")
-                .font(.subheadline.weight(.semibold))
-            Text("The second desktop stays open. Choose a layout to resume its video.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        } else if let target = readout.extensionTarget?() {
-            let mode = target.mode
-            let existing = rows.contains { $0.kind == .virtual } && readout.createdVirtual?() != true
-            Label(existing ? "Use Virtual Display" : "Add Virtual Display", systemImage: "plus.rectangle.on.rectangle")
-                .font(.subheadline.weight(.semibold))
-            let size = "\(mode.width) × \(mode.height)\(mode.hiDPI ? " Retina" : "")"
-            Text(existing
-                ? "View the existing virtual screen alongside the main display at its current resolution."
-                : "Choose a layout to add a second desktop (\(size)). Separate Windows opens it on \(target.screen.localizedName).")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        } else {
-            Text("TailRemote cannot match this local monitor’s size.").font(.caption).foregroundStyle(.secondary)
+    @ScreenState private var pendingRemoval: Host.Display?
+
+    private func manage(_ action: VirtualDisplayAction) {
+        let apply = readout.manageVirtual
+        dismiss()
+        DispatchQueue.main.async { apply?(action) }
+    }
+
+    @ScreenState private var draft: ResolutionDraft?
+    private var virtual: Host.Display? { rows.first { $0.kind == .virtual } }
+    private var localMode: ScreenMode? { readout.extensionTarget?()?.mode }
+    private var defaultChoice: VirtualResolution { readout.screenSettings.virtualResolution ?? .main }
+    private var currentDraft: ResolutionDraft {
+        if let draft { return draft }
+        let mode = defaultChoice.resolve(rows, local: localMode)
+        if let virtual, let actual = ScreenMode(virtual), mode != actual {
+            return ResolutionDraft(.fixed(actual), mode: actual)
+        }
+        return ResolutionDraft(defaultChoice, mode: mode)
+    }
+    private var resolution: VirtualResolution? { currentDraft.choice }
+
+    @ViewBuilder private var virtualDisplay: some View {
+        let physical = rows.filter { $0.kind == .physical }.count
+        if readout.manageVirtual != nil, !readout.preparing, physical > 0,
+           readout.layout == .single || physical == 1 {
+            VStack(alignment: .leading, spacing: 7) {
+                if let pendingRemoval {
+                    Text("Remove Virtual Display?").font(.subheadline.weight(.semibold))
+                    Text("macOS may move windows to the physical display. Any extra view will close.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button("Cancel") { self.pendingRemoval = nil }
+                        Button("Remove", role: .destructive) { manage(.remove(pendingRemoval)) }
+                            .accessibilityLabel("Confirm Remove Virtual Display")
+                    }
+                } else {
+                    let allowed = virtual.map { readout.canManageVirtual?($0) == true } ?? true
+                    let chosen = resolution?.resolve(rows, local: localMode)
+                    HStack {
+                        Label("Virtual Display", systemImage: "display").font(.subheadline.weight(.semibold))
+                        Spacer()
+                        if let virtual {
+                            Button("Remove Virtual Display") { pendingRemoval = virtual }.disabled(!allowed)
+                        }
+                    }
+                    if allowed {
+                        ResolutionControl(draft: Binding(get: { currentDraft }, set: { draft = $0 }),
+                                          main: VirtualResolution.main.resolve(rows, local: nil), local: localMode,
+                                          editCustom: { readout.desktop?.stage?.pauseCapture() })
+                        HStack(spacing: 6) {
+                            if let chosen {
+                                Text(verbatim: chosen.label).monospacedDigit().lineLimit(1)
+                            } else {
+                                Text(verbatim: "640 × 600 minimum · \(currentDraft.retina ? 4096 : 8192) max per side")
+                            }
+                            Spacer()
+                            if let virtual {
+                                Button("Apply Resolution") {
+                                    if let resolution { manage(.resize(virtual, resolution)) }
+                                }.disabled(chosen == nil || (chosen?.matches(virtual) == true && (draft == nil || resolution == defaultChoice)))
+                            } else {
+                                Button("Add Virtual Display") {
+                                    if let resolution { manage(.add(resolution)) }
+                                }.disabled(chosen == nil)
+                            }
+                        }.font(.caption)
+                        if virtual != nil && !readout.extensionAlive && readout.createdVirtual?() != true {
+                            Text("This display already exists on the remote Mac. Changes affect that Mac.")
+                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else {
+                        Text("This display has a temporary resolution from another session.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .disabled(readout.inputBlocked)
         }
     }
 
@@ -326,6 +421,44 @@ struct DisplaySelector: View {
         })
     }
 
+    // Each window controls its own stream. In Combined, offer one row for
+    // every connected display, even when several have identical dimensions.
+    private var spaceTargets: [VideoReadout] {
+        let targets = [readout] + (readout.layout == .combined ? readout.children : [])
+        return targets.sorted { a, b in
+            let i = rows.firstIndex { $0.id == a.activeDisplay } ?? 0
+            let j = rows.firstIndex { $0.id == b.activeDisplay } ?? 0
+            return i < j
+        }
+    }
+
+    private var spaces: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Remote Spaces").font(.subheadline.weight(.semibold))
+            ForEach(Array(spaceTargets.enumerated()), id: \.offset) { _, stream in
+                let index = rows.firstIndex { $0.id == stream.activeDisplay }
+                let label = index.map { rows[$0].label($0 + 1) } ?? "Current display"
+                HStack(spacing: 6) {
+                    Text(label).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    ForEach(SpaceAction.allCases, id: \.self) { action in
+                        Button {
+                            if stream.desktop?.sendSpace(action) != true {
+                                readout.desktop?.showNotice("Release held keys and wait for the display to reconnect.")
+                            }
+                            dismiss()
+                        } label: {
+                            Image(systemName: action.symbol).frame(width: 17)
+                        }
+                        .help(action.rawValue)
+                        .accessibilityLabel(action.rawValue + " on " + label)
+                    }
+                }
+                .disabled(readout.preparing || readout.inputBlocked || stream.inputBlocked || stream.desktop?.inputReady != true)
+            }
+        }
+    }
+
     private func select(_ id: String?) {
         readout.chooseDisplay?(id)
         dismiss()
@@ -346,14 +479,19 @@ struct DisplaySelector: View {
             if let note = readout.companionNote {
                 Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if !editing { virtualDisplay }
             if readout.selectLayout != nil && (extending || readout.layout != .single || rows.filter({ $0.kind == .physical }).count > 1) {
-                if extending && !readout.preparing { extensionInfo }
                 HStack(spacing: 4) {
                     ForEach(DisplayLayout.allCases, id: \.self) { mode in
                         Button {
-                            let action = extending && mode != .single ? readout.extendDesktop : readout.selectLayout
+                            let extend = extending && mode != .single ? readout.extendDesktop : nil
+                            let choice = virtual == nil ? resolution : defaultChoice
+                            let select = readout.selectLayout
                             dismiss()
-                            DispatchQueue.main.async { action?(mode) }
+                            DispatchQueue.main.async {
+                                if let extend, let choice { extend(mode, choice) }
+                                else { select?(mode) }
+                            }
                         } label: {
                             Text(mode.rawValue).font(.system(size: 12, weight: .medium))
                                 .lineLimit(1).padding(.horizontal, 9).frame(height: 26)
@@ -364,7 +502,7 @@ struct DisplaySelector: View {
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(readout.layout == mode ? .isSelected : [])
                         .disabled(readout.preparing ? mode != .single :
-                            readout.inputBlocked || mode == readout.layout || (extending && readout.extensionTarget?() == nil))
+                            readout.inputBlocked || mode == readout.layout || (extending && virtual == nil && resolution?.resolve(rows, local: localMode) == nil))
                     }
                 }
                 .padding(3).background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
@@ -420,6 +558,10 @@ struct DisplaySelector: View {
                     Text(live ? "Arrangement from the remote Mac" : "Viewer layout · Arrange to match your desk")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+            }
+            if !editing && !rows.isEmpty && !readout.preparing {
+                spaces
+                Divider()
             }
             Button { select(nil) } label: {
                 HStack {
@@ -484,6 +626,7 @@ struct DisplaySelector: View {
             await readout.refreshHost?()
             if rows.count > 1 && readout.layout == .single { await readout.refreshArrangement?() }
         }
+        .onChange(of: virtual?.id) { _, _ in draft = nil; pendingRemoval = nil }
         .onChange(of: live) { _, available in if available { editing = false } }
         .onChange(of: rows.count) { _, count in if count < 2 { editing = false } }
     }
@@ -492,7 +635,7 @@ struct DisplaySelector: View {
         if readout.preparing { return "Updating displays… Choose Single to keep one view." }
         switch readout.layout {
         case .single:
-            if extending { return "The main stream stays connected. Both layouts pause display matching and release Grab Audio." }
+            if extending { return "Combined and Separate Windows open both desktops and renegotiate audio." }
             return "Motion optimization can briefly reconnect to resize video. Both layouts pause display matching and release Grab Audio."
         case .combined:
             return "Choose a screen below to view it alone. Bandwidth covers all screens. Other readings follow the original screen."
