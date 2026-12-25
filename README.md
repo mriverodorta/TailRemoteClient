@@ -77,7 +77,17 @@ The title bar and full-screen toolbar show numbered monitors when the host has m
 - **Arrange** lets you drag the monitor tiles to match your desk. The viewer saves this diagram locally. It never rearranges the remote Mac’s screens. TailRemote Server 2.4.0 reports monitor names and sizes but omits desktop coordinates.
 - For the **actual Mac arrangement**, run the updated client on both Macs. The remote client can share coordinates with the viewer already approved for Grab Audio under **Settings → Audio**. Enable **Settings → Display → Share screen positions with the approved viewer** on the remote Mac. This optional feature uses the existing Tailscale control channel during a single matching session. It does not start audio. Changing the approved viewer resets sharing. Use the manual diagram if you do not want to authorize audio control.
 
-The app currently shows one remote display at a time. TailRemote Server 2.4.0 can send separate WebRTC streams for different displays under one client ID. The viewer still limits each destination to one session. Audio handoff, window placement and temporary virtual display cleanup currently require a single session.
+### Simultaneous viewing (development builds after 1.1.0)
+
+The public 1.1.0 release shows one remote display at a time. In the development build, connect to a Mac with two or more physical displays and click the arrow beside the monitor numbers. An iPad extending the Mac through Sidecar counts as a physical screen when the server lists it that way.
+
+- **Combined** fits all physical displays into one window or full screen. The layout uses the shared positions, your local diagram or a horizontal row. Overlapping screens move apart. Click inside a screen to control it. Drags stay with their starting screen until mouse-up. The bandwidth reading combines the streams. Other readings describe the original stream.
+- **Separate Windows** opens a native window for each screen. The app uses additional local displays when available and tiles windows when they fit. Each window can go full screen. Use the monitor numbers or Control-Command-1 through 9 to bring a window forward. The power button in an extra window closes that display. Disconnecting the original viewer closes the whole group.
+- **Single** keeps the chosen window’s display. In Combined, click a monitor in the diagram or use its keyboard shortcut to view it alone. Control-Command-0 returns to one screen and resumes automatic display matching.
+
+The client uses one WebRTC stream per screen on the same authenticated host connection. Switching between Combined and Separate Windows reuses those streams. The extra streams use the same network policy and playback mode. If a stream fails or a display goes away, the viewer can return to one screen. Reconnecting starts with a single display.
+
+Multiple streams use more network bandwidth and decoding power. Both layouts pause automatic virtual display matching and release Grab Audio. The optional remote companion requires a single session for speaker control and window management. Standard playback uses one audio stream across the windows and leaves the remote speakers unchanged. No changes to TailRemote Server are required.
 
 ### Full-screen display matching
 

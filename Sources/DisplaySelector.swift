@@ -115,7 +115,18 @@ struct DisplayStrip: View {
     }
     var body: some View {
         HStack(spacing: 0) {
-            if rows.count < 2 {
+            if readout.preparing || readout.layout == .combined {
+                Button { open = true } label: {
+                    HStack(spacing: 5) {
+                        if !mini {
+                            Image(systemName: readout.preparing ? "hourglass" : "rectangle.split.2x1")
+                        }
+                        Text(readout.preparing ? "Connecting…" : "\(readout.streamCount) displays")
+                            .font(.system(size: mini ? 10 : 12, weight: .medium))
+                            .lineLimit(1).minimumScaleFactor(0.75)
+                    }.frame(maxWidth: .infinity).contentShape(Rectangle())
+                }.help("Show display options")
+            } else if rows.count < 2 {
                 Button { open = true } label: {
                     HStack(spacing: 5) {
                         if !mini {
@@ -216,9 +227,31 @@ struct DisplaySelector: View {
             HStack {
                 Text("Displays").font(.headline)
                 Spacer()
-                if !live && rows.count > 1 {
+                if !live && !readout.isAdditional && rows.count > 1 {
                     Button(editing ? "Done" : "Arrange") { editing.toggle() }
                 }
+            }
+            if readout.selectLayout != nil && (readout.layout != .single || rows.filter({ $0.kind == .physical }).count > 1) {
+                HStack(spacing: 4) {
+                    ForEach(DisplayLayout.allCases, id: \.self) { mode in
+                        Button {
+                            dismiss()
+                            DispatchQueue.main.async { readout.selectLayout?(mode) }
+                        } label: {
+                            Text(mode.rawValue).font(.system(size: 12, weight: .medium))
+                                .lineLimit(1).padding(.horizontal, 9).frame(height: 26)
+                                .background(readout.layout == mode ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 6))
+                                .foregroundStyle(readout.layout == mode ? Color.white : Color.primary)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(readout.layout == mode ? .isSelected : [])
+                        .disabled(readout.preparing ? mode != .single : readout.inputBlocked || mode == readout.layout)
+                    }
+                }
+                .padding(3).background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
+                Text(layoutHint).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if rows.count > 1 {
                 diagram
@@ -232,7 +265,7 @@ struct DisplaySelector: View {
                             save(next)
                         }
                     }
-                } else {
+                } else if !readout.isAdditional {
                     Text(live ? "Arrangement from the remote Mac" : "Viewer layout · Arrange to match your desk")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -263,31 +296,45 @@ struct DisplaySelector: View {
                     }
                 }
             }.frame(height: min(150, CGFloat(rows.count) * 30))
-            Divider()
-            Picker("Start on", selection: Binding(get: { readout.screenSettings.preferred ?? "" }, set: { id in
-                var next = readout.screenSettings
-                next.preferred = id.isEmpty ? nil : id
-                save(next)
-            })) {
-                Text("Main display").tag("")
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                    if row.kind == .physical { Text(row.label(index + 1)).tag(row.id) }
+            if !readout.isAdditional {
+                Divider()
+                Picker("Start on", selection: Binding(get: { readout.screenSettings.preferred ?? "" }, set: { id in
+                    var next = readout.screenSettings
+                    next.preferred = id.isEmpty ? nil : id
+                    save(next)
+                })) {
+                    Text("Main display").tag("")
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                        if row.kind == .physical { Text(row.label(index + 1)).tag(row.id) }
+                    }
+                    if let id = readout.screenSettings.preferred, !rows.contains(where: { $0.id == id }) {
+                        Text("Preferred display unavailable").tag(id)
+                    }
                 }
-                if let id = readout.screenSettings.preferred, !rows.contains(where: { $0.id == id }) {
-                    Text("Preferred display unavailable").tag(id)
-                }
+                Text(failure ? "Couldn’t save. Review this computer’s settings." :
+                        "Applies on the next connection. If unavailable, the main display opens.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Text(failure ? "Couldn’t save. Review this computer’s settings." :
-                    "Applies on the next connection. If unavailable, the main display opens.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .controlSize(.regular).font(.body).padding(16).frame(width: 372)
         .task {
             await readout.refreshHost?()
-            if rows.count > 1 { await readout.refreshArrangement?() }
+            if rows.count > 1 && readout.layout == .single { await readout.refreshArrangement?() }
         }
         .onChange(of: live) { _, available in if available { editing = false } }
         .onChange(of: rows.count) { _, count in if count < 2 { editing = false } }
+    }
+
+    private var layoutHint: String {
+        if readout.preparing { return "Updating displays… Choose Single to keep one view." }
+        switch readout.layout {
+        case .single:
+            return "View all physical screens together or in separate windows. Both modes pause display matching and release Grab Audio."
+        case .combined:
+            return "Choose a screen below to view it alone. Bandwidth covers all screens. Other readings follow the original screen."
+        case .windows:
+            return "Choose a screen to bring its window forward. Closing the original viewer disconnects all screens."
+        }
     }
 
     private var diagram: some View {
@@ -296,7 +343,7 @@ struct DisplaySelector: View {
                                            saved: readout.screenSettings.positions)
             ForEach(Array(zip(rows.indices, frames)), id: \.0) { index, frame in
                 let row = rows[index]
-                MapScreen(number: index + 1, frame: frame, active: readout.activeDisplay == row.id,
+                MapScreen(number: index + 1, frame: frame, active: readout.layout == .combined ? row.kind == .physical : readout.activeDisplay == row.id,
                           editing: editing, select: { select(row.id) }) { center in
                     var next = readout.screenSettings
                     next.positions[row.id] = CGPoint(x: min(1,max(0,center.x/proxy.size.width)),

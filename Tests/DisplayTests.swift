@@ -45,6 +45,7 @@ import SwiftUI
 
 @MainActor func checkDisplays() async throws {
     try checkHostWindows()
+    try checkDisplayGroup()
     try await checkMonitorSelection()
     let builtIn = try ScreenMode(size: CGSize(width: 1728, height: 1117), scale: 2)
     let external = try ScreenMode(size: CGSize(width: 1478, height: 1155), scale: 2)
@@ -285,4 +286,46 @@ import SwiftUI
         throw ViewerError("Display state persisted after disconnect")
     }
     print("Three monitors, equal resolutions, screen coordinates, per-host defaults, shortcuts, direct switching and unplug recovery passed")
+}
+
+@MainActor private func checkDisplayGroup() throws {
+    func row(_ id: String) -> Host.Display {
+        Host.Display(id: id, primary: id == "a", isVirtual: id == "virtual", canRestore: false,
+                     width: 1600, height: 900, pixelWidth: 3200, pixelHeight: 1800)
+    }
+    let rows = [row("a"), row("b"), row("c")]
+    guard DisplayGroup.anchor(in: rows, active: "b") == "b",
+          DisplayGroup.anchor(in: rows + [row("virtual")], active: "virtual") == "a",
+          DisplayGroup.anchor(in: [row("a"),row("virtual")], active: "a") == nil,
+          DisplayGroup.anchor(in: [row("a"),row("a")], active: nil) == nil else {
+        throw ViewerError("Invalid multi-display selection")
+    }
+    let origins = ["a": CGPoint.zero, "b": CGPoint(x: -1600, y: 0), "c": CGPoint(x: 0, y: -900)]
+    let canvas = DisplayCanvas(rows, origins: origins, saved: [:])
+    let bounds = CGRect(x: 0, y: 0, width: 800, height: 600)
+    guard canvas.size == CGSize(width: 3200, height: 1800),
+          canvas.frame("b", in: bounds) == CGRect(x: 0, y: 300, width: 400, height: 225),
+          canvas.frame("c", in: bounds) == CGRect(x: 400, y: 75, width: 400, height: 225),
+          canvas.frame("unknown", in: bounds) == .zero else { throw ViewerError("Incorrect combined desktop") }
+    let saved = DisplayCanvas(rows, origins: [:], saved: ["a": .zero, "b": .zero, "c": .zero])
+    guard saved.frames.count == 3, Set(saved.frames.values.map(\.midX)).count == 3 else {
+        throw ViewerError("Overlapping screens obscured part of the desktop")
+    }
+    for count in 2...4 {
+        let area = CGRect(x: -1500, y: 30, width: 1500, height: 950)
+        let cells = DisplayGroup.grid(count, in: area)
+        guard cells.count == count, cells.allSatisfy({ area.contains($0) && $0.width >= SessionTitleBar.minimumWidth }),
+              cells.allSatisfy({ cell in cells.filter { $0.intersects(cell) }.count == 1 }) else {
+            throw ViewerError("Separate viewer windows overlap or leave the screen")
+        }
+    }
+    let readout = VideoReadout()
+    readout.layout = .combined
+    readout.streamCount = 2
+    readout.preparing = true
+    readout.selectLayout = { _ in }
+    readout.reset()
+    guard readout.layout == .single, readout.selectLayout == nil, readout.streamCount == 1,
+          !readout.preparing else { throw ViewerError("Display group survived disconnection") }
+    print("Combined layout, negative coordinates, mirrored screens, physical anchors, tiling and cleanup passed")
 }

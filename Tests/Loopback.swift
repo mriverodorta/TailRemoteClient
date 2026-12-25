@@ -975,10 +975,80 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
                 try await checkOptionalAudio(viewer, peer: peer)
                 try await checkCapture(viewer: viewer, server: server)
                 try await clipboard.check(viewer: viewer, server: server)
+                try await checkTwoStreams(first: viewer, host: server)
                 return
             }
             try await Task.sleep(for: .milliseconds(50))
         }
         throw ViewerError("Timed out. Peer \(peer.connectionState.rawValue), frames \(viewer.meter.snapshot.count), input \(sent)")
     }
+}
+
+// A key window for local event delivery only. It never enters the window list.
+@MainActor private final class InputFixture: NSWindow {
+    override var isKeyWindow: Bool { true }
+}
+
+@MainActor private func checkTwoStreams(first: Receiver, host: TestHost) async throws {
+    let second = try Receiver()
+    let other = TestHost()
+    let peer = try Receiver.makePeer(delegate: other)
+    defer { second.close(); peer.close() }
+    let source = Receiver.factory.videoSource()
+    let track = Receiver.factory.videoTrack(with: source, trackId: "second")
+    let capturer = RTCVideoCapturer(delegate: source)
+    peer.add(track, streamIds: ["second"])
+    try await peer.setRemoteDescription(.init(type: .offer, sdp: try await second.offer()))
+    let answer = try await peer.answer(for: Receiver.constraints)
+    try await second.accept(Receiver.localSDP(answer, on: peer))
+    let rect = CGRect(x: 0, y: 0, width: 960, height: 480)
+    let window = InputFixture(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let root = DesktopView(frame: rect)
+    let tile = DesktopView(frame: .zero)
+    root.attach(first)
+    tile.attach(second)
+    defer { root.clearCanvas(); tile.detach(); root.detach(); window.close() }
+    window.contentView = root
+    let rows = ["left", "right"].map {
+        Host.Display(id: $0, primary: $0 == "left", isVirtual: false, canRestore: false,
+                     width: 320, height: 180, pixelWidth: 320, pixelHeight: 180)
+    }
+    root.videoSize = CGSize(width: 320, height: 180)
+    tile.videoSize = root.videoSize
+    root.setCanvas(DisplayCanvas(rows, origins: [:], saved: [:]), primary: "left", others: [("right",tile)])
+    root.layoutSubtreeIfNeeded()
+    for _ in 0..<180 {
+        var image: CVPixelBuffer?
+        CVPixelBufferCreate(nil,320,180,kCVPixelFormatType_32BGRA,nil,&image)
+        guard let image else { throw ViewerError("Missing second test frame") }
+        let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: image), rotation: ._0,
+                                  timeStampNs: Int64(DispatchTime.now().uptimeNanoseconds))
+        source.capturer(capturer, didCapture: frame)
+        if second.ready && second.meter.snapshot.count >= 2 { break }
+        try await Task.sleep(for: .milliseconds(40))
+    }
+    guard first.ready, second.ready, root.target(at: CGPoint(x: 720,y: 240)) === tile,
+          root.target(at: CGPoint(x: 240,y: 240)) === root,
+          root.target(at: CGPoint(x: 720,y: 20)) == nil,
+          !second.receivingAudio else { throw ViewerError("Second stream or hit test failed") }
+    func mouse(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: 240), modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+    let start = host.received.count
+    root.mouseDown(with: mouse(.leftMouseDown,720))
+    root.mouseUp(with: mouse(.leftMouseUp,240))
+    for _ in 0..<80 where other.received.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+    let down = Wire.pointer(Point(x:32768,y:32768),button:0,down:true,mods:0,sequence:1)
+    let up = Wire.pointer(Point(x:0,y:32768),button:0,down:false,mods:0,sequence:2)
+    guard other.received == [down,up], host.received.count == start else {
+        throw ViewerError("Drag escaped its display or mouse-up was lost")
+    }
+    root.clearCanvas()
+    root.layoutSubtreeIfNeeded()
+    guard tile.superview == nil, root.target(at: CGPoint(x:720,y:240)) === root else {
+        throw ViewerError("Tile remained active after returning to one display")
+    }
+    print("Two real WebRTC channels, letterbox rejection, per-screen coordinates and drag release passed")
 }

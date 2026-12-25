@@ -402,7 +402,7 @@ private final class ToolbarRegion: NSView {
 
 @MainActor final class StageView: NSView {
     weak var session: Session?
-    let desktop = DesktopView(frame: .zero)
+    let desktop: DesktopView
     private var display: DisplayWindow?
     private var toolbar: (CaptureMode.State?) -> AnyView
     private var host: NSHostingView<AnyView>?
@@ -411,7 +411,12 @@ private final class ToolbarRegion: NSView {
     private weak var originalTarget: AnyObject?
     private var originalAction: Selector?
 
-    init(toolbar: @escaping (CaptureMode.State?) -> AnyView) {
+    convenience init(toolbar: @escaping (CaptureMode.State?) -> AnyView) {
+        self.init(desktop: DesktopView(frame: .zero), toolbar: toolbar)
+    }
+
+    init(desktop: DesktopView, toolbar: @escaping (CaptureMode.State?) -> AnyView) {
+        self.desktop = desktop
         self.toolbar = toolbar
         super.init(frame: .zero)
         desktop.stage = self
@@ -423,12 +428,12 @@ private final class ToolbarRegion: NSView {
 
     func updateToolbar(_ view: @escaping (CaptureMode.State?) -> AnyView) {
         toolbar = view
-        if display == nil { titleBar?.update(view: toolbar(nil), video: desktop.videoSize) }
+        if display == nil { titleBar?.update(view: toolbar(nil), video: desktop.fittingVideoSize) }
         refreshToolbar()
     }
 
     func resizeAudioControls() {
-        if display == nil { titleBar?.update(view: toolbar(nil), video: desktop.videoSize) }
+        if display == nil { titleBar?.update(view: toolbar(nil), video: desktop.fittingVideoSize) }
         else { refreshToolbar() }
     }
 
@@ -454,7 +459,7 @@ private final class ToolbarRegion: NSView {
         restoreWindow()
         guard let window else { leave(); return }
         titleBar = SessionTitleBar(window: window, view: toolbar(nil))
-        titleBar?.update(view: toolbar(nil), video: desktop.videoSize)
+        titleBar?.update(view: toolbar(nil), video: desktop.fittingVideoSize)
         if let button = window.standardWindowButton(.zoomButton) {
             greenButton = button
             originalTarget = button.target
@@ -582,6 +587,7 @@ private final class ToolbarRegion: NSView {
         if restoringFocus { viewer?.makeKeyAndOrderFront(nil) }
         child.restorePresentation()
         child.close()
+        titleBar?.update(view: toolbar(nil), video: desktop.fittingVideoSize)
 
         guard restoringFocus, let viewer, viewer.isVisible else { return }
         if !NSApp.isActive { NSApp.activate() }

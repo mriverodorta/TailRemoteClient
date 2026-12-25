@@ -16,6 +16,11 @@ private typealias DiagnosticState<Value> = SwiftUI.State<Value>
     @Published var activeDisplay: String?
     @Published var screenSettings = DisplaySettings()
     @Published var arrangement = [String: CGPoint]()
+    @Published var layout = DisplayLayout.single
+    @Published var preparing = false
+    @Published var streamCount = 1
+    var isAdditional = false
+    var selectLayout: ((DisplayLayout) -> Void)?
     var saveScreens: ((DisplaySettings) -> Bool)?
     var refreshArrangement: (() async -> Void)?
     var selectorVisible = false
@@ -44,6 +49,11 @@ private typealias DiagnosticState<Value> = SwiftUI.State<Value>
         activeDisplay = nil
         screenSettings = DisplaySettings()
         arrangement = [:]
+        layout = .single
+        streamCount = 1
+        preparing = false
+        isAdditional = false
+        selectLayout = nil
         saveScreens = nil
         refreshArrangement = nil
         selectorVisible = false

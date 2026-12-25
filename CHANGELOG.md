@@ -1,5 +1,11 @@
 # TailRemote Client changelog
 
+## Unreleased
+
+- View multiple remote screens simultaneously in **Combined** or **Separate Windows**. Switch layouts without reconnecting. Extended Sidecar displays work when the host reports them separately.
+- Control each display with its own pointer coordinates. Use the numbered shortcuts to focus windows or return to one screen from Combined.
+- Keep standard remote audio on one stream. Multiple displays suspend virtual matching and release Grab Audio. Choose **Automatic** to resume display matching.
+
 ## [1.1.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.1.0) · Multiple displays
 
 - **Switch screens from either toolbar.** Click a numbered monitor in a window or in full screen. The resolution moves to the selected screen with a short animation. The viewer respects Reduce Motion.

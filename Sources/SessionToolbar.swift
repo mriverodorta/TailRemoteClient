@@ -121,9 +121,16 @@ struct SessionToolbar: View {
             .accessibilityAction(named: "Connection details") { showStats.toggle() }
     }
 
+    private var speakerLabel: String {
+        if playback.checking { return "Checking audio support" }
+        if !playback.canToggle { return "Grab Audio to enable playback" }
+        let action = playback.settings.muted ? "Unmute on this Mac" : "Mute on this Mac"
+        return playback.multiple ? action + " · Remote speakers stay on" : action
+    }
+
     private var buttons: some View {
         HStack(spacing: 3) {
-            if playback.supportsGrab {
+            if playback.supportsGrab && !playback.multiple {
                 ToolbarIcon(symbol: "headphones",
                             label: playback.settings.grab ? "Release Audio to \(name)" : "Grab Audio from \(name)",
                             selected: playback.settings.grab,
@@ -131,9 +138,7 @@ struct SessionToolbar: View {
             }
             ToolbarIcon(symbol: playback.settings.muted ? "speaker.slash.fill" :
                             playback.ready ? "speaker.wave.2.fill" : "ellipsis.circle",
-                        label: playback.checking ? "Checking audio support" :
-                            !playback.canToggle ? "Grab Audio to enable playback" :
-                            playback.settings.muted ? "Unmute on this Mac" : "Mute on this Mac",
+                        label: speakerLabel,
                         action: playback.toggle)
                 .disabled(!playback.canToggle)
                 .opacity(playback.canToggle ? 1 : 0.4)
@@ -144,7 +149,7 @@ struct SessionToolbar: View {
             }
             ToolbarIcon(symbol: fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                         label: fullScreen ? "Exit full screen" : "Enter full screen", action: toggle)
-            ToolbarIcon(symbol: "power", label: "Disconnect from \(name)", destructive: true, action: disconnect)
+            ToolbarIcon(symbol: "power", label: readout.isAdditional ? "Close this display" : readout.layout == .single ? "Disconnect from \(name)" : "Disconnect all displays from \(name)", destructive: true, action: disconnect)
         }
         .controlSize(fullScreen ? .regular : .small)
     }

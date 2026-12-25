@@ -9,6 +9,11 @@ import WebRTC
     @Published private(set) var phase = Phase.idle
     @Published private(set) var displayKind = DisplayKind.physical
     @Published private(set) var dimensions = CGSize.zero
+    // A single authenticated connection owns all display streams and their cleanup.
+    private var clientID = UUID().uuidString
+    private(set) var group: DisplayGroup?
+    private weak var linked: DisplayGroup?
+    private var draining: Task<Void, Never>?
     let playback = Playback()
     let readout = VideoReadout()
     private(set) var receiver: Receiver?
@@ -223,28 +228,12 @@ import WebRTC
         let display = try host.selectedDisplay(preferred: options.screens.preferred)
         guard generation == token else { return }
         try reserve(host, registry: .shared)
+        clientID = UUID().uuidString
         phase = .connecting(api.isLAN ? "Connecting over the LAN…" : "Connecting over Tailscale…")
         let hevc = !downgrade && options.codec != .h264 && HEVCDecoder.available && host.codecs?.contains("H265") == true
         triedHEVC = hevc
-        let clipboard = ClipboardSync(read: api.clipboardText, write: api.setClipboardText)
-        clipboard.allowUpload = options.clipboardToRemote
-        clipboard.allowDownload = options.clipboardFromRemote
-        let rtc = try Receiver(clipboard: clipboard, hevc: hevc, restrictMedia: secureOnly)
-        rtc.renderMeter.configure(mode: options.mode, jitter: 0)
-        receiver = rtc
-        let sdp = try await rtc.offer()
+        let (rtc, answer) = try await offer(api, display: display, hevc: hevc, token: token)
         guard generation == token else { return }
-        let offer = Offer(sdp: sdp, displayID: display, clientId: UUID().uuidString,
-                          codec: hevc ? "H265" : "H264", hevcLevel: hevc ? 156 : nil)
-        // Finish in-flight offers even after cancellation to close the exact session created.
-        let pending = Task { try await api.exchange(offer) }
-        self.pending = pending
-        pendingAPI = api
-        let answer = try await pending.value
-        guard generation == token else { return }
-        self.pending = nil
-        pendingAPI = nil
-        remote = (api, answer.sessionID)
         let initialKind = host.displays.first { $0.id == display }?.kind ?? .physical
         displayKind = initialKind
         if host.platform == "macos" {
@@ -256,6 +245,7 @@ import WebRTC
                 guard let self, generation == token, let target,
                       ViewerOptions.saveScreens(value, for: target.id) else { return false }
                 options.screens = value
+                group?.arrange()
                 return true
             }
             readout.refreshArrangement = { [weak self] in
@@ -264,10 +254,20 @@ import WebRTC
                 guard generation == token, !Task.isCancelled else { return }
                 readout.arrangement = positions
             }
+            readout.selectLayout = { [weak self] layout in
+                guard let self, generation == token else { return }
+                self.showDisplays(layout)
+            }
             readout.chooseDisplay = { [weak self] choice in
                 guard let self, generation == token else { return }
-                matcher?.choose(choice)
-                readout.manual = choice
+                if readout.preparing && group == nil { return }
+                if let group {
+                    if let choice, group.focusWindow(choice) { return }
+                    stopGroup(then: choice, select: true)
+                } else {
+                    matcher?.choose(choice)
+                    readout.manual = choice
+                }
             }
             matcher?.onDisplays = { [weak self] displays in
                 guard let self, generation == token else { return }
@@ -307,6 +307,95 @@ import WebRTC
         try await monitor(rtc)
     }
 
+    private func offer(_ api: Signaling, display: String, hevc: Bool, token: Int) async throws -> (Receiver, Answer) {
+        guard generation == token else { throw CancellationError() }
+        let clipboard = ClipboardSync(read: api.clipboardText, write: api.setClipboardText)
+        clipboard.allowUpload = options.clipboardToRemote
+        clipboard.allowDownload = options.clipboardFromRemote
+        let rtc = try Receiver(clipboard: clipboard, hevc: hevc, restrictMedia: secureOnly)
+        rtc.renderMeter.configure(mode: options.mode, jitter: 0)
+        receiver = rtc
+        let sdp = try await rtc.offer()
+        guard generation == token else { throw CancellationError() }
+        let offer = Offer(sdp: sdp, displayID: display, clientId: clientID,
+                          codec: hevc ? "H265" : "H264", hevcLevel: hevc ? 156 : nil)
+        // Finish in-flight offers even after cancellation to close the exact session created.
+        let pending = Task { try await api.exchange(offer) }
+        self.pending = pending
+        pendingAPI = api
+        let answer = try await pending.value
+        guard generation == token else { throw CancellationError() }
+        self.pending = nil
+        pendingAPI = nil
+        remote = (api, answer.sessionID)
+        return (rtc, answer)
+    }
+
+    func showDisplays(_ layout: DisplayLayout) {
+        guard phase == .live, let (api, id) = remote, let matcher else { return }
+        if layout == .single { stopGroup(); return }
+        if let group { group.present(layout); return }
+        guard !readout.inputBlocked, !readout.preparing,
+              let anchor = DisplayGroup.anchor(in: readout.displays, active: readout.activeDisplay) else { return }
+        let group = DisplayGroup(owner: self, anchor: anchor, layout: layout)
+        self.group = group
+        readout.preparing = true
+        matcher.choose(anchor)
+        readout.manual = anchor
+        group.start(api: api, primary: id, matcher: matcher)
+    }
+
+    func openLinked(_ group: DisplayGroup, display: String, owner: Session, api: Signaling) {
+        linked = group
+        options = owner.options
+        target = owner.target
+        secureOnly = owner.secureOnly
+        clientID = owner.clientID
+        let token = generation
+        readout.activeDisplay = display
+        readout.isAdditional = true
+        phase = .connecting("Opening display…")
+        job = Task { [self] in
+            do {
+                let (rtc, answer) = try await offer(api, display: display, hevc: owner.triedHEVC, token: token)
+                guard generation == token else { return }
+                try await rtc.accept(answer.sdp)
+                guard generation == token else { return }
+                try await monitor(rtc)
+            } catch {
+                guard generation == token else { return }
+                group.failed("Couldn’t keep the additional display connected. Returned to one screen.")
+            }
+        }
+    }
+
+    func setLinkedMode(_ mode: PlaybackMode) {
+        options.mode = mode
+        readout.mode = mode
+        receiver?.renderMeter.configure(mode: mode, jitter: (readout.value.jitterMS ?? 0) / 1000)
+    }
+
+    func stopGroup(then choice: String? = nil, select: Bool = false, closing: Bool = false) {
+        guard let group else { return }
+        self.group = nil
+        let tasks = group.close()
+        readout.layout = .single
+        readout.streamCount = 1
+        readout.preparing = !closing
+        let token = generation
+        draining = Task { [weak self] in
+            for task in tasks { await task.value }
+            guard let self, generation == token, !closing else { return }
+            playback.setMultiple(false)
+            readout.preparing = false
+            surface?.stage?.resizeAudioControls()
+            if select {
+                matcher?.choose(choice)
+                readout.manual = choice
+            }
+        }
+    }
+
     private struct DecodeStall: LocalizedError {
         var errorDescription: String? { "Video packets arrived without decoded frames. Try H.264." }
     }
@@ -318,6 +407,7 @@ import WebRTC
     private func refreshDisplays(_ status: Host) {
         guard let matcher, !readout.switching, !status.displays.isEmpty else { return }
         readout.displays = status.displays
+        group?.checkTopology(status.displays)
         matcher.refreshTopology(status.displays, active: readout.activeDisplay)
         readout.manual = matcher.manual
     }
@@ -333,7 +423,7 @@ import WebRTC
         var frameCount = 0
         var advancingPackets = 0
         var health = StreamHealth()
-        var nextTopology = start + .seconds(15)
+        var lastTopology = start
         var nextHealth = start
         var presentation = PresentationHealth()
         while !Task.isCancelled {
@@ -365,6 +455,8 @@ import WebRTC
                 }
                 if dimensions != size {
                     dimensions = size
+                    linked?.resize(self)
+                    group?.arrange()
                     previous = nil
                     nextSample = now
                 }
@@ -386,10 +478,10 @@ import WebRTC
                         readout.mode = options.mode
                         readout.changeMode = { [weak self] mode in
                             guard let self, generation == token else { return }
-                            options.mode = mode
+                            if let linked { linked.owner?.readout.changeMode?(mode); return }
                             ViewerOptions.savePlayback(mode, for: target.id)
-                            readout.mode = mode
-                            receiver?.renderMeter.configure(mode: mode, jitter: (readout.value.jitterMS ?? 0) / 1000)
+                            setLinkedMode(mode)
+                            group?.setMode(mode)
                         }
                         readout.refreshHost = { [weak self] in
                             guard let receiver = self?.receiver else { return }
@@ -398,8 +490,12 @@ import WebRTC
                             if let status { refreshDisplays(status) }
                             readout.serverFPS = status?.sessions?.first { $0.id == id }?.fps
                         }
-                        playback.start(target, api: api, session: id, receiver: rtc)
-                        playback.notice = { [weak self] text in self?.surface?.showNotice(text) }
+                        if let linked {
+                            linked.ready(self)
+                        } else {
+                            playback.start(target, api: api, session: id, receiver: rtc)
+                            playback.notice = { [weak self] text in self?.surface?.showNotice(text) }
+                        }
                     }
                 }
                 if now >= nextSample {
@@ -433,8 +529,9 @@ import WebRTC
                     // A static desktop can legitimately have no new frames.
                     let receiving = (sample?.packets ?? 0) > (previous?.packets ?? .max)
                     var silentLoss = false
-                    if now >= nextTopology, !readout.diagnosticsVisible, !readout.switching, matcher != nil {
-                        nextTopology = now + .seconds(15)
+                    if now - lastTopology >= .seconds(group == nil ? 15 : 3), !readout.diagnosticsVisible,
+                       !readout.switching, matcher != nil {
+                        lastTopology = now
                         Task { [weak readout] in await readout?.refreshHost?() }
                     }
                     if now - lastFrame > .seconds(3), !receiving,
@@ -456,7 +553,9 @@ import WebRTC
                         if now - lastFrame > .seconds(12) { throw SessionLoss() }
                     }
                     rtc.renderMeter.configure(mode: options.mode, jitter: sample?.jitter ?? 0)
-                    readout.record(sample?.performance(since: previous) ?? VideoPerformance())
+                    var performance = sample?.performance(since: previous) ?? VideoPerformance()
+                    if let group, readout.layout == .combined { performance.mbps = group.bandwidth(primary: performance.mbps) }
+                    readout.record(performance)
                     previous = sample
                     nextSample = now + .seconds(1)
                 }
@@ -491,6 +590,7 @@ import WebRTC
     }
 
     private func closeTransport() {
+        stopGroup(closing: true)
         playback.stop()
         surface?.detach()
         surface = nil
@@ -505,16 +605,18 @@ import WebRTC
             pendingAPI = nil
         }
         if let (api, id) = remote {
-            cleanup = Task { [matcher] in
+            cleanup = Task { [matcher, draining] in
+                await draining?.value
                 await matcher?.finish()
                 await api.close(id)
             }
         }
-        if (remote != nil || hadOffer), let cleanup {
+        if linked == nil, (remote != nil || hadOffer), let cleanup {
             var addresses = reservations
             if let target { addresses.insert(target.id) }
             ViewerSessions.shared.hold(addresses, owner: self, until: cleanup)
         }
+        draining = nil
         matcher = nil
         remote = nil
         dimensions = .zero

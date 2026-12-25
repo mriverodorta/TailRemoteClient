@@ -43,7 +43,17 @@ struct AudioRelease {
     @Published private(set) var supportsGrab = false
     @Published private(set) var status = ""
     @Published private(set) var checking = false
-    var canToggle: Bool { !checking && (!supportsGrab || settings.grab) }
+    @Published private(set) var multiple = false
+    var canToggle: Bool { !checking && (multiple || !supportsGrab || settings.grab) }
+
+    // Companion leases require a single host session. Keep standard audio on
+    // one peer only. Never send an extra stream or silence a shared host.
+    func setMultiple(_ enabled: Bool) {
+        guard multiple != enabled else { return }
+        if enabled && settings.grab { setGrab(false) }
+        if !enabled && supportsGrab && !settings.muted { toggle() }
+        multiple = enabled
+    }
     private var negotiation: Task<Void, Error>?
     private var progress: AudioRelease?
     private var releaseCheck: Task<Void, Never>?
@@ -80,14 +90,14 @@ struct AudioRelease {
             var cached: AudioLink?
             var first = true
             while !Task.isCancelled {
-                if self?.settings.grab == false {
+                if self?.settings.grab == false, self?.multiple == false {
                     if cached?.usable != true {
                         cached = try? await AudioLink.make(peer: endpoint, listening: false)
                     }
                     let available = await cached?.claim(session, probe: true) ?? false
                     if !available { cached = nil }
                     guard !Task.isCancelled, let self else { return }
-                    if settings.grab { cached = nil; continue }
+                    if settings.grab || multiple { cached = nil; continue }
                     if supportsGrab != available {
                         supportsGrab = available
                         if available && !settings.muted {
@@ -113,6 +123,7 @@ struct AudioRelease {
         probe?.cancel()
         probe = nil
         supportsGrab = false
+        multiple = false
         checking = false
         release(stopStream: false)
         negotiation?.cancel()
@@ -232,7 +243,7 @@ struct AudioRelease {
     }
 
     func setGrab(_ enabled: Bool) {
-        guard supportsGrab, settings.grab != enabled else { return }
+        guard !multiple, supportsGrab, settings.grab != enabled else { return }
         settings.setGrab(enabled)
         if !enabled {
             store()

@@ -28,13 +28,23 @@ struct Desktop: NSViewRepresentable {
 
 final class DesktopView: NSView {
     weak var stage: StageView?
+    weak var tileSession: Session?
+    private var canvas: DisplayCanvas?
+    private var primaryID = ""
+    private var tiles = [(String, DesktopView)]()
+    private weak var dragTarget: DesktopView?
+    var fittingVideoSize: CGSize { canvas?.size ?? videoSize }
     private var video = NSView(frame: .zero)
     private var renderer: RTCVideoRenderer?
     private var receiver: Receiver?
-    var inputReady: Bool { receiver?.ready == true && stage?.session?.readout.inputBlocked != true }
+    var inputReady: Bool { receiver?.ready == true && (stage?.session ?? tileSession)?.readout.inputBlocked != true }
     func suspendInput(forDisplayChange: Bool = false) {
-        if forDisplayChange { (window as? DisplayWindow)?.pauseForSwitch() }
-        else { (window as? DisplayWindow)?.stopCapture() }
+        if stage != nil {
+            if forDisplayChange { (window as? DisplayWindow)?.pauseForSwitch() }
+            else { (window as? DisplayWindow)?.stopCapture() }
+        } else if let root = superview as? DesktopView {
+            root.releaseInput()
+        }
         releaseInput()
         receiver?.clipboard?.cancelCopy()
     }
@@ -104,7 +114,7 @@ final class DesktopView: NSView {
     }
 
     func detach() {
-        (window as? DisplayWindow)?.stopCapture()
+        if stage != nil { (window as? DisplayWindow)?.stopCapture() }
         releaseInput()
         receiver?.clipboard?.cancelCopy()
         receiver?.clipboard?.onError = nil
@@ -120,13 +130,54 @@ final class DesktopView: NSView {
 
     override func layout() {
         super.layout()
-        video.frame = Geometry.fit(videoSize, in: bounds)
+        let root = canvas?.frame(primaryID, in: bounds) ?? bounds
+        video.frame = Geometry.fit(videoSize, in: root)
+        if let canvas {
+            for (id, tile) in tiles {
+                tile.frame = canvas.frame(id, in: bounds)
+                tile.needsLayout = true
+            }
+        }
+    }
+
+    func setCanvas(_ layout: DisplayCanvas, primary: String, others: [(String, DesktopView)]) {
+        releaseInput()
+        canvas = layout
+        primaryID = primary
+        tiles = others
+        for (_, tile) in tiles where tile.superview !== self {
+            addSubview(tile, positioned: .above, relativeTo: video)
+        }
+        needsLayout = true
+        stage?.resizeAudioControls()
+    }
+
+    func clearCanvas() {
+        guard canvas != nil else { return }
+        releaseInput()
+        for (_, tile) in tiles { tile.removeFromSuperview() }
+        tiles.removeAll()
+        canvas = nil
+        needsLayout = true
+        stage?.resizeAudioControls()
+    }
+
+    // Route only inside a visible video raster. A drag stays with its
+    // original channel until mouse-up, even if the pointer crosses a seam.
+    func target(at location: CGPoint) -> DesktopView? {
+        if !buttons.isEmpty { return dragTarget ?? self }
+        if video.frame.contains(location) { return self }
+        for (_, tile) in tiles where tile.frame.contains(location) {
+            if tile.video.frame.contains(tile.convert(location, from: self)) { return tile }
+        }
+        return nil
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         NotificationCenter.default.removeObserver(self)
         guard let window else { releaseInput(); return }
+        guard tileSession == nil || stage != nil else { return }
         window.makeFirstResponder(self)
         NotificationCenter.default.addObserver(self, selector: #selector(releaseInput),
             name: NSWindow.didResignKeyNotification, object: window)
@@ -151,10 +202,12 @@ final class DesktopView: NSView {
     @objc func releaseInput() {
         releaseKeys()
         for button in buttons {
-            sequence &+= 1
-            receiver?.send(Wire.pointer(last, button: button, down: false, mods: 0, sequence: sequence))
+            let target = dragTarget ?? self
+            target.sequence &+= 1
+            target.receiver?.send(Wire.pointer(last, button: button, down: false, mods: 0, sequence: target.sequence))
         }
         buttons.removeAll()
+        dragTarget = nil
     }
 
     private func key(_ event: NSEvent, down: Bool) {
@@ -274,15 +327,17 @@ final class DesktopView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         guard let event, (window as? DisplayWindow)?.capture.state == .paused,
               (superview as? OverlaySurface)?.covers(event.locationInWindow) != true else { return false }
-        return video.frame.contains(convert(event.locationInWindow, from: nil))
+        return target(at: convert(event.locationInWindow, from: nil)) != nil
     }
 
     private func pointer(_ event: NSEvent, down: Bool? = nil) {
         guard inputReady else { return }
         if buttons.isEmpty, (superview as? OverlaySurface)?.covers(event.locationInWindow) == true { return }
         let location = convert(event.locationInWindow, from: nil)
-        guard let p = Geometry.point(location, video.frame, clamp: !buttons.isEmpty) else { return }
-        if down == true, (0...2).contains(event.buttonNumber), video.frame.contains(location),
+        guard let target = target(at: location), target.inputReady || down == false,
+              let p = Geometry.point(target.convert(location, from: self), target.video.frame, clamp: !buttons.isEmpty)
+        else { return }
+        if down == true, (0...2).contains(event.buttonNumber),
            let display = window as? DisplayWindow, display.capture.state == .paused {
             display.resumeCapture(on: .click)
         }
@@ -295,18 +350,22 @@ final class DesktopView: NSView {
                 // A delayed paste must not follow focus into another remote app.
                 if paste != nil { releaseKeys() }
                 window?.makeFirstResponder(self)
+                if target !== self { dragTarget = target }
                 buttons.insert(b)
             } else if buttons.remove(b) == nil { return }
             button = b
         }
         last = p
-        sequence &+= 1
-        receiver?.send(Wire.pointer(p, button: button, down: down ?? false,
-                                    mods: event.modifierFlags.wireBits, sequence: sequence),
+        if buttons.isEmpty { dragTarget = nil }
+        target.sequence &+= 1
+        target.receiver?.send(Wire.pointer(p, button: button, down: down ?? false,
+                                    mods: event.modifierFlags.wireBits, sequence: target.sequence),
                        motion: button == nil && buttons.isEmpty)
     }
 
-    override func mouseMoved(with event: NSEvent) { pointer(event) }
+    override func mouseMoved(with event: NSEvent) {
+        if tileSession == nil || stage != nil { pointer(event) }
+    }
     override func mouseDragged(with event: NSEvent) { pointer(event) }
     override func rightMouseDragged(with event: NSEvent) { pointer(event) }
     override func otherMouseDragged(with event: NSEvent) { pointer(event) }
@@ -319,8 +378,9 @@ final class DesktopView: NSView {
     override func scrollWheel(with event: NSEvent) {
         guard inputReady, window?.isKeyWindow == true,
               (superview as? OverlaySurface)?.covers(event.locationInWindow) != true,
-              let p = Geometry.point(convert(event.locationInWindow, from: nil), video.frame) else { return }
-        receiver?.send(Wire.wheel(p, dx: -Float(event.scrollingDeltaX), dy: -Float(event.scrollingDeltaY),
+              let target = target(at: convert(event.locationInWindow, from: nil)), target.inputReady,
+              let p = Geometry.point(target.convert(event.locationInWindow, from: nil), target.video.frame) else { return }
+        target.receiver?.send(Wire.wheel(p, dx: -Float(event.scrollingDeltaX), dy: -Float(event.scrollingDeltaY),
                                   mods: event.modifierFlags.wireBits, pixel: event.hasPreciseScrollingDeltas))
     }
 }
