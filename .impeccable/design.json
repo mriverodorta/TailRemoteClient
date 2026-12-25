@@ -1,0 +1,352 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-25T00:49:43Z",
+  "title": "Design System: TailRemote Client",
+  "extensions": {
+    "colorMeta": {
+      "blue": {
+        "displayName": "Blue",
+        "role": "primary",
+        "canonical": "#075bda",
+        "tonalRamp": [
+          "oklch(15% 0.041 260.4)",
+          "oklch(26% 0.104 260.4)",
+          "oklch(38% 0.156 260.4)",
+          "oklch(49% 0.197 260.4)",
+          "oklch(61% 0.207 260.4)",
+          "oklch(72% 0.149 260.4)",
+          "oklch(84% 0.093 260.4)",
+          "oklch(95% 0.025 260.4)"
+        ]
+      },
+      "blue-hover": {
+        "displayName": "Blue Hover",
+        "role": "primary",
+        "canonical": "#034cba",
+        "tonalRamp": [
+          "oklch(15% 0.037 260.3)",
+          "oklch(26% 0.093 260.3)",
+          "oklch(38% 0.139 260.3)",
+          "oklch(49% 0.176 260.3)",
+          "oklch(61% 0.185 260.3)",
+          "oklch(72% 0.133 260.3)",
+          "oklch(84% 0.083 260.3)",
+          "oklch(95% 0.022 260.3)"
+        ]
+      },
+      "ink": {
+        "displayName": "Ink",
+        "role": "neutral",
+        "canonical": "#0b1938",
+        "tonalRamp": [
+          "oklch(15% 0.013 263.7)",
+          "oklch(26% 0.032 263.7)",
+          "oklch(38% 0.048 263.7)",
+          "oklch(49% 0.060 263.7)",
+          "oklch(61% 0.063 263.7)",
+          "oklch(72% 0.046 263.7)",
+          "oklch(84% 0.029 263.7)",
+          "oklch(95% 0.008 263.7)"
+        ]
+      },
+      "text": {
+        "displayName": "Text",
+        "role": "neutral",
+        "canonical": "#384961",
+        "tonalRamp": [
+          "oklch(15% 0.009 257.0)",
+          "oklch(26% 0.023 257.0)",
+          "oklch(38% 0.035 257.0)",
+          "oklch(49% 0.044 257.0)",
+          "oklch(61% 0.046 257.0)",
+          "oklch(72% 0.033 257.0)",
+          "oklch(84% 0.021 257.0)",
+          "oklch(95% 0.006 257.0)"
+        ]
+      },
+      "paper": {
+        "displayName": "Paper",
+        "role": "neutral",
+        "canonical": "#f9fcff",
+        "tonalRamp": [
+          "oklch(15% 0.001 247.9)",
+          "oklch(26% 0.003 247.9)",
+          "oklch(38% 0.004 247.9)",
+          "oklch(49% 0.005 247.9)",
+          "oklch(61% 0.005 247.9)",
+          "oklch(72% 0.004 247.9)",
+          "oklch(84% 0.002 247.9)",
+          "oklch(95% 0.001 247.9)"
+        ]
+      },
+      "rule": {
+        "displayName": "Rule",
+        "role": "neutral",
+        "canonical": "#d9e1ef",
+        "tonalRamp": [
+          "oklch(15% 0.004 261.8)",
+          "oklch(26% 0.010 261.8)",
+          "oklch(38% 0.016 261.8)",
+          "oklch(49% 0.020 261.8)",
+          "oklch(61% 0.021 261.8)",
+          "oklch(72% 0.015 261.8)",
+          "oklch(84% 0.009 261.8)",
+          "oklch(95% 0.003 261.8)"
+        ]
+      },
+      "midnight": {
+        "displayName": "Midnight",
+        "role": "neutral",
+        "canonical": "#0b1646",
+        "tonalRamp": [
+          "oklch(15% 0.018 268.2)",
+          "oklch(26% 0.045 268.2)",
+          "oklch(38% 0.068 268.2)",
+          "oklch(49% 0.086 268.2)",
+          "oklch(61% 0.091 268.2)",
+          "oklch(72% 0.066 268.2)",
+          "oklch(84% 0.041 268.2)",
+          "oklch(95% 0.011 268.2)"
+        ]
+      },
+      "frost": {
+        "displayName": "Frost",
+        "role": "neutral",
+        "canonical": "#e4f2ff",
+        "tonalRamp": [
+          "oklch(15% 0.005 246.0)",
+          "oklch(26% 0.012 246.0)",
+          "oklch(38% 0.017 246.0)",
+          "oklch(49% 0.022 246.0)",
+          "oklch(61% 0.023 246.0)",
+          "oklch(72% 0.017 246.0)",
+          "oklch(84% 0.010 246.0)",
+          "oklch(95% 0.003 246.0)"
+        ]
+      },
+      "frost-hover": {
+        "displayName": "Frost Hover",
+        "role": "neutral",
+        "canonical": "#badaff",
+        "tonalRamp": [
+          "oklch(15% 0.012 252.2)",
+          "oklch(26% 0.031 252.2)",
+          "oklch(38% 0.046 252.2)",
+          "oklch(49% 0.059 252.2)",
+          "oklch(61% 0.062 252.2)",
+          "oklch(72% 0.044 252.2)",
+          "oklch(84% 0.028 252.2)",
+          "oklch(95% 0.007 252.2)"
+        ]
+      },
+      "deep-blue": {
+        "displayName": "Deep Blue",
+        "role": "neutral",
+        "canonical": "#062979",
+        "tonalRamp": [
+          "oklch(15% 0.028 263.0)",
+          "oklch(26% 0.071 263.0)",
+          "oklch(38% 0.106 263.0)",
+          "oklch(49% 0.135 263.0)",
+          "oklch(61% 0.142 263.0)",
+          "oklch(72% 0.102 263.0)",
+          "oklch(84% 0.064 263.0)",
+          "oklch(95% 0.017 263.0)"
+        ]
+      },
+      "white": {
+        "displayName": "White",
+        "role": "neutral",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(15% 0.000 89.9)",
+          "oklch(26% 0.000 89.9)",
+          "oklch(38% 0.000 89.9)",
+          "oklch(49% 0.000 89.9)",
+          "oklch(61% 0.000 89.9)",
+          "oklch(72% 0.000 89.9)",
+          "oklch(84% 0.000 89.9)",
+          "oklch(95% 0.000 89.9)"
+        ]
+      },
+      "reachable": {
+        "displayName": "Reachable",
+        "role": "secondary",
+        "canonical": "#31dd85",
+        "tonalRamp": [
+          "oklch(15% 0.037 154.9)",
+          "oklch(26% 0.092 154.9)",
+          "oklch(38% 0.138 154.9)",
+          "oklch(49% 0.175 154.9)",
+          "oklch(61% 0.184 154.9)",
+          "oklch(72% 0.132 154.9)",
+          "oklch(84% 0.083 154.9)",
+          "oklch(95% 0.022 154.9)"
+        ]
+      },
+      "offline": {
+        "displayName": "Offline",
+        "role": "neutral",
+        "canonical": "#9aa3b3",
+        "tonalRamp": [
+          "oklch(15% 0.005 262.1)",
+          "oklch(26% 0.013 262.1)",
+          "oklch(38% 0.019 262.1)",
+          "oklch(49% 0.024 262.1)",
+          "oklch(61% 0.025 262.1)",
+          "oklch(72% 0.018 262.1)",
+          "oklch(84% 0.011 262.1)",
+          "oklch(95% 0.003 262.1)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Download headline."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Section headings."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Installation steps and subheadings."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Instructions and control labels."
+      },
+      "summary": {
+        "displayName": "Summary",
+        "purpose": "Expandable topics."
+      }
+    },
+    "shadows": [
+      {
+        "name": "download",
+        "value": "0 5px 14px #004eb32b",
+        "purpose": "Lift the download."
+      },
+      {
+        "name": "viewer",
+        "value": "0 28px 56px -15px #05081175",
+        "purpose": "Separate the viewer from the wallpaper."
+      },
+      {
+        "name": "toolbar",
+        "value": "0 6px 15px #142d5e30",
+        "purpose": "Float the session controls."
+      },
+      {
+        "name": "diagnostics",
+        "value": "0 12px 32px #111e4d55",
+        "purpose": "Layer readings over the desktop."
+      },
+      {
+        "name": "keycap",
+        "value": "0 2px 3px #163b7f3d",
+        "purpose": "Define individual keys."
+      }
+    ],
+    "motion": [
+      {
+        "name": "drop",
+        "value": ".42s cubic-bezier(.16,1,.3,1)",
+        "purpose": "Reveal the toolbar when reduced motion is off."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "stack",
+        "value": "960px"
+      },
+      {
+        "name": "compact",
+        "value": "760px"
+      },
+      {
+        "name": "phone",
+        "value": "560px"
+      },
+      {
+        "name": "narrow",
+        "value": "365px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Mac download",
+      "kind": "button",
+      "refersTo": "download",
+      "description": "Lead with the Mac download.",
+      "html": "<a href=\"#download\" class=\"ds-action\"><svg width=\"1.2em\" height=\"1.2em\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linejoin=\"round\" stroke-linecap=\"round\"><path d=\"M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4\"/></svg>Download for Mac</a>",
+      "css": ".ds-action{display:inline-flex;align-items:center;justify-content:center;gap:10px;padding:14px 27px;border-radius:50px;background:var(--blue,#075bda);color:white;font:650 17px/1.55 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;letter-spacing:-.01em;text-decoration:none;box-shadow:0 5px 14px #004eb32b}.ds-action:hover{background:#034cba}.ds-action:active{transform:translateY(1px)}.ds-action:focus-visible{outline:3px solid #0070ed;outline-offset:4px}"
+    },
+    {
+      "name": "Setup download",
+      "kind": "button",
+      "refersTo": "download-inverse",
+      "description": "Repeat the download on midnight.",
+      "html": "<a href=\"#download\" class=\"ds-action\"><svg width=\"1.2em\" height=\"1.2em\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linejoin=\"round\" stroke-linecap=\"round\"><path d=\"M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4\"/></svg>Download for Mac</a>",
+      "css": ".ds-action{display:inline-flex;align-items:center;justify-content:center;gap:10px;padding:14px 27px;border-radius:50px;background:#e4f2ff;color:#062979;font:650 17px/1.55 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;letter-spacing:-.01em;text-decoration:none;box-shadow:0 5px 14px #004eb32b}.ds-action:hover{background:#badaff}.ds-action:active{transform:translateY(1px)}.ds-action:focus-visible{outline:3px solid #71ecff;outline-offset:4px}"
+    },
+    {
+      "name": "Navigation",
+      "kind": "nav",
+      "refersTo": "navigation",
+      "description": "Link to the feature guide, installation and FAQ.",
+      "html": "<nav class=\"ds-nav\"><a class=\"ds-action\" href=\"#features\">Features</a><a class=\"ds-action\" href=\"#install\">Install</a><a class=\"ds-action\" href=\"#faq\">FAQ</a></nav>",
+      "css": ".ds-nav{display:flex;gap:clamp(22px,3vw,42px);padding:21px 0;font:550 15.64px/1.55 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}.ds-action{color:var(--ink,#0b1938);text-decoration:none}.ds-action:hover,.ds-action:active{color:var(--blue,#075bda)}.ds-action:focus-visible{outline:3px solid #0070ed;outline-offset:4px}"
+    },
+    {
+      "name": "Computer row",
+      "kind": "custom",
+      "refersTo": "computer",
+      "description": "Preview a connection to an example Mac.",
+      "html": "<div class=\"ds-window\"><div class=\"ds-row\"><svg width=\"30\" height=\"30\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linejoin=\"round\" stroke-linecap=\"round\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"14\" rx=\"2\"/><path d=\"M8 21h8m-4-4v4\"/></svg><div>Studio Mini<small class=\"ds-route\"><i class=\"ds-dot\"></i>macOS · LAN + Tail</small></div><button class=\"ds-action\">Connect</button></div></div>",
+      "css": ".ds-dot{width:8px;height:8px;border-radius:50%;background:#31dd85}.ds-window{background:#161c29f5;color:#f7faff;padding:16px;border-radius:19px;font:600 15px/1.3 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}.ds-row{display:flex;align-items:center;gap:14px;background:#ffffff10;padding:13px 16px;border-radius:12px}.ds-row svg{color:#51b1ff}.ds-route{display:flex;align-items:center;gap:6px;color:#c9d2e1;font-size:12px;font-weight:500;margin-top:3px}.ds-action{margin-left:auto;border:0;background:#ffffff1a;color:inherit;padding:5px 13px;border-radius:7px;font:500 14px/1.3 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;cursor:pointer}.ds-action:hover,.ds-action:active{background:#0961d5}.ds-action:focus-visible{outline:3px solid #71ecff;outline-offset:4px}"
+    },
+    {
+      "name": "Session toolbar",
+      "kind": "custom",
+      "refersTo": "toolbar",
+      "description": "Show the example connection and toggle diagnostics.",
+      "html": "<div class=\"ds-toolbar\"><b class=\"ds-host\"><i class=\"ds-dot\"></i>Studio Mini</b>LAN<button class=\"ds-action\" aria-pressed=\"true\">60 FPS &nbsp; 6 ms RTT</button><button class=\"ds-action ds-exit\" aria-label=\"Return to Discover\"><svg width=\"1.2em\" height=\"1.2em\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linejoin=\"round\" stroke-linecap=\"round\"><path d=\"M12 2v10M7 5a9 9 0 1 0 10 0\"/></svg></button></div>",
+      "css": ".ds-dot{width:8px;height:8px;border-radius:50%;background:#31dd85}.ds-toolbar{display:flex;align-items:center;gap:12px;padding:6px 12px;border-radius:40px;width:fit-content;font:600 13px/1.3 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;background:#151c36e8;color:#f7faff;box-shadow:0 6px 15px #142d5e30}.ds-host{display:flex;align-items:center;gap:7px}.ds-action{display:flex;font:inherit;cursor:pointer;border:0;background:none;color:inherit;padding:7px;border-radius:20px}.ds-action:hover{background:#0961d5}.ds-action[aria-pressed=true],.ds-action:active{background:var(--blue,#075bda)}.ds-exit{color:#ff858c}.ds-exit:hover,.ds-exit:active{color:white;background:#b82130}.ds-action:focus-visible{outline:3px solid #71ecff;outline-offset:4px}"
+    },
+    {
+      "name": "Feature disclosure",
+      "kind": "custom",
+      "refersTo": "disclosure",
+      "description": "Expand explanations in place.",
+      "html": "<details class=\"ds-topic\"><summary class=\"ds-action\">Audio on your Mac</summary>New computers start muted.</details>",
+      "css": ".ds-topic{font:17px/1.55 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:var(--text,#384961);border-block:1px solid var(--rule,#d9e1ef)}.ds-action{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:21px 0;cursor:pointer;color:var(--ink,#0b1938);font:750 19.55px/1.32 var(--face,Manrope,-apple-system,system-ui,sans-serif);letter-spacing:-.02em;list-style:none}.ds-action::-webkit-details-marker{display:none}.ds-action:after{content:\"\";width:17px;height:17px;background:linear-gradient(currentColor 0 0) center/100% 2px no-repeat,linear-gradient(currentColor 0 0) center/2px 100% no-repeat}.ds-topic[open] .ds-action:after{background-size:100% 2px,0 0}.ds-action:hover,.ds-action:active,.ds-topic[open] .ds-action{color:var(--blue,#075bda)}.ds-action:focus-visible{outline:3px solid #0070ed;outline-offset:4px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "One Mac desktop",
+    "overview": "Layered blue mountains echo the app icon behind the download and viewer preview. The app icon, sidebar and floating toolbar make the tour recognizable to Mac users.\n\nThe window carries the detail. Outside it, wide margins and fine rules give the feature guide and installation steps room to breathe.",
+    "keyCharacteristics": [
+      "A single prominent Mac download with requirements close by",
+      "Dark viewer controls over bright blue wallpaper",
+      "Readable instructions with expandable details"
+    ],
+    "rules": [
+      {
+        "name": "Computer status",
+        "section": "colors",
+        "body": "In the computer list, green means reachable. Gray means checking or offline."
+      }
+    ],
+    "dos": [
+      "Do keep the verification link next to the Mac requirements.",
+      "Do use a visible 3px focus outline with a 4px offset."
+    ],
+    "donts": [
+      "Don't present example computers or readings as live data.",
+      "Don't hide feature descriptions behind the interactive tour."
+    ]
+  }
+}

@@ -4,3 +4,7 @@
 data/
 Vendor/
 *.xcuserstate
+
+# Keep local design briefs and review captures private.
+.impeccable/*
+!.impeccable/design.json
