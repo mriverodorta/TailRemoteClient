@@ -124,6 +124,7 @@ struct ViewerSettings: View {
     @AppStorage("showViewerMenu") private var menu = false
     @AppStorage("computers") private var saved = Data()
     @AppStorage(LibraryOrder.key) private var order = Data()
+    @ObservedObject private var visibility = ViewerVisibility.shared
     @AppStorage("captureShortcut") private var capture = ShortcutChoice.grabG.rawValue
     @AppStorage("fullShortcut") private var full = ShortcutChoice.fullF.rawValue
     @AppStorage("settingsPage") private var page = SettingsPage.general
@@ -250,11 +251,18 @@ struct ViewerSettings: View {
             }
         case .input:
             Section("Shortcuts") {
+                ViewerShortcutRow()
                 Picker("Capture or release shortcuts", selection: $capture) {
-                    ForEach(ShortcutChoice.captureChoices, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
+                    ForEach(ShortcutChoice.captureChoices, id: \.self) { choice in
+                        Text(choice.rawValue).tag(choice.rawValue)
+                            .disabled(visibility.shortcut?.matches(choice.code, flags: [.control, .option, .shift]) == true)
+                    }
                 }
                 Picker("Toggle full screen", selection: $full) {
-                    ForEach(ShortcutChoice.fullChoices, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
+                    ForEach(ShortcutChoice.fullChoices, id: \.self) { choice in
+                        Text(choice.rawValue).tag(choice.rawValue)
+                            .disabled(visibility.shortcut?.matches(choice.code, flags: [.control, .command]) == true)
+                    }
                 }
                 Picker("F20 during capture", selection: $literalF20) {
                     Text("Hyper (⌃⌥⇧⌘)").tag(false)

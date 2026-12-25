@@ -19,6 +19,8 @@ struct DisplayBarrier {
     private var warned = false
 
     private let limit: Int?
+    private var confirmedSize: CGSize?
+    private var lastProbe: ContinuousClock.Instant?
     init(count: Int, display: Host.Display?, limit: Int? = nil) {
         self.count = count
         self.display = display
@@ -27,12 +29,33 @@ struct DisplayBarrier {
 
     private func matches(_ size: CGSize) -> Bool {
         guard let width = display?.pixelWidth, let height = display?.pixelHeight else { return true }
-        if width == Int(size.width), height == Int(size.height) { return true }
+        if size == confirmedSize || (width == Int(size.width) && height == Int(size.height)) { return true }
         guard let limit, max(width, height) > limit, min(width, height) > 0 else { return false }
         // An optimized secondary stream can be downsampled to the offer's
         // long edge. Allow for even-pixel rounding of the shorter edge.
         let scale = CGFloat(limit) / CGFloat(max(width, height))
         return abs(size.width - CGFloat(width) * scale) <= 2 && abs(size.height - CGFloat(height) * scale) <= 2
+    }
+
+    // After a live resize, TailRemote can retain the encoder's previous
+    // scale factor instead of scaling the new long edge to the offer limit.
+    // Verify the actual raster against this stream and the acknowledged mode.
+    mutating func needsVerification(count: Int, size: CGSize, now: ContinuousClock.Instant) -> Bool {
+        guard limit != nil, display?.isVirtual == true, count > self.count, !matches(size),
+              now - started >= .milliseconds(300), now - started < .seconds(10),
+              lastProbe.map({ now - $0 >= .seconds(1) }) ?? true else { return false }
+        lastProbe = now
+        return true
+    }
+
+    mutating func verify(_ status: Host, session: String) {
+        guard let display, status.displays.contains(where: { display.sameMode(as: $0) }),
+              let w = display.pixelWidth, let h = display.pixelHeight, min(w, h) > 0,
+              let stream = status.sessions?.first(where: { $0.id == session }),
+              let x = stream.width, let y = stream.height, x > 0, y > 0, x <= w, y <= h else { return }
+        let scale = CGFloat(max(x, y)) / CGFloat(max(w, h))
+        guard abs(CGFloat(x) - CGFloat(w) * scale) <= 2, abs(CGFloat(y) - CGFloat(h) * scale) <= 2 else { return }
+        confirmedSize = CGSize(width: x, height: y)
     }
 
     mutating func ready(count: Int, size: CGSize, now: ContinuousClock.Instant) -> Bool {
@@ -67,6 +90,13 @@ struct DisplayBarrier {
     private var switched = false
     private var change: (applied: Host.Display, created: Bool)?
     private var manuallySized = false
+    // Start following the monitor only after the first successful full-screen
+    // match. Retain that mode until a move, manual override or removal.
+    private(set) var followsWindow = false
+    var matchedVirtual: ScreenMode? {
+        guard followsWindow, ownsExtension, let change, change.created else { return nil }
+        return ScreenMode(change.applied)
+    }
     var createdVirtual: Bool { change?.created == true }
     private(set) var ownsExtension = false
     var workspace: ((WorkspaceAction) async -> Bool)?
@@ -221,7 +251,7 @@ struct DisplayBarrier {
 
     // Extend the desktop without selecting the new display on the main stream.
     // A virtual display that was already present belongs to the host.
-    func extend(_ mode: ScreenMode, anchor: String, standalone: Bool = false) async throws -> [Host.Display] {
+    func extend(_ mode: ScreenMode, anchor: String, standalone: Bool = false, followWindow: Bool = false) async throws -> [Host.Display] {
         let host = try await status()
         let physical = host.displays.filter { $0.kind == .physical }.map(\.id)
         guard !closing, manual == anchor, !changing, !deferred, (change == nil || ownsExtension || manuallySized),
@@ -261,6 +291,7 @@ struct DisplayBarrier {
             throw ViewerError("The remote displays changed during setup.")
         }
         ownsExtension = true
+        followsWindow = followWindow
         workspaceFinished = false
         prepareArrangement?()
         await openWorkspace(resuming: true)
@@ -291,10 +322,22 @@ struct DisplayBarrier {
         return row.removableVirtual
     }
 
+    // Only follow a separate window for a desktop this connection created.
+    // Never infer ownership from the display ID or its dimensions alone.
+    func virtualWindowTarget(_ row: Host.Display, screen: ScreenMode, fullScreen: Bool) -> ScreenMode? {
+        guard fullScreen || followsWindow, ownsExtension, createdVirtual,
+              canManage(row), ScreenMode(row) != nil else { return nil }
+        if screen.matches(row) {
+            followsWindow = true
+            return nil
+        }
+        return screen
+    }
+
     // Keep the existing display and input channels. A second session is
     // allowed only when it is our known, live stream for the virtual pane.
     func resizeVirtual(_ expected: Host.Display, to mode: ScreenMode, active: String,
-                       additionalSession: String? = nil) async throws -> Host.Display {
+                       additionalSession: String? = nil, automatic: Bool = false) async throws -> Host.Display {
         await waitForChanges()
         guard !closing, !changing, !deferred, canManage(expected) else {
             throw ViewerError("This virtual display is busy or has changed.")
@@ -315,13 +358,20 @@ struct DisplayBarrier {
               expected.sameMode(as: row), expected.canRestore == row.canRestore, canManage(row) else {
             throw ViewerError("The display changed. Review Displays and try again.")
         }
-        if mode.matches(row) { return row }
+        if automatic && !(ownsExtension && createdVirtual) {
+            throw ViewerError("The virtual display no longer belongs to this session.")
+        }
+        if mode.matches(row) {
+            followsWindow = automatic
+            return row
+        }
         try Task.checkCancellation()
         let applied = try await api.configureVirtual(mode, create: false)
         guard applied.id == "virtual", applied.isVirtual == true, applied.primary != true else {
             throw ViewerError("The host did not confirm a virtual display.")
         }
         // Track even a rounded response so we can clean up safely later.
+        followsWindow = automatic && mode.matches(applied)
         change = (applied, createdVirtual)
         manuallySized = true
         configured = true
@@ -396,6 +446,7 @@ struct DisplayBarrier {
     private func clearOwnership() {
         change = nil
         manuallySized = false
+        followsWindow = false
         ownsExtension = false
         companion = false
         deferred = false

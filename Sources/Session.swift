@@ -39,6 +39,7 @@ struct StreamStartup {
     private var job: Task<Void, Never>?
     private var remote: (Signaling, String)?
     private var matcher: DisplayMatcher?
+    private var virtualFitAfter: ContinuousClock.Instant?
     private(set) var cleanup: Task<Void, Never>?
     private var generation = 0
     weak var surface: DesktopView? {
@@ -385,14 +386,7 @@ struct StreamStartup {
             }
             readout.extendDesktop = { [weak self] layout, choice in
                 guard let self, generation == token else { return }
-                let existing = readout.displays.first(where: { $0.kind == .virtual }).flatMap(ScreenMode.init)
-                guard let target = ExtensionTarget.preferred(for: surface?.window, saved: options.screens.seats?["virtual"],
-                    rows: readout.displays, choice: existing.map(VirtualResolution.fixed) ?? choice) else {
-                    surface?.showNotice("Choose a supported resolution in Displays.")
-                    playback.setMultiple(false)
-                    return
-                }
-                showDisplays(layout, extending: target)
+                extendDesktop(layout, choice: choice)
             }
             readout.selectLayout = { [weak self] layout in
                 guard let self, generation == token else { return }
@@ -476,10 +470,24 @@ struct StreamStartup {
         return (rtc, answer)
     }
 
+    private func extendDesktop(_ layout: DisplayLayout, choice: VirtualResolution, restoring: Bool = false) {
+        let existing = readout.displays.first(where: { $0.kind == .virtual })
+        let resume = restoring && options.matchDisplay && existing == nil
+        guard let target = ExtensionTarget.preferred(for: surface?.window, saved: options.screens.seats?["virtual"],
+            rows: readout.displays, choice: existing.flatMap(ScreenMode.init).map(VirtualResolution.fixed) ?? choice,
+            restoring: resume ? options.screens : nil) else {
+            surface?.showNotice("Choose a supported resolution in Displays.")
+            playback.setMultiple(false)
+            return
+        }
+        showDisplays(layout, extending: target)
+    }
+
     func rememberLayout(_ layout: DisplayLayout, extended: Bool, ids: [String]? = nil, seats: [String: DeskSeat]? = nil) {
         guard let target else { return }
         var value = options.screens
         value.remember(layout, extended: extended)
+        if value.lastExtended == true { value.matchedVirtual = matcher?.matchedVirtual }
         if value.lastLayout != nil {
             value.displayIDs = ids?.sorted()
             if let seats { value.seats = seats }
@@ -493,6 +501,7 @@ struct StreamStartup {
         guard let target else { return }
         var value = options.screens
         value.virtualResolution = resolution == .main ? nil : resolution
+        if matcher?.followsWindow != true { value.matchedVirtual = nil }
         guard value != options.screens else { return }
         guard ViewerOptions.saveScreens(value, for: target.id) else {
             surface?.showNotice("Could not save the virtual resolution for this Mac.")
@@ -502,13 +511,46 @@ struct StreamStartup {
         readout.screenSettings = value
     }
 
-    private func resizeVirtual(_ row: Host.Display, choice: VirtualResolution, matcher: DisplayMatcher, active: String) {
+    // The linked stream has no matcher. Resolve its actual destination after
+    // AppKit finishes moving the window, including during layout restoration.
+    // Coalesce screen changes while a prior resize awaits its first frame.
+    func virtualWindowMoved() {
+        guard displayKind == .virtual, let linked, let owner = linked.owner, owner.group === linked,
+              owner.matcher?.followsWindow == true else { return }
+        owner.virtualFitAfter = .now + .milliseconds(250)
+    }
+
+    private func fitVirtualWindow() {
+        guard !readout.preparing, !readout.inputBlocked, let child = group?.virtualSession,
+              !child.readout.inputBlocked else { return }
+        guard options.matchDisplay, readout.layout == .windows, let matcher,
+              let active = readout.activeDisplay, let panel = child.surface?.window,
+              let row = readout.displays.first(where: { $0.kind == .virtual }) else {
+            virtualFitAfter = nil
+            return
+        }
+        let full = panel is DisplayWindow
+        // A drag can cross several monitors before the user releases it.
+        guard full || (!panel.inLiveResize && NSEvent.pressedMouseButtons & 1 == 0),
+              let screen = panel.screen else { return }
+        virtualFitAfter = nil
+        guard full || matcher.followsWindow else { return }
+        do {
+            let destination = try ScreenMode(size: screen.frame.size, scale: screen.backingScaleFactor)
+            guard let mode = matcher.virtualWindowTarget(row, screen: destination, fullScreen: full) else { return }
+            resizeVirtual(row, choice: .fixed(mode), matcher: matcher, active: active, automatic: true)
+        } catch { child.surface?.showNotice(error.localizedDescription) }
+    }
+
+    private func resizeVirtual(_ row: Host.Display, choice: VirtualResolution, matcher: DisplayMatcher,
+                               active: String, automatic: Bool = false) {
         let secondary = group?.virtualSession
         guard group == nil || secondary != nil, secondary?.readout.inputBlocked != true,
               let mode = choice.resolve(readout.displays, local: readout.extensionTarget?()?.mode) else {
             surface?.showNotice("Wait for the display to reconnect and choose a supported resolution.")
             return
         }
+        if !automatic { virtualFitAfter = nil }
         let visible = active == "virtual" ? self : secondary
         let token = generation
         let stream = secondary?.streamID
@@ -531,13 +573,13 @@ struct StreamStartup {
                 visible.readout.switching = true
             }
             do {
-                let applied = try await matcher.resizeVirtual(row, to: mode, active: active, additionalSession: stream)
+                let applied = try await matcher.resizeVirtual(row, to: mode, active: active, additionalSession: stream, automatic: automatic)
                 guard generation == token else { return }
                 if changing, let visible, let rtc = visible.receiver {
                     visible.barrier = DisplayBarrier(count: rtc.meter.snapshot.count, display: applied,
                                                      limit: visible.videoLimit)
                 }
-                if mode.matches(applied) { rememberResolution(choice) }
+                if !automatic && mode.matches(applied) { rememberResolution(choice) }
                 group?.checkTopology(readout.displays)
                 (visible?.surface ?? surface)?.showNotice(mode.matches(applied) ?
                     "Virtual display · " + mode.label : "The remote Mac applied a different resolution.")
@@ -674,6 +716,7 @@ struct StreamStartup {
             matcher?.ownsExtension == true && !automatic && readout.layout != .single
         if !closing && !failed && !keep && choice != "virtual" { rememberLayout(.single, extended: false) }
         if closing || keep { group.rememberDesk() }
+        virtualFitAfter = nil
         self.group = nil
         readout.children = []
         readout.totalMbps = nil
@@ -783,6 +826,12 @@ struct StreamStartup {
                     nextSample = now
                 }
                 if var waiting = barrier {
+                    if let (api, id) = remote, waiting.needsVerification(count: count, size: size, now: now) {
+                        let status = try? await api.liveStatus()
+                        guard generation == token, receiver === rtc else { return }
+                        guard barrier?.count == waiting.count else { continue }
+                        if let status { waiting.verify(status, session: id) }
+                    }
                     if waiting.ready(count: count, size: size, now: now) {
                         barrier = nil
                         readout.switching = false
@@ -814,6 +863,7 @@ struct StreamStartup {
                         }
                         if let linked {
                             linked.ready(self)
+                            if displayKind == .virtual { linked.owner?.virtualFitAfter = .now }
                         } else {
                             let restoring = displayStart.map { $0.layout != .single } ??
                                 (options.screens.lastExtended == true && matcher != nil && options.screens.resume(for: readout.displays) != nil)
@@ -836,13 +886,14 @@ struct StreamStartup {
                                 }
                                 guard generation == token else { return }
                                 if surface?.window != nil, readout.manual == nil, group == nil {
-                                    readout.extendDesktop?(layout, options.screens.virtualResolution ?? .main)
+                                    extendDesktop(layout, choice: options.screens.virtualResolution ?? .main, restoring: true)
                                 }
                             }
                             if restoring && group == nil { playback.setMultiple(false) }
                         }
                     }
                 }
+                if let virtualFitAfter, now >= virtualFitAfter { fitVirtualWindow() }
                 if now >= nextSample {
                     var sample = await rtc.videoSample()
                     sample?.metal = surface?.usesMetal == true
@@ -927,6 +978,10 @@ struct StreamStartup {
     }
 
     func matchFullScreen(_ screen: NSScreen?) {
+        if let linked, displayKind == .virtual, let owner = linked.owner, owner.group === linked {
+            if screen != nil { owner.virtualFitAfter = .now }
+            return
+        }
         guard let matcher else { return }
         guard let screen, options.matchDisplay else { matcher.update(nil); return }
         do {

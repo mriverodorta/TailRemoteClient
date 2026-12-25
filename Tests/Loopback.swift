@@ -156,6 +156,21 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
 
 @main struct Loopback {
     @MainActor static func main() async {
+        if CommandLine.arguments.contains("--check-visibility") { runApplicationTest(); return }
+        await runChecks()
+    }
+
+    @MainActor static func runApplicationTest() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        Task { @MainActor in
+            await runChecks()
+            exit(0)
+        }
+        app.run()
+    }
+
+    @MainActor static func runChecks() async {
         do {
             try await check()
         } catch {
@@ -944,6 +959,23 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         try checkTitleBar(fullSize: false)
         try checkTitleBar(fullSize: true)
         try checkFocusHandoff()
+        let shortcut = ViewerShortcut.standard
+        let custom = ViewerShortcut(40, [.option, .command, .capsLock])
+        let saved = try JSONEncoder().encode(custom)
+        guard shortcut.problem == nil, shortcut.label == "⌃⌥⇧⌘Esc",
+              shortcut.matches(53, flags: [.control, .option, .shift, .command, .function]),
+              shortcut.matches(53, flags: [], hyper: true),
+              !shortcut.matches(53, flags: [.command, .option]),
+              !shortcut.matches(48, flags: [], hyper: true),
+              custom.label == "⌥⌘K", !custom.matches(40, flags: .option),
+              try JSONDecoder().decode(ViewerShortcut.self, from: saved) == custom,
+              ViewerShortcut(53, [.command, .option]).problem != nil,
+              ViewerShortcut(ShortcutChoice.capture.code, [.control, .option, .shift]).problem != nil,
+              ViewerShortcut(ShortcutChoice.full.code, [.command, .control]).problem != nil,
+              ViewerShortcut(18, [.command, .control]).problem != nil,
+              ViewerShortcut(0, []).problem != nil, ViewerShortcut(122, []).problem == nil,
+              ViewerShortcut(56, .command).problem != nil else { throw ViewerError("Viewer shortcut policy failed") }
+        print("Hyper Escape, F20 Hyper, custom shortcut persistence and reserved controls passed")
         try await checkDisplays()
         let canvas = DesktopView(frame: CGRect(x: 0, y: 0, width: 960, height: 720))
         canvas.videoSize = CGSize(width: 320, height: 180)
@@ -1269,4 +1301,124 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         throw ViewerError("Focus loss leaked a drag")
     }
     print("Two real WebRTC channels, separate windows, full-screen drag, letterbox rejection and release passed")
+    if CommandLine.arguments.contains("--check-visibility") {
+        try await checkVisibility([first, second])
+    }
+}
+
+// Opt-in because this test presents two native windows on the signing Mac.
+// Ordinary builds never take focus or register a global shortcut.
+@MainActor private func checkVisibility(_ streams: [Receiver]) async throws {
+    let controller = ViewerVisibility.shared
+    controller.start()
+    let owners = streams.map { _ in Session() }
+    var stages = [StageView]()
+    var windows = [NSWindow]()
+    defer {
+        if NSApp.isHidden { NSApp.unhide(nil) }
+        for stage in stages { stage.leave(); stage.desktop.detach() }
+        for window in windows { window.contentView = nil; window.close() }
+    }
+    let screens = NSScreen.screens
+    for (i, stream) in streams.enumerated() {
+        let window = NSWindow(contentRect: CGRect(x: 80 + i * 50, y: 80 + i * 30, width: 750, height: 430),
+                              styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered,
+                              defer: false, screen: screens[i % screens.count])
+        window.isReleasedWhenClosed = false
+        window.tabbingMode = .disallowed
+        window.title = "TailRemote Client · Display test \(i + 1)"
+        let stage = StageView { _, _ in AnyView(EmptyView()) }
+        stage.session = owners[i]
+        stage.desktop.attach(stream)
+        stage.desktop.videoSize = CGSize(width: 320, height: 180)
+        window.contentView = stage
+        windows.append(window)
+        stages.append(stage)
+        window.makeKeyAndOrderFront(nil)
+    }
+    NSApp.activate()
+    try await Task.sleep(for: .milliseconds(250))
+    guard controller.available, controller.message == nil else {
+        throw ViewerError("Shortcut unavailable: " + (controller.message ?? "missing windows"))
+    }
+    // Exercise the recorder in this test application only. No system key events.
+    guard let target = NSApp.keyWindow else { throw ViewerError("No test window for the recorder") }
+    func record(_ code: UInt16, _ flags: NSEvent.ModifierFlags, _ value: String) async throws {
+        controller.beginRecording()
+        guard controller.recording, let event = NSEvent.keyEvent(with: .keyDown, location: .zero,
+            modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: target.windowNumber, context: nil, characters: value,
+            charactersIgnoringModifiers: value, isARepeat: false, keyCode: code) else {
+            throw ViewerError("Shortcut recorder did not start")
+        }
+        NSApp.postEvent(event, atStart: true)
+        try await Task.sleep(for: .milliseconds(80))
+    }
+    let original = controller.shortcut
+    defer { controller.choose(original) }
+    try await record(53, [], "\u{1B}")
+    guard !controller.recording, controller.shortcut == original else { throw ViewerError("Shortcut cancellation failed") }
+    try await record(18, [.control, .command], "1")
+    guard controller.recording, controller.message != nil, controller.shortcut == original else {
+        throw ViewerError("Display shortcut conflict went undetected")
+    }
+    controller.cancelRecording()
+    try await record(40, [.control, .option, .shift, .command], "K")
+    guard !controller.recording, controller.shortcut?.label == "⌃⌥⇧⌘K", controller.message == nil else {
+        throw ViewerError("Custom shortcut recording failed")
+    }
+    controller.choose(nil)
+    guard controller.shortcut == nil, !controller.intercept(40, flags: [], hyper: true, repeated: true) else {
+        throw ViewerError("Disabled shortcut intercepted input")
+    }
+    controller.choose(.standard)
+    guard controller.shortcut == .standard, controller.message == nil else { throw ViewerError("Default shortcut restore failed") }
+    print("Native shortcut recording, cancellation, conflict, disabling and restore passed")
+    // Restore each of the two borderless windows as the active viewer.
+    for (count, focus) in [(0, 0), (1, 0), (2, 1), (2, 0), (2, 1)] {
+        if count > 0, !(stages[count - 1].desktop.window is DisplayWindow) {
+            stages[count - 1].toggleDisplay()
+        }
+        stages[focus].desktop.window?.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(180))
+        let panels = stages.compactMap { $0.desktop.window }
+        let frames = (windows + panels).map(\.frame)
+        guard panels.count == 2, panels.filter({ $0 is DisplayWindow }).count == count else {
+            throw ViewerError("Expected \(count) full-screen windows")
+        }
+        if screens.count > 1, panels[0].screen == panels[1].screen {
+            throw ViewerError("Both test windows appeared on the same display")
+        }
+        let key = NSApp.keyWindow
+        guard key === panels[focus] else { throw ViewerError("Could not focus display \(focus + 1) before hiding") }
+        stages[0].desktop.sendKey(.init(code: 55, down: true, mods: 8))
+        if count == 2 {
+            guard controller.intercept(53, flags: [], hyper: true, repeated: false) else {
+                throw ViewerError("Captured Hyper Escape missed")
+            }
+        } else { controller.toggle() }
+        try await Task.sleep(for: .milliseconds(250))
+        guard NSApp.isHidden, controller.hidden, !panels.contains(where: \.isVisible),
+              !stages[0].desktop.busy, streams.allSatisfy(\.ready),
+              !NSApp.presentationOptions.contains(.hideDock) else {
+            throw ViewerError("Failed to hide \(count) full screens or release remote input")
+        }
+        controller.toggle()
+        try await Task.sleep(for: .milliseconds(300))
+        guard !NSApp.isHidden, !controller.hidden, streams.allSatisfy(\.ready), panels.allSatisfy(\.isVisible),
+              stages.compactMap({ $0.desktop.window }) == panels else {
+            throw ViewerError("Viewer visibility, streams or windows changed for \(count) full screens")
+        }
+        let restored = (windows + panels).map(\.frame)
+        guard restored == frames else {
+            throw ViewerError("Placement changed for \(count) full screens: \(frames) → \(restored)")
+        }
+        guard let key, NSApp.keyWindow === key else {
+            let all = windows + panels
+            let before = all.firstIndex { $0 === key } ?? -1
+            let after = all.firstIndex { $0 === NSApp.keyWindow } ?? -1
+            throw ViewerError("Focus changed for \(count) full screens: \(before) → \(after), active: \(NSApp.isActive)")
+        }
+    }
+    print("Native hide and restore passed with two WebRTC streams, regular, mixed and dual full-screen windows on \(screens.count) local displays")
 }

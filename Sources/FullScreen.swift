@@ -384,6 +384,7 @@ private final class ToolbarRegion: NSView {
         NotificationCenter.default.removeObserver(self)
         restoreWindow()
         guard let window else { leave(); return }
+        if session != nil { ViewerVisibility.shared.attach(self) }
         titleBar = SessionTitleBar(window: window, view: toolbar(false, capture.state))
         titleBar?.update(view: toolbar(false, capture.state), video: desktop.fittingVideoSize)
         if let button = window.standardWindowButton(.zoomButton) {
@@ -431,6 +432,7 @@ private final class ToolbarRegion: NSView {
     }
 
     func restoreWindow() {
+        ViewerVisibility.shared.detach(self)
         stopCapture(notify: false)
         if let area = frameTracking { trackedFrame?.removeTrackingArea(area) }
         frameTracking = nil
@@ -493,7 +495,8 @@ private final class ToolbarRegion: NSView {
     }
 
     @objc private func fitScreen() {
-        guard let display, let screen = window?.screen, let surface = display.contentView as? OverlaySurface else { return }
+        guard let display else { session?.virtualWindowMoved(); return }
+        guard let screen = window?.screen, let surface = display.contentView as? OverlaySurface else { return }
         display.setFrame(screen.frame, display: true)
         surface.resize(for: screen)
         refreshToolbar()
@@ -521,6 +524,12 @@ private final class ToolbarRegion: NSView {
         // Transfer key-window ownership before closing the full-screen window.
         // Otherwise AppKit can select the previously active app during close.
         let viewer = window
+        // Fit the regular window behind the full-screen overlay so it never
+        // flashes the old aspect ratio after the first virtual display match.
+        if session?.displayKind == .virtual, session?.readout.isAdditional == true {
+            titleBar?.update(view: toolbar(false, capture.state), video: desktop.fittingVideoSize)
+            titleBar?.fitVideo()
+        }
         desktop.removeFromSuperview()
         child.parent?.removeChildWindow(child)
         desktop.frame = bounds
@@ -552,7 +561,8 @@ extension StageView {
     var capturesShortcuts: Bool { capture.state == .active }
 
     private var inputWindow: NSWindow? {
-        guard let window, let panel = desktop.window,
+        guard !ViewerVisibility.shared.switching, !NSApp.isHidden,
+              let window, let panel = desktop.window,
               panel.isVisible, !panel.isMiniaturized, panel.attachedSheet == nil else { return nil }
         if let display {
             guard panel === display, display.parent === window else { return nil }

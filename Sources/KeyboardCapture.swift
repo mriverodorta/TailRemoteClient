@@ -182,6 +182,8 @@ struct CapturedKeyboard {
         let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
         let flags = NSEvent.ModifierFlags(rawValue: UInt(event.flags.rawValue))
         let repeated = type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+        if type == .keyDown, ViewerVisibility.shared.intercept(code, flags: flags, hyper: keyboard.hyper,
+                                                               repeated: repeated) { return true }
         if type == .keyDown, !keyboard.hyper,
            desktop.stage?.session?.readout.displayShortcut(code, flags: flags, repeated: repeated) == true {
             return true

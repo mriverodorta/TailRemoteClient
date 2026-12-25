@@ -58,6 +58,7 @@ struct DisplayCanvas {
     let screen: NSScreen
     let mode: ScreenMode
     let choice: VirtualResolution
+    let followWindow: Bool
 
     static func preferredIndex(builtIn: [Bool], current: Int) -> Int {
         builtIn.indices.first { $0 != current && !builtIn[$0] }
@@ -65,17 +66,19 @@ struct DisplayCanvas {
     }
 
     static func preferred(for window: NSWindow?, saved: DeskSeat? = nil, rows: [Host.Display] = [],
-                          choice: VirtualResolution = .local) -> ExtensionTarget? {
+                          choice: VirtualResolution = .local, restoring settings: DisplaySettings? = nil) -> ExtensionTarget? {
         let screens = NSScreen.screens
         guard let current = window?.screen ?? NSScreen.main, let index = screens.firstIndex(of: current) else { return nil }
         let builtIn = screens.map { screen in
             guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return false }
             return CGDisplayIsBuiltin(id.uint32Value) != 0
         }
-        let screen = saved?.screen ?? screens[preferredIndex(builtIn: builtIn, current: index)]
+        let remembered = saved?.screen
+        let screen = remembered ?? screens[preferredIndex(builtIn: builtIn, current: index)]
         let local = try? ScreenMode(size: screen.frame.size, scale: screen.backingScaleFactor)
-        guard let mode = choice.resolve(rows, local: local) else { return nil }
-        return ExtensionTarget(screen: screen, mode: mode, choice: choice)
+        let match = settings?.startupMatch(local: local, destinationAvailable: remembered != nil || screens.count > 1)
+        guard let mode = match ?? choice.resolve(rows, local: local) else { return nil }
+        return ExtensionTarget(screen: screen, mode: mode, choice: choice, followWindow: match != nil)
     }
 }
 
@@ -284,7 +287,7 @@ struct DisplayCanvas {
                 defer { matcher.prepareArrangement = nil; arrangement?.cancel() }
                 if let extensionTarget {
                     let creating = !owner.readout.displays.contains { $0.kind == .virtual }
-                    let rows = try await matcher.extend(extensionTarget.mode, anchor: anchor)
+                    let rows = try await matcher.extend(extensionTarget.mode, anchor: anchor, followWindow: extensionTarget.followWindow)
                     guard open else { return }
                     if creating && matcher.createdVirtual { owner.rememberResolution(extensionTarget.choice) }
                     screens = rows.sorted { $0.kind == .physical && $1.kind == .virtual }
@@ -594,6 +597,8 @@ struct DisplayCanvas {
     }
 
     func windowWillClose(_ notification: Notification) {
+        // Once detached we can no longer identify the last local monitor.
+        group?.rememberDesk()
         guard detachWindow() != nil else { return }
         group?.remove(self)
     }

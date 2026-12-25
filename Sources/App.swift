@@ -6,6 +6,7 @@ typealias ViewState<Value> = SwiftUI.State<Value>
 @MainActor final class ViewerDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task.detached(priority: .utility) { ViewerUpdate.didLaunch() }
+        ViewerVisibility.shared.start()
         UpdateCenter.shared.start()
     }
     private var showMenu: Bool { UserDefaults.standard.bool(forKey: "showViewerMenu") }
@@ -57,6 +58,9 @@ struct TailRemoteClient: App {
         .defaultSize(width: 880, height: 560)
         .windowResizability(.contentMinSize)
         .commands {
+            CommandGroup(after: .windowArrangement) {
+                ViewerVisibilityCommand()
+            }
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { UpdateCenter.shared.present(manual: true) }
                 Divider()
@@ -93,6 +97,7 @@ private struct WindowMenu: View {
                 }
             }
         }
+        ViewerVisibilityCommand()
         SettingsLink { Text("Settings…") }
         Button("Show TailRemote Client") {
             NSApp.activate()

@@ -40,6 +40,9 @@ struct DeskSeat: Codable, Equatable {
 struct DisplaySettings: Codable, Equatable {
     var preferred: String?
     var virtualResolution: VirtualResolution?
+    // The last verified automatic match belongs to the workspace, not the
+    // preset used when explicitly adding a new desktop.
+    var matchedVirtual: ScreenMode?
     var nativeStreams: Bool?
     var positions = [String: CGPoint]()
     // Absence means enabled, including profiles saved by previous versions.
@@ -56,7 +59,18 @@ struct DisplaySettings: Codable, Equatable {
     mutating func remember(_ layout: DisplayLayout, extended: Bool) {
         lastLayout = rememberLayout != false && layout != .single ? layout : nil
         lastExtended = lastLayout != nil && extended ? true : nil
+        if lastExtended != true { matchedVirtual = nil }
         if lastLayout == nil { displayIDs = nil; seats = nil }
+    }
+
+    func startupMatch(local: ScreenMode?, destinationAvailable: Bool) -> ScreenMode? {
+        guard rememberLayout != false, lastExtended == true else { return nil }
+        if lastLayout == .combined { return matchedVirtual }
+        // Older profiles have only a full-screen seat. If the monitor was
+        // replaced or its scaling changed, use its current mode from frame one.
+        guard lastLayout == .windows, destinationAvailable,
+              matchedVirtual != nil || seats?["virtual"]?.fullScreen == true else { return nil }
+        return local
     }
 
     func resume(for rows: [Host.Display]) -> DisplayLayout? {

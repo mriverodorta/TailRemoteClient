@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## [1.5.2](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.5.2) · Hide all viewers and remember virtual resolutions
+
+### Switch between remote and local work
+
+- Press **Control-Option-Shift-Command-Escape** (Hyper–Escape) to hide all viewer windows together. Press it again from any app to restore them on their original monitors. Connections and virtual displays stay active.
+- Hiding releases held keys and mouse buttons. The viewer restores focus to the previous desktop and can resume keyboard capture there.
+- Choose **Settings → Input → Hide or show all remote windows** to record another shortcut, disable it or restore the default. You can also use **Window → Hide All Remote Windows**.
+
+### Virtual desktops on separate monitors
+
+- With **Match display size in full screen** enabled, a separate virtual desktop created by this connection matches its own monitor, including Sidecar and Retina scaling. The physical desktop keeps its resolution.
+- Returning to a window keeps the matched resolution. Moving that window to a differently sized monitor updates the resolution after you finish dragging.
+- With **Remember display layout** enabled, the client creates the virtual desktop at the matched resolution before restoring remote windows on reconnect. Manual presets stay separate.
+- Fixed a pause in remote input after resizing when the server kept its previous video scale. The client now verifies the actual stream dimensions before resuming input.
+
 ## [1.5.1](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.5.1) · Direct Network links and LAN recovery
 
 - Paste the complete Direct Network link from TailRemote or enter just the passcode. The viewer checks the link against the selected computer’s address and port before sending the passcode. Existing pairings still work.

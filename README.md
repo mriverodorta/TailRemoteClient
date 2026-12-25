@@ -1,17 +1,17 @@
 # TailRemote Client
 
-[Download for Mac](https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.5.1/TailRemoteClient-1.5.1-arm64.dmg) · [What’s new in 1.5.1](CHANGELOG.md) · [Feature tour](https://tailremoteclient.com/) · [Installation guide](https://tailremoteclient.com/#install)
+[Download for Mac](https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.5.2/TailRemoteClient-1.5.2-arm64.dmg) · [What’s new in 1.5.2](CHANGELOG.md) · [Feature tour](https://tailremoteclient.com/) · [Installation guide](https://tailremoteclient.com/#install)
 
-**New in 1.5.1** · Paste a complete Direct Network link to pair on a trusted LAN. The viewer now retries a stalled WebRTC connection once before switching to Tailscale. [See all changes](https://tailremoteclient.com/#whats-new).
+**New in 1.5.2** · Use **Hyper–Escape** to hide or restore all viewer windows. Separate virtual desktops now follow their local monitor and start at the matched resolution when you reconnect. [See all changes](https://tailremoteclient.com/#whats-new).
 
 Independent native SwiftUI viewer for Apple Silicon Macs running macOS 14 or later. The viewer supports Tailscale HTTPS and trusted LAN connections, WebRTC for hardware HEVC or H.264 video and input, and AVFoundation for rendering with a Metal fallback. The remote session runs without a browser or WebView. The viewer does not serve a desktop. First-party app code uses Swift with SwiftUI, AppKit and system frameworks. The embedded native WebRTC library includes Objective-C and C++. The release build checks that both Mach-O binaries contain only arm64 code.
 
 ## Install the stable release
 
-**Updating from 1.0.0 through 1.5.0?** Choose **TailRemote Client → Check for Updates…**. Select **Install Now** to quit and reopen the viewer, or **Install on Restart** to apply the update when you next quit. Stable builds receive only stable updates. From RC1 or RC2, update to 1.0.0 first, then check again for 1.5.1.
+**Updating from 1.0.0 through 1.5.1?** Choose **TailRemote Client → Check for Updates…**. Select **Install Now** to quit and reopen the viewer, or **Install on Restart** to apply the update when you next quit. Stable builds receive only stable updates. From RC1 or RC2, update to 1.0.0 first, then check again for 1.5.2.
 
 1. Download the Apple silicon DMG and matching SHA-256 file from the [latest stable release](https://github.com/mriverodorta/TailRemoteClient/releases/latest). Run the separate [TailRemote](https://github.com/LewisOrton/tailremote) host on the remote computer.
-2. Compare the DMG with the published digest before opening it. From the download directory, run `shasum -a 256 -c TailRemoteClient-1.5.1-arm64.dmg.sha256`, substituting the version you downloaded. The release certificate SHA-256 fingerprint is `0E:B8:98:80:4B:FB:A9:86:2D:94:59:4B:2F:69:EC:35:DB:BC:D6:92:92:AB:6A:49:C2:4C:93:7E:71:B2:9C:F1`.
+2. Compare the DMG with the published digest before opening it. From the download directory, run `shasum -a 256 -c TailRemoteClient-1.5.2-arm64.dmg.sha256`, substituting the version you downloaded. The release certificate SHA-256 fingerprint is `0E:B8:98:80:4B:FB:A9:86:2D:94:59:4B:2F:69:EC:35:DB:BC:D6:92:92:AB:6A:49:C2:4C:93:7E:71:B2:9C:F1`.
 3. Copy **TailRemote Client** into Applications. If you already have a local development build, keep it and install the public copy in your personal `~/Applications` folder. Public builds use their own settings, pairing records and macOS permission identity. Eject the disk image.
 4. The app is self-signed and has no Apple notarization. macOS may block launch. Review [Apple's instructions](https://support.apple.com/en-us/102445) and proceed only if you trust the verified download. Never disable Gatekeeper. Do not open a damaged or malware-flagged download.
 
@@ -116,7 +116,7 @@ Open **Displays** with the arrow beside the resolution.
 A remote Mac with only its built-in panel can supply a second, independent desktop. Use the existing TailRemote Server on that Mac. The remote client companion is optional.
 
 1. Move the viewer to the local monitor where you want the remote Mac’s main screen. For two full-screen windows, take this window full screen first.
-2. Open the arrow beside the resolution and choose **Separate Windows**. This can create the virtual display directly. The viewer prefers another external monitor for the extra window. The virtual desktop uses the selected resolution. The original window shows the remote physical screen at its own aspect ratio. It may have margins if your monitors differ.
+2. Open the arrow beside the resolution and choose **Separate Windows**. This can create the virtual display directly. The viewer prefers another external monitor for the extra window. The virtual desktop starts at your selected resolution. With **Match display size in full screen** enabled, the first full-screen view matches the local monitor, including Retina scaling. Leaving full screen keeps that resolution. Moving the window to a monitor with a different size or scale updates the virtual desktop after you finish dragging. This applies only to a virtual desktop created by this connection. **Apply Resolution** overrides automatic sizing until you enter full screen again. Automatic changes keep your manual preset for new desktops separate from the resolution saved with the workspace. The original window shows the remote physical screen at its own aspect ratio. It may have margins if your monitors differ.
 3. Choose **Combined** to see both desktops in one window. Separate Windows tiles both windows when space permits.
 4. Choose **Single** on the main window or close the extra window. The second desktop stays available on the remote Mac. Select **Combined** or **Separate Windows** to see it again. **Automatic** ends the extension and resumes full-screen matching.
 
@@ -125,7 +125,7 @@ A remote Mac with only its built-in panel can supply a second, independent deskt
 In the main viewer, open the arrow beside the displays and expand **Workspace for this Mac**. Each computer has three independent preferences. All start enabled.
 
 - **Keep virtual display until disconnect** closes the second video stream when you return to the main screen. Windows on the hidden desktop remain there. Turn this off to remove the hidden desktop and bring its windows back immediately.
-- **Remember display layout** reopens the last successful **Combined** or **Separate Windows** layout on reconnect, including after you quit the viewer. Temporarily showing only the main screen keeps the saved layout while the extension exists. Newly saved layouts record physical display identifiers. If the set changes, the viewer starts in Single. Separate Windows remembers local monitor assignments, relative window frames and full-screen state. The viewer falls back to available screens when assignments no longer fit.
+- **Remember display layout** reopens the last successful **Combined** or **Separate Windows** layout on reconnect, including after you quit the viewer. Temporarily showing only the main screen keeps the saved layout while the extension exists. Newly saved layouts record physical display identifiers. If the set changes, the viewer starts in Single. Separate Windows remembers local monitor assignments, relative window frames and full-screen state. With display matching enabled, the viewer saves the matched virtual resolution for this computer, even if you leave full screen before disconnecting. On reconnect, it creates the virtual desktop at the matching resolution before restoring windows or starting the second stream. If you change monitors or Retina scaling, the viewer uses the current monitor size. Without the saved monitor or a replacement, it uses your configured resolution. The viewer falls back to available screens when assignments no longer fit.
 - **Restore window positions on reconnect** returns still-open windows to the virtual desktop when the client recreates it. On normal disconnect, the remote client records their frames and moves them to the physical display before the viewer removes its temporary screen. If your new monitor has a different size, the client adjusts the frames to fit.
 
 Window restoration requires TailRemote Client on the remote Mac. Grant Accessibility, enable **Settings → Access → Move windows on this Mac**, and enable **Allow workspace restore and cross-display dragging** for the approved viewer. The clients use the existing Tailscale control channel even when video uses LAN. Leave Grab Audio off if you only need windows. Without the companion, the viewer still supports retaining the screen and remembering the layout. macOS handles window placement.
@@ -193,6 +193,14 @@ All panes for the same computer share the last copy operation. After copying a r
 
 The viewer accepts remote text after Command-C or Command-X. It reads and sends local text only on a remote Command-V. Copying and pasting within the remote Mac keeps the original remote clipboard formats. Overlapping copy notifications trigger one fresh text read after a short delay. Clipboard updates expire three seconds after the shortcut. The cross-Mac limit is 2 MiB of UTF-8 text. Files, images and pasteboard items marked concealed or transient are excluded.
 
+### Hide and restore all remote windows
+
+Press **Control-Option-Shift-Command-Escape** (Hyper–Escape) to hide TailRemote Client and work on the local Mac. Press it again from another app to restore the windows. This works in a window, in full screen, and with Combined or Separate Windows. The client keeps the sessions and virtual displays connected. AppKit preserves the windows and their positions on the same displays. Hiding releases held keys and mouse buttons. The focused viewer can resume an active capture when you return. Audio settings stay unchanged.
+
+Under **Settings → Input → Hide or show all remote windows**, click the shortcut and press a new combination. Use a modifier with a key, or a function key. Press Escape alone to cancel. The **…** menu restores the default or disables the shortcut. If a shortcut is unavailable, try another combination. Avoid shortcuts you use in other apps. The client registers this shortcut globally only while a remote viewer is open or awaiting restoration. During capture, the viewer also recognizes its F20 Hyper mapping. Other apps control their own Hyper mappings while the viewer is hidden.
+
+You can also use **Window → Hide All Remote Windows** and reopen the client from the Dock. Hiding applies to the entire client, including its Settings window. It does not lock the remote Mac.
+
 ### Shortcut capture
 
 Shortcut capture requires permission for **TailRemote Client** under **Privacy & Security → Device Control and Data Access** (called **Accessibility** on older macOS versions) on the viewing Mac. This permission is separate from the TailRemote host's permissions. If macOS requests permission, grant it and try again.
@@ -239,7 +247,7 @@ scripts/build.sh
 
 Every successful build keeps `.build/TailRemoteClient.app` and installs a verified copy at `/Applications/TailRemote Client.app`. Search for **TailRemote Client** in Raycast to launch the viewer. **TailRemote** is the separate host. The installer registers the new copy with macOS without launching it. If the viewer is open, quit and reopen it to use the update.
 
-The build verifies the pinned [WebRTC M158 archive](https://github.com/stasel/WebRTC/releases/tag/158.0.0), runs protocol checks and a synthetic two-peer video and input test, generates the icon and signs the app locally. The build removes temporary archives and compiler modules on exit. Supply `WEBRTC_ARCHIVE` with a local archive path to build offline. The optional `scripts/build.sh --check-host` also checks the local TailRemote host's HTTPS status and same-device detection.
+The build verifies the pinned [WebRTC M158 archive](https://github.com/stasel/WebRTC/releases/tag/158.0.0), runs protocol checks and a synthetic two-peer video and input test, generates the icon and signs the app locally. The build removes temporary archives and compiler modules on exit. Supply `WEBRTC_ARCHIVE` with a local archive path to build offline. For an interactive window test, `scripts/build.sh --test-only --check-visibility` opens two temporary viewer windows, tests regular and full-screen layouts, and checks focus, placement and stream continuity. It uses two local displays when available. The optional `scripts/build.sh --check-host` also checks the local TailRemote host's HTTPS status and same-device detection.
 
 The build signs WebRTC and the viewer with the same Keychain identity. Before installing, it checks the bundle identifier, certificate and previous app's designated requirement. A missing or ambiguous signing identity stops the build. This keeps the viewer's macOS privacy identity stable across ordinary rebuilds. The local signature is for this Mac only. The app has no Developer ID signature or notarization.
 
@@ -261,13 +269,13 @@ The updater needs write access to the installed app in `/Applications` or, for p
 Use the dedicated **TailRemote Client Release Signing** identity in the login Keychain. Keep an encrypted, tested backup of the release identity. Store its password separately. Keep all private keys, credentials and export files outside the repository. A replacement certificate requires a manual installation. Ordinary development builds use a separate local signing identity.
 
 ```sh
-scripts/build.sh --release 1.5.1
-scripts/release-image.sh --release 1.5.1
+scripts/build.sh --release 1.5.2
+scripts/release-image.sh --release 1.5.2
 ```
 
 Both scripts require the same version. They use `.build/releases/<version>/` and leave the development installation alone. The packaging script verifies the disk image, includes license notices, checks tamper rejection and installs into a disposable test copy. It produces the DMG and checksum. Neither script creates a tag or publishes files. Include the matching source tag and mark each candidate as a prerelease. Attach only the intended DMG and its checksum. The original `scripts/release-image.sh` command without arguments still tests a local development build.
 
-After publication, run `scripts/test-hosted-upgrade.sh 1.5.0 1.5.1` on the signing Mac. It downloads the first image, verifies the release signature and uses the viewer’s GitHub updater to install and launch the expected next version in a temporary directory. The test leaves installed viewers alone. Run this while the target version is the newest eligible offer.
+After publication, run `scripts/test-hosted-upgrade.sh 1.5.1 1.5.2` on the signing Mac. It downloads the first image, verifies the release signature and uses the viewer’s GitHub updater to install and launch the expected next version in a temporary directory. The test leaves installed viewers alone. Run this while the target version is the newest eligible offer.
 
 ### Private updates
 

@@ -50,6 +50,8 @@ import SwiftUI
     try await checkExtension()
     try await checkStandaloneVirtual()
     try await checkVirtualResolutions()
+    try await checkVirtualWindowFit()
+    try await checkVirtualReconnect()
     try await checkWorkspace()
     try await checkMonitorSelection()
     let builtIn = try ScreenMode(size: CGSize(width: 1728, height: 1117), scale: 2)
@@ -217,6 +219,144 @@ import SwiftUI
         throw ViewerError("Did not restore a pre-existing display")
     }
     print("Main-display default, custom dimensions, Retina, saved choices, live resizing, scaled streams and cleanup passed")
+}
+
+@MainActor private func checkVirtualWindowFit() async throws {
+    let host = DisplayHost()
+    let main = try ScreenMode(size: host.primary.logicalSize, scale: 2)
+    let ipad = try ScreenMode(size: CGSize(width: 1539, height: 1155), scale: 2)
+    let wide = try ScreenMode(size: CGSize(width: 3440, height: 1440), scale: 1)
+    let matcher = DisplayMatcher(api: host, session: "viewer", original: "panel")
+    try await matcher.addVirtual(main, beside: "panel")
+    let initial = host.virtual!
+    host.shared = true
+    func target(_ row: Host.Display, _ screen: ScreenMode, full: Bool = false) -> ScreenMode? {
+        matcher.virtualWindowTarget(row, screen: screen, fullScreen: full)
+    }
+    guard target(initial, ipad) == nil, !matcher.followsWindow,
+          target(initial, main, full: true) == nil, matcher.followsWindow,
+          target(initial, ipad) == ipad else {
+        throw ViewerError("The first matching full-screen window did not enable monitor changes")
+    }
+    func resize(_ row: Host.Display, _ mode: ScreenMode, automatic: Bool = true) async throws -> Host.Display {
+        try await matcher.resizeVirtual(row, to: mode, active: "panel", additionalSession: "other", automatic: automatic)
+    }
+    let fitted = try await resize(initial, ipad)
+    for _ in 0..<5 {
+        guard ipad.matches(fitted), matcher.manual == "panel", matcher.createdVirtual,
+              target(fitted, ipad) == nil, target(fitted, ipad, full: true) == nil,
+              target(initial, wide) == nil, host.calls == ["create", "resize"] else {
+            throw ViewerError("The virtual desktop changed while toggling full screen on the same monitor")
+        }
+    }
+    var barrier = DisplayBarrier(count: 2, display: fitted, limit: 2304)
+    let now = ContinuousClock.now
+    let size = CGSize(width: 2304, height: 1728)
+    guard !barrier.ready(count: 3, size: CGSize(width: 2304, height: 1490), now: now),
+          !barrier.ready(count: 4, size: size, now: now),
+          barrier.ready(count: 5, size: size, now: now + .milliseconds(150)) else {
+        throw ViewerError("Scaled iPad frame failed the input safety check")
+    }
+    var scaled = DisplayBarrier(count: 7, display: fitted, limit: 2304)
+    let observed = CGSize(width: 2052, height: 1540)
+    let later = now + .seconds(1)
+    var status = try await host.status()
+    status.sessions = [.init(id: "viewer", width: 2052, height: 1540), .init(id: "other", width: 2304, height: 1490)]
+    scaled.verify(status, session: "other")
+    guard scaled.needsVerification(count: 8, size: observed, now: later),
+          !scaled.ready(count: 8, size: observed, now: later),
+          !scaled.ready(count: 9, size: observed, now: later + .milliseconds(200)),
+          !scaled.ready(count: 10, size: CGSize(width: 2304, height: 1490), now: later + .milliseconds(400)),
+          !scaled.ready(count: 11, size: CGSize(width: 2304, height: 1490), now: later + .milliseconds(600)) else {
+        throw ViewerError("Accepted a different stream or an outdated frame")
+    }
+    status.sessions?[1].width = 2052
+    status.sessions?[1].height = 1540
+    scaled.verify(status, session: "other")
+    guard !scaled.ready(count: 12, size: observed, now: later + .milliseconds(800)),
+          scaled.ready(count: 13, size: observed, now: later + .seconds(1)) else {
+        throw ViewerError("Failed to verify the host's retained encoder scale")
+    }
+    guard target(fitted, wide) == wide else { throw ViewerError("Missed windowed monitor change") }
+    let moved = try await resize(fitted, wide)
+    guard target(moved, wide) == nil, target(moved, wide, full: true) == nil,
+          target(moved, main) == main, host.calls == ["create", "resize", "resize"] else {
+        throw ViewerError("Moving did not retain the monitor resolution")
+    }
+    let custom = try await resize(moved, main, automatic: false)
+    guard !matcher.followsWindow, target(custom, ipad) == nil, target(custom, ipad, full: true) == ipad else {
+        throw ViewerError("Manual resolution did not suspend following until the next full screen")
+    }
+    let again = try await resize(custom, ipad)
+    guard target(again, ipad) == nil, matcher.followsWindow else { throw ViewerError("Matching did not resume") }
+    host.shared = false
+    await matcher.finish()
+    let existing = try await host.configureVirtual(main, create: true)
+    let next = DisplayMatcher(api: host, session: "viewer", original: "panel")
+    guard !matcher.followsWindow, next.virtualWindowTarget(existing, screen: ipad, fullScreen: true) == nil else { throw ViewerError("Adopted another virtual display") }
+    print("Retained Sidecar resolution, repeated toggles, scaled frames, monitor moves, manual override and ownership passed")
+}
+
+@MainActor private func checkVirtualReconnect() async throws {
+    let host = DisplayHost()
+    let main = try ScreenMode(size: host.primary.logicalSize, scale: 2)
+    let ipad = try ScreenMode(size: CGSize(width: 1539, height: 1155), scale: 2)
+    let other = try ScreenMode(size: CGSize(width: 1920, height: 1080), scale: 1)
+    let suite = "test.virtual.resume." + UUID().uuidString
+    let store = UserDefaults(suiteName: suite)!
+    defer { store.removePersistentDomain(forName: suite) }
+    var settings = DisplaySettings(virtualResolution: .fixed(other))
+    settings.remember(.windows, extended: true)
+    guard settings.startupMatch(local: ipad, destinationAvailable: true) == nil else {
+        throw ViewerError("Windowed custom resolution was overridden")
+    }
+    let first = DisplayMatcher(api: host, session: "viewer", original: "panel")
+    try await first.addVirtual(main, beside: "panel")
+    _ = try await first.resizeVirtual(host.virtual!, to: ipad, active: "panel", automatic: true)
+    settings.matchedVirtual = first.matchedVirtual
+    guard settings.matchedVirtual == ipad, ViewerOptions.saveScreens(settings, for: "remote", store: store) else {
+        throw ViewerError("Could not save the matched virtual mode")
+    }
+    await first.finish()
+    let saved = ViewerOptions.read("remote", store: store).screens
+    guard saved.virtualResolution == .fixed(other), saved.matchedVirtual == ipad,
+          ViewerOptions.read("another", store: store).screens.matchedVirtual == nil,
+          saved.startupMatch(local: other, destinationAvailable: true) == other,
+          saved.startupMatch(local: main, destinationAvailable: false) == nil,
+          let start = saved.startupMatch(local: ipad, destinationAvailable: true), start == ipad else {
+        throw ViewerError("Incorrect virtual mode after a monitor or computer change")
+    }
+    let next = DisplayMatcher(api: host, session: "viewer", original: "panel")
+    next.choose("panel")
+    await next.waitForChanges()
+    host.calls.removeAll()
+    var workspaceMode: ScreenMode?
+    next.workspace = { _ in workspaceMode = host.virtual.flatMap(ScreenMode.init); return true }
+    _ = try await next.extend(start, anchor: "panel", followWindow: true)
+    guard workspaceMode == ipad, next.matchedVirtual == ipad, let row = host.virtual,
+          next.virtualWindowTarget(row, screen: ipad, fullScreen: true) == nil,
+          next.virtualWindowTarget(row, screen: other, fullScreen: false) == other,
+          host.calls == ["create"] else { throw ViewerError("Reconnected via an intermediate resolution") }
+    await next.finish()
+    settings.remember(.combined, extended: true)
+    guard settings.startupMatch(local: main, destinationAvailable: true) == ipad else {
+        throw ViewerError("Combined workspace lost its matched resolution")
+    }
+    settings.rememberLayout = false
+    guard settings.startupMatch(local: ipad, destinationAvailable: true) == nil,
+          ViewerOptions.saveScreens(settings, for: "remote", store: store),
+          ViewerOptions.read("remote", store: store).screens.matchedVirtual == nil else {
+        throw ViewerError("Remember layout opt-out retained an automatic match")
+    }
+    settings.rememberLayout = nil
+    settings.remember(.single, extended: false)
+    guard settings.matchedVirtual == nil else { throw ViewerError("Removed desktop retained its match") }
+    settings.remember(.windows, extended: true)
+    settings.seats = ["virtual": DeskSeat(monitor: "ipad", relative: .zero, fullScreen: true)]
+    guard settings.startupMatch(local: ipad, destinationAvailable: true) == ipad else {
+        throw ViewerError("Legacy full-screen seat ignored")
+    }
+    print("Direct virtual resolution on reconnect, workspace restore order, new monitors, presets and opt-out passed")
 }
 
 @MainActor private func checkStandaloneVirtual() async throws {

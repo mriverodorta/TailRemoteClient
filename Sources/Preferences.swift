@@ -226,7 +226,7 @@ struct ViewerOptions: Codable, Equatable {
             merged[key] = new[key]
         }
         if value.rememberLayout == false {
-            for key in ["lastLayout", "lastExtended", "displayIDs", "seats"] { merged.removeValue(forKey: key) }
+            for key in ["lastLayout", "lastExtended", "displayIDs", "seats", "matchedVirtual"] { merged.removeValue(forKey: key) }
         }
         if merged.count == 1, let positions = merged["positions"] as? [String: Any], positions.isEmpty { merged = [:] }
         if !merged.isEmpty && merged["positions"] == nil { merged["positions"] = [String: Any]() }
