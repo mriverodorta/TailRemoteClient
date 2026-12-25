@@ -2,11 +2,17 @@
 
 ## Unreleased
 
-- Target 60 FPS per screen with **Optimize multiple displays for motion**. The client can request smaller video streams for large desktops. Single view restores full resolution. Turn off the option in the display menu to retain native detail.
-- Keep the first display playing while additional displays negotiate their WebRTC connections. Balanced and Smooth spread late frame batches over the available playback time independently on each screen.
+## [1.2.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.2.0) · Simultaneous displays
+
 - View multiple remote screens simultaneously in **Combined** or **Separate Windows**. Switch layouts without reconnecting. Extended Sidecar displays work when the host reports them separately.
 - Control each display with its own pointer coordinates. Use the numbered shortcuts to focus windows or return to one screen from Combined.
+- Target 60 FPS per screen with **Optimize multiple displays for motion**. The client can request smaller video streams for large desktops. Single view restores full resolution. Turn off the option in the display menu to retain native detail.
+- Keep the first display playing while additional displays negotiate their WebRTC connections. Balanced and Smooth spread late frame batches over the available playback time independently on each screen.
 - Keep standard remote audio on one stream. Multiple displays suspend virtual matching and release Grab Audio. Choose **Automatic** to resume display matching.
+
+Open the arrow beside the numbered monitors to choose a layout. No server changes are required.
+
+[Compare with 1.1.0](https://github.com/mriverodorta/TailRemoteClient/compare/v1.1.0...v1.2.0)
 
 ## [1.1.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.1.0) · Multiple displays
 
