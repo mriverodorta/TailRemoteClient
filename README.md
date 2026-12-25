@@ -87,6 +87,10 @@ The public 1.1.0 release shows one remote display at a time. In the development 
 
 The client uses one WebRTC stream per screen on the same authenticated host connection. Switching between Combined and Separate Windows reuses those streams. The extra streams use the same network policy and playback mode. If a stream fails or a display goes away, the viewer can return to one screen. Reconnecting starts with a single display.
 
+**Optimize multiple displays for motion** is on by default. For large desktops totaling over eight megapixels, the viewer requests smaller streams to reduce encoder load. For two screens, the maximum video dimensions are 2304 × 2304 per screen. The host chooses an aspect-preserving size within those bounds. This does not change the display settings or move windows. Entering or leaving simultaneous viewing may briefly reconnect the main stream. Single view restores full resolution. For sharper text, choose **Single** and turn off motion optimization in the display menu before opening both screens again. The choice is saved per computer.
+
+Each additional screen has its own WebRTC network and processing threads. Opening another screen can take a few seconds. The first screen can keep receiving frames during setup. The client requests 60 FPS per display. The host may encode fewer frames when multiple displays are active. Compare the host, decoded and displayed frame rates in diagnostics while both displays are moving. Try **Smooth** for video with recurring network pauses, or select one screen to reduce the load on the host.
+
 Multiple streams use more network bandwidth and decoding power. Both layouts pause automatic virtual display matching and release Grab Audio. The optional remote companion requires a single session for speaker control and window management. Standard playback uses one audio stream across the windows and leaves the remote speakers unchanged. No changes to TailRemote Server are required.
 
 ### Full-screen display matching

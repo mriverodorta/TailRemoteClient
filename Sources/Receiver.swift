@@ -48,9 +48,12 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
 }
 
 @MainActor final class Receiver {
-    static let factory: RTCPeerConnectionFactory = {
+    private static let initializeWebRTC: Void = {
         RTCInitializeSSL()
         RTCSetMinDebugLogLevel(.error)
+    }()
+    private static func makeFactory() -> RTCPeerConnectionFactory {
+        _ = initializeWebRTC
         let factory = RTCPeerConnectionFactory(encoderFactory: RTCDefaultVideoEncoderFactory(),
                                                decoderFactory: MacDecoder())
         let options = RTCPeerConnectionFactoryOptions()
@@ -58,15 +61,20 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
         options.ignoreLoopbackNetworkAdapter = false
         factory.setOptions(options)
         return factory
-    }()
+    }
+    static let factory = makeFactory()
+    // A second display can block the shared network thread during ICE
+    // setup. Give linked peers their own worker and network queues.
+    private let peerFactory: RTCPeerConnectionFactory
     static let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
 
-    static func makePeer(delegate: RTCPeerConnectionDelegate? = nil) throws -> RTCPeerConnection {
+    static func makePeer(delegate: RTCPeerConnectionDelegate? = nil,
+                         using instance: RTCPeerConnectionFactory? = nil) throws -> RTCPeerConnection {
         let config = RTCConfiguration()
         config.sdpSemantics = .unifiedPlan
         config.tcpCandidatePolicy = .disabled
         config.iceServers = []
-        guard let peer = factory.peerConnection(with: config, constraints: constraints, delegate: delegate)
+        guard let peer = (instance ?? factory).peerConnection(with: config, constraints: constraints, delegate: delegate)
         else { throw ViewerError("Cannot initialize WebRTC.") }
         return peer
     }
@@ -84,16 +92,17 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
     private let restrictMedia: Bool
     var ready: Bool { input.readyState == .open && meter.snapshot.count > 0 }
 
-    init(clipboard: ClipboardSync? = nil, hevc: Bool = false, restrictMedia: Bool = false) throws {
+    init(clipboard: ClipboardSync? = nil, hevc: Bool = false, restrictMedia: Bool = false, linked: Bool = false) throws {
         self.restrictMedia = restrictMedia
-        let pc = try Self.makePeer()
+        peerFactory = linked ? Self.makeFactory() : Self.factory
+        let pc = try Self.makePeer(using: peerFactory)
         let direction = RTCRtpTransceiverInit()
         direction.direction = .recvOnly
         guard let video = pc.addTransceiver(of: .video, init: direction),
               let remote = video.receiver.track as? RTCVideoTrack,
               let reliable = pc.dataChannel(forLabel: "input", configuration: RTCDataChannelConfiguration())
         else { throw ViewerError("Cannot create the video or input channel.") }
-        let codecs = Self.factory.rtpReceiverCapabilities(forKind: "video").codecs
+        let codecs = peerFactory.rtpReceiverCapabilities(forKind: "video").codecs
         let hevcCodecs = codecs.filter { $0.name.uppercased() == "H265" }
         let selected = (hevc ? hevcCodecs : []) + codecs.filter { ["h264","rtx"].contains($0.name.lowercased()) }
         guard selected.contains(where: { $0.name.uppercased() == "H264" }) else {

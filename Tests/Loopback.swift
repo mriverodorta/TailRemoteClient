@@ -990,7 +990,7 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
 }
 
 @MainActor private func checkTwoStreams(first: Receiver, host: TestHost) async throws {
-    let second = try Receiver()
+    let second = try Receiver(linked: true)
     let other = TestHost()
     let peer = try Receiver.makePeer(delegate: other)
     defer { second.close(); peer.close() }

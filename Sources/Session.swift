@@ -55,6 +55,13 @@ import WebRTC
     private(set) var secureOnly = false
     private(set) var options = ViewerOptions()
     private var barrier: DisplayBarrier?
+    struct DisplayStart {
+        let display: String?
+        let layout: DisplayLayout
+        var limit: Int?
+    }
+    private var displayStart: DisplayStart?
+    private var videoLimit: Int?
     private var triedHEVC = false
     private var downgrade = false
     var resumeFullScreen = false
@@ -74,10 +81,12 @@ import WebRTC
     }
 
     func connect(_ computer: FoundComputer, tailscaleOnly: Bool = false, pairLAN: Bool = false, pairing: (LANPair, String)? = nil,
-                 recovering: Bool = false) {
-        let returning = recovering && resumeFullScreen
+                 recovering: Bool = false, start: DisplayStart? = nil) {
+        let returning = recovering ? resumeFullScreen : start != nil && surface?.window is DisplayWindow
         disconnect()
         resumeFullScreen = returning
+        displayStart = start
+        videoLimit = nil
         if ViewerSessions.shared.busy(computer.id, except: self) {
             phase = .failed("This computer is already open in another window.")
             target = computer
@@ -86,7 +95,8 @@ import WebRTC
         }
         learnedProfile = nil
         target = computer
-        if !recovering { recoveryCount = 0; downgrade = false }
+        if !recovering { recoveryCount = 0 }
+        if !recovering && start == nil { downgrade = false }
         triedHEVC = false
         let damagedDefaults = ViewerOptions.needsReview()
         guard !damagedDefaults, !ViewerOptions.needsReview(computer.id) else {
@@ -210,7 +220,7 @@ import WebRTC
                     recoveryTask = Task { [weak self] in
                         do { try await Task.sleep(for: .seconds(delay)) } catch { return }
                         guard let self, generation == token else { return }
-                        connect(computer, tailscaleOnly: tailscaleOnly, recovering: true)
+                        connect(computer, tailscaleOnly: tailscaleOnly, recovering: true, start: fallBack ? displayStart : nil)
                     }
                     return
                 }
@@ -225,7 +235,16 @@ import WebRTC
     }
 
     private func open(_ api: Signaling, host: Host, token: Int) async throws {
-        let display = try host.selectedDisplay(preferred: options.screens.preferred)
+        guard generation == token else { throw CancellationError() }
+        let display = try host.selectedDisplay(preferred: displayStart?.display ?? options.screens.preferred)
+        if let start = displayStart, start.layout != .single {
+            if host.platform == "macos", DisplayGroup.anchor(in: host.displays, active: display) != nil {
+                videoLimit = start.limit
+            } else {
+                displayStart = nil
+                videoLimit = nil
+            }
+        }
         guard generation == token else { return }
         try reserve(host, registry: .shared)
         clientID = UUID().uuidString
@@ -312,13 +331,14 @@ import WebRTC
         let clipboard = ClipboardSync(read: api.clipboardText, write: api.setClipboardText)
         clipboard.allowUpload = options.clipboardToRemote
         clipboard.allowDownload = options.clipboardFromRemote
-        let rtc = try Receiver(clipboard: clipboard, hevc: hevc, restrictMedia: secureOnly)
+        let rtc = try Receiver(clipboard: clipboard, hevc: hevc, restrictMedia: secureOnly, linked: linked != nil)
         rtc.renderMeter.configure(mode: options.mode, jitter: 0)
         receiver = rtc
         let sdp = try await rtc.offer()
         guard generation == token else { throw CancellationError() }
         let offer = Offer(sdp: sdp, displayID: display, clientId: clientID,
-                          codec: hevc ? "H265" : "H264", hevcLevel: hevc ? 156 : nil)
+                          codec: hevc ? "H265" : "H264", hevcLevel: hevc ? 156 : nil,
+                          maxWidth: videoLimit, maxHeight: videoLimit)
         // Finish in-flight offers even after cancellation to close the exact session created.
         let pending = Task { try await api.exchange(offer) }
         self.pending = pending
@@ -337,6 +357,15 @@ import WebRTC
         if let group { group.present(layout); return }
         guard !readout.inputBlocked, !readout.preparing,
               let anchor = DisplayGroup.anchor(in: readout.displays, active: readout.activeDisplay) else { return }
+        // The server accepts frame bounds at offer time. Change the primary
+        // stream once, then reuse both streams across layout switches.
+        let limit = DisplayGroup.videoLimit(for: readout.displays, settings: options.screens)
+        if videoLimit == nil, let limit, let target,
+           let row = readout.displays.first(where: { $0.id == anchor }),
+           max(row.pixelWidth ?? 0, row.pixelHeight ?? 0) > limit {
+            connect(target, tailscaleOnly: secureOnly, start: DisplayStart(display: anchor, layout: layout, limit: limit))
+            return
+        }
         let group = DisplayGroup(owner: self, anchor: anchor, layout: layout)
         self.group = group
         readout.preparing = true
@@ -347,6 +376,7 @@ import WebRTC
 
     func openLinked(_ group: DisplayGroup, display: String, owner: Session, api: Signaling) {
         linked = group
+        videoLimit = owner.videoLimit ?? DisplayGroup.videoLimit(for: owner.readout.displays, settings: owner.options.screens)
         options = owner.options
         target = owner.target
         secureOnly = owner.secureOnly
@@ -386,6 +416,11 @@ import WebRTC
         draining = Task { [weak self] in
             for task in tasks { await task.value }
             guard let self, generation == token, !closing else { return }
+            if videoLimit != nil, let target {
+                connect(target, tailscaleOnly: secureOnly,
+                        start: DisplayStart(display: select ? choice : group.anchor, layout: .single))
+                return
+            }
             playback.setMultiple(false)
             readout.preparing = false
             surface?.stage?.resizeAudioControls()
@@ -495,6 +530,15 @@ import WebRTC
                         } else {
                             playback.start(target, api: api, session: id, receiver: rtc)
                             playback.notice = { [weak self] text in self?.surface?.showNotice(text) }
+                            if let start = displayStart {
+                                displayStart = nil
+                                if start.layout != .single {
+                                    showDisplays(start.layout)
+                                } else if let choice = start.display, readout.activeDisplay == choice {
+                                    matcher?.choose(choice)
+                                    readout.manual = choice
+                                }
+                            }
                         }
                     }
                 }

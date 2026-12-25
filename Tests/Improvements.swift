@@ -129,12 +129,42 @@ private actor ProbeCount {
             }
         }
     }
+    // A long network pause followed by a batch with uneven RTP timestamps.
+    // Do not let the second frame exhaust the reserve for the entire batch.
+    for mode in [PlaybackMode.balanced, .smooth] {
+        var burst = FramePacing()
+        var steady = FramePacing()
+        var timestamp = 0.0, arrival = 0.0
+        var previous = burst.schedule(source: 0, now: 0, mode: mode, jitter: 0)
+        for (index, pair) in [(17,185), (63,6), (3,8), (17,8), (69,8), (6,8)].enumerated() {
+            timestamp += Double(pair.0) / 1000
+            arrival += Double(pair.1) / 1000
+            let due = burst.schedule(source: timestamp, now: arrival, mode: mode, jitter: 0.040)
+            guard due - previous > 0.012, due >= arrival,
+                  due - arrival <= (mode == .balanced ? 0.05001 : 0.11501) else {
+                throw ViewerError("Multi-display catch-up collapsed a batch or exceeded the delay budget")
+            }
+            previous = due
+            let now = Double(index) / 60
+            let other = steady.schedule(source: now, now: now, mode: .balanced, jitter: 0)
+            guard abs(now - other) < 0.00001 else { throw ViewerError("Sibling display lost its cadence") }
+        }
+    }
     let render = RenderMeter()
     render.configure(mode: .smooth, jitter: 0)
     _ = render.schedule(source: 0, now: 0)
     _ = render.schedule(source: 0.016, now: 0.003)
     guard let gaps = render.takeIntervals(), abs(gaps.1 - 16) <= 1.01,
           render.takeIntervals() == nil else { throw ViewerError("Wrong scheduled frame gaps") }
+    var pressure = FramePacing()
+    for frame in 0..<450 {
+        let now = Double(frame) / 60
+        if frame == 30 { pressure.rendererFull() }
+        let delay = pressure.schedule(source: now, now: now, mode: .smooth, jitter: 0.05) - now
+        if frame == 100 && delay > 0.084 || frame == 440 && delay < 0.099 {
+            throw ViewerError("Renderer feedback did not reduce and restore Smooth buffering")
+        }
+    }
     print("Adaptive 30/60 FPS burst recovery, bounded delay, idle reset and scheduled gap checks passed")
     let sample = VideoSample(stream: "a", timestamp: 0, frames: 0, decodeSeconds: nil, displayed: 0)
     var next = VideoSample(stream: "a", timestamp: 1, frames: 60, decodeSeconds: 0.1, displayed: 0)

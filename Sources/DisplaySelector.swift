@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DisplaySettings: Codable, Equatable {
     var preferred: String?
+    var nativeStreams: Bool?
     var positions = [String: CGPoint]()
 }
 
@@ -250,6 +251,17 @@ struct DisplaySelector: View {
                     }
                 }
                 .padding(3).background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
+                if !readout.isAdditional && readout.layout == .single {
+                    Toggle("Optimize multiple displays for motion", isOn: Binding(
+                        get: { readout.screenSettings.nativeStreams != true },
+                        set: { enabled in
+                            var next = readout.screenSettings
+                            next.nativeStreams = enabled ? nil : true
+                            save(next)
+                        }))
+                        .disabled(readout.preparing)
+                        .help("Reduce stream resolution on large displays to target 60 FPS. Remote desktops keep their size.")
+                }
                 Text(layoutHint).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -329,7 +341,7 @@ struct DisplaySelector: View {
         if readout.preparing { return "Updating displays… Choose Single to keep one view." }
         switch readout.layout {
         case .single:
-            return "View all physical screens together or in separate windows. Both modes pause display matching and release Grab Audio."
+            return "Motion optimization can briefly reconnect to resize video. Both layouts pause display matching and release Grab Audio."
         case .combined:
             return "Choose a screen below to view it alone. Bandwidth covers all screens. Other readings follow the original screen."
         case .windows:

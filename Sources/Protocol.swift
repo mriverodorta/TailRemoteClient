@@ -114,6 +114,8 @@ struct Offer: Encodable {
     let showCursor = false
     var codec = "H264"
     var hevcLevel: Int?
+    var maxWidth: Int?
+    var maxHeight: Int?
 }
 struct Answer: Decodable { let sessionID, sdp: String }
 

@@ -294,6 +294,23 @@ import SwiftUI
                      width: 1600, height: 900, pixelWidth: 3200, pixelHeight: 1800)
     }
     let rows = [row("a"), row("b"), row("c")]
+    let pair = Array(rows.prefix(2))
+    let limit = DisplayGroup.videoLimit(for: pair, settings: .init())
+    let native = DisplaySettings(nativeStreams: true)
+    let offer = Offer(sdp: "test", displayID: "a", clientId: "test")
+    let original = try JSONSerialization.jsonObject(with: JSONEncoder().encode(offer)) as? [String: Any]
+    var scaled = offer
+    scaled.maxWidth = limit
+    scaled.maxHeight = limit
+    let offerBounds = try JSONSerialization.jsonObject(with: JSONEncoder().encode(scaled)) as? [String: Any]
+    guard limit == 2304, original?["maxWidth"] == nil, original?["maxHeight"] == nil,
+          offerBounds?["maxWidth"] as? Int == 2304, offerBounds?["maxHeight"] as? Int == 2304,
+          offerBounds?["fps"] as? Int == 60,
+          DisplayGroup.videoLimit(for: rows, settings: native) == nil,
+          DisplayGroup.videoLimit(for: [row("a"), row("virtual")], settings: .init()) == nil,
+          let triple = DisplayGroup.videoLimit(for: rows, settings: .init()), triple < 2304 else {
+        throw ViewerError("Invalid simultaneous video limits or single-display offer")
+    }
     guard DisplayGroup.anchor(in: rows, active: "b") == "b",
           DisplayGroup.anchor(in: rows + [row("virtual")], active: "virtual") == "a",
           DisplayGroup.anchor(in: [row("a"),row("virtual")], active: "a") == nil,

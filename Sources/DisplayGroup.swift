@@ -55,6 +55,20 @@ struct DisplayCanvas {
 @MainActor final class DisplayGroup {
     weak var owner: Session?
     let anchor: String
+
+    // A pair of full Retina desktops can exceed the host encoder throughput.
+    // Limit the video offer only, never the remote desktop or input coordinates.
+    static func videoLimit(for rows: [Host.Display], settings: DisplaySettings) -> Int? {
+        let physical = rows.filter { $0.kind == .physical }
+        guard settings.nativeStreams != true, physical.count >= 2 else { return nil }
+        let pixels = physical.reduce(0.0) { total, row in
+            total + Double(max(0, row.pixelWidth ?? 0)) * Double(max(0, row.pixelHeight ?? 0))
+        }
+        guard pixels > 8_000_000 else { return nil }
+        // Keep a comparable total pixel budget as the screen count rises.
+        return max(1280, Int(1152 * sqrt(2 / Double(physical.count))) * 2)
+    }
+
     private var layout: DisplayLayout
     private var startup: Task<Void, Never>?
     private var screens = [Host.Display]()
