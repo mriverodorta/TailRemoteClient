@@ -1,0 +1,224 @@
+@font-face {
+  font-family: Manrope;
+  src: url("assets/fonts/manrope-latin.woff2") format("woff2");
+  font-weight: 600 800;
+  font-display: swap;
+}
+:root {
+  --ink: #0b1938;
+  --text: #384961;
+  --blue: #075bda;
+  --rule: #d9e1ef;
+  --paper: #f9fcff;
+  --face: Manrope, -apple-system, system-ui, sans-serif;
+  font: 17px/1.55 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+  scrollbar-color: #7995b5 #edf6ff;
+  caret-color: var(--blue);
+  font-variant-numeric: tabular-nums;
+}
+* { box-sizing: border-box }
+[hidden] { display:none !important }
+body,h1,h2,h3,p,figure,dd,ol { margin:0 }
+::selection { color: white; background: var(--blue) }
+:focus-visible { outline: 3px solid #0070ed; outline-offset: 4px }
+a { color:var(--blue); text-underline-offset:.18em }
+a:hover { color: #003e9e }
+button,summary { cursor:pointer }
+button { padding:0; color:inherit; font:inherit; background:none; border:0 }
+svg { width:1.2em; height:1.2em; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; flex:none }
+h1,h2,h3,.brand { font-family:var(--face); line-height:1.12; text-wrap:balance; letter-spacing:-.035em; font-weight:800 }
+h1 { font-size:clamp(3.25rem,6.55vw,5.35rem) }
+h2 { font-size:clamp(2.15rem,4vw,3.4rem) }
+h3 { font-size:1.32rem; letter-spacing:-.022em }
+p { color:var(--text); text-wrap:pretty; max-width:70ch }
+.skip { position:absolute; left:10px; top:-100px; z-index:3; padding:10px; background:white }
+.skip:focus { top:10px }
+header { position:absolute; top:0; width:100%; z-index:1 }
+nav,footer { width:min(90%,1140px); margin:auto; display:flex; align-items:center; gap:clamp(22px,3vw,42px); padding:21px 0; font-size:.92rem; font-weight:550 }
+nav a,footer a { color:inherit; text-decoration:none; display:inline-flex; gap:4px; align-items:center }
+nav a:hover, footer a:hover { color:var(--blue) }
+nav svg { width:.98em }
+.brand { margin-right:auto; font-size:1.17rem; gap:9px; letter-spacing:-.03em }
+.hero {
+  --frame:430px;
+  --foot:205px;
+  --landscape:calc(var(--frame) + 175px);
+  padding-top:clamp(132px,10.5vw,165px);
+  text-align:center;
+  background:url("assets/ranges.svg") center bottom var(--foot) / 100% var(--landscape) no-repeat,
+    linear-gradient(#eff7ff 0%,#daf0ff 34%,#98dcff 60%,#0b1646 calc(100% - var(--foot)));
+}
+.hero>p { font-size:clamp(1.05rem,1.6vw,1.3rem); letter-spacing:-.018em; line-height:1.42; margin:21px auto 26px; color:#304565 }
+.download {
+  display:inline-flex; justify-content:center; align-items:center; gap:10px; padding:14px 27px;
+  font-weight:650; color:white; background:var(--blue); text-decoration:none; border-radius:50px;
+  box-shadow:0 5px 14px #004eb32b; letter-spacing:-.01em;
+}
+.download:hover { color:white; background:#034cba }
+.download:active { transform:translateY(1px) }
+.compat,.guide { font-size:.83rem; color:#354e72 }
+.compat { margin-top:13px }
+.compat a { color:inherit; font-weight:650 }
+.guide { display:inline-block; margin-top:4px }
+figure { margin:47px auto 0; color:white }
+figure :focus-visible,.setup :focus-visible { outline-color:#71ecff }
+.window {
+  width:min(850px,81%); height:var(--frame); margin:auto; overflow:hidden;
+  border-radius:19px; text-align:left; font-size:15px; line-height:1.3;
+  box-shadow:0 28px 56px -15px #05081175;
+  background:#161c29f5; color:#f7faff;
+}
+#discover,#desktop { height:100% }
+.chrome,.library,.sidebar span,.sidebar strong,.search,.machine,.machine small,.switch,.switch button,.toolbar,.toolbar b,.toolbar button {
+  display:flex; align-items:center;
+}
+.chrome { height:39px; background:#ffffff09; border-bottom:1px solid #101521; padding-left:15px; font-weight:600; font-size:14px; color:#c4cbd8; gap:8px }
+i { display:inline-block; width:8px; height:8px; border-radius:50%; background:#31dd85 }
+.chrome small { margin-left:auto; margin-right:14px; font-size:12px; font-weight:500 }
+.chrome i { width:13px; height:13px; background:#ff6059 }
+.chrome i:nth-child(2) { background:#ffbf2f }
+.chrome i:nth-of-type(3) { background:#28c941; margin-right:7px }
+.library { height:calc(100% - 39px); align-items:stretch }
+.sidebar { width:26%; background:#090b120d; padding:16px 11px; border-right:1px solid #ffffff1f; display:flex; flex-direction:column; font-size:14px; font-weight:500 }
+.sidebar strong { font-size:18px; gap:8px; margin:0 5px 18px }
+.sidebar span { gap:9px; padding:8px 10px; border-radius:8px; margin-bottom:4px }
+.sidebar .selected { background:#388dff3b }
+.sidebar svg,.machine svg { color:#51b1ff }
+.sidebar small { margin:14px 10px 7px; font-weight:650; color:#b6c2d6 }
+.sidebar i { margin-left:auto }
+.offline i { background:#9aa3b3 }
+.sidebar span:last-child { margin-top:auto }
+.devices { background:#ffffff08; padding:26px 28px 22px; flex:1; display:flex; flex-direction:column }
+.devices>strong { font-size:26px; letter-spacing:-.025em }
+.search { background:#ffffff0c; padding:9px 13px; color:#bec6d4; margin:16px 0; border-radius:9px; gap:8px; font-size:14px }
+.count { font-weight:650; margin:3px 0 10px }
+.count span { color:#bfc7d5; font-weight:500; margin-left:6px }
+.machine { background:#ffffff10; padding:13px 16px; gap:14px; border-radius:12px; font-weight:600; margin-bottom:9px }
+.machine svg { width:30px; height:30px }
+.machine small { font-size:12px; font-weight:500; gap:6px; color:#c9d2e1; margin-top:3px }
+.machine button { margin-left:auto; background:#ffffff1a; padding:5px 13px; border-radius:7px; font-size:14px; font-weight:500 }
+.machine button:hover,.toolbar button:hover { background:#0961d5 }
+.hint { margin-top:auto; padding-top:13px; border-top:1px solid #ffffff18; color:#c3cedf; font-size:13px }
+#desktop { padding-top:20px; background:url("assets/ranges.svg") center bottom / cover no-repeat,linear-gradient(#9be3fc,#7e8eff) }
+.toolbar { width:fit-content; max-width:96%; padding:6px 12px; border-radius:40px; gap:12px; font-size:13px; font-weight:600; background:#151c36e8; margin:auto; box-shadow:0 6px 15px #142d5e30 }
+.toolbar b { gap:7px }
+.toolbar button { padding:7px; border-radius:20px }
+.toolbar button[aria-pressed=true] { background:var(--blue) }
+#disconnect { color:#ff858c }
+#disconnect:hover { color:white; background:#b82130 }
+#diagnostics { margin:24px auto 0; width:min(305px,90%); padding:20px; background:#10172de8; box-shadow:0 12px 32px #111e4d55; border-radius:16px }
+#diagnostics dl { margin:16px 0 0; font-size:14px; row-gap:12px }
+#diagnostics dt { color:#c5d1eb }
+figcaption { height:var(--foot); padding:34px 22px 0 }
+.switch { width:fit-content; margin:auto; padding:4px; border-radius:40px; background:#ffffff19; font-size:15px; font-weight:550 }
+.switch button { padding:9px 16px; gap:7px; border-radius:30px }
+.switch button:hover { background:#ffffff19 }
+.switch [aria-pressed=true],.switch [aria-pressed=true]:hover { background:#edf7ff; color:#102863 }
+figcaption p { margin:19px auto 4px; font-size:16px; color:white }
+figcaption small { color:#b0c2e8; font-size:13px }
+.section { width:min(87%,1050px); margin:auto; padding:clamp(65px,8vw,110px) 0 }
+.split,.pair { display:grid; grid-template-columns:1fr 1fr; align-items:start; gap:8% }
+.features h2 { max-width:21ch }
+.features .split { grid-template-columns:1.55fr 1fr; margin-top:48px }
+details { border-bottom:1px solid var(--rule); scroll-margin-top:30px }
+details:first-child { border-top:1px solid var(--rule) }
+summary { display:flex; align-items:center; justify-content:space-between; padding:21px 0; gap:12px; font:750 1.15rem/1.32 var(--face); letter-spacing:-.02em; list-style:none }
+summary::-webkit-details-marker { display:none }
+summary::after { content:""; width:17px; height:17px; flex:none; background:linear-gradient(currentColor 0 0) center/100% 2px no-repeat, linear-gradient(currentColor 0 0) center/2px 100% no-repeat }
+details[open] summary::after { background-size:100% 2px,0 0 }
+summary:hover,details[open] summary { color:var(--blue) }
+details p { margin-bottom:16px }
+details p:last-child { margin-bottom:25px }
+aside { padding:32px; background:#e7f1ff; border-radius:16px }
+aside p { font-size:.91rem }
+dl { display:grid; grid-template-columns:1fr auto; align-items:center; row-gap:18px; margin:28px 0 }
+dd { text-align:right }
+kbd { font:550 .94rem/1.8 -apple-system,system-ui,sans-serif; min-width:1.8em; display:inline-block; text-align:center; background:#fff; border-radius:6px; margin-left:4px; box-shadow:0 2px 3px #163b7f3d }
+.setup { background:#0b1646; color:white }
+.setup .split,.faq { grid-template-columns:2fr 3fr }
+.setup p { color:#d6e1fc; margin-top:15px }
+.setup .download { margin-top:27px; background:#e4f2ff; color:#062979 }
+.setup .download:hover { background:#badaff }
+.setup p a,.command button { color:#87daff }
+.setup p a:hover,.command button:hover { color:white }
+ol { padding-left:1.6rem }
+li { padding-left:10px }
+li+li { margin-top:39px }
+li::marker { color:#87daff; font:700 1.24rem var(--face) }
+.command { margin-top:18px; padding:18px; background:#050e2d; border-radius:12px; font-size:.88rem }
+code { overflow-wrap:anywhere; display:block; user-select:all }
+.command button { margin-top:12px; font-weight:600 }
+.companion h2 { max-width:20ch }
+.companion p { margin-top:16px }
+.pair { margin-top:48px }
+.pair svg { color:var(--blue); width:36px; height:36px; margin-bottom:12px }
+.faq,footer { border-top:1px solid var(--rule) }
+footer { padding:32px 0 40px; flex-wrap:wrap }
+footer .brand { font-size:1rem }
+@media (prefers-reduced-motion:no-preference) {
+  #desktop:not([hidden]) .toolbar { animation:drop .42s cubic-bezier(.16,1,.3,1) }
+  @keyframes drop { from { transform:translateY(-35px); opacity:.3; filter:blur(4px) } }
+}
+@media (max-width:960px) {
+  .hero { --frame:408px; --foot:228px }
+  .window { width:88% }
+  .sidebar { width:30% }
+  .section { width:89% }
+  .features .split,.setup .split,.faq { grid-template-columns:1fr; gap:38px }
+  aside { max-width:470px }
+  .devices { padding:22px }
+}
+@media (max-width:760px) {
+  .sidebar,.wide,.resolution,.switch svg { display:none }
+  nav,footer { gap:20px; font-size:14px }
+  .brand { font-size:17px; gap:6px }
+  .brand img { width:37px; height:37px }
+  .hero { padding:112px 0 0; --frame:366px; --foot:240px; --landscape:480px }
+  h1 { font-size:clamp(2.75rem,9vw,3.85rem); width:93%; margin:auto }
+  .hero>p { width:88%; max-width:29em; font-size:1rem }
+  .hint { font-size:12px }
+  .pair { grid-template-columns:1fr; gap:34px }
+  .toolbar { gap:7px }
+  .devices { padding:17px }
+  .devices>strong { font-size:22px }
+  .search { margin:12px 0 }
+  .machine { padding:12px }
+  .switch button { padding:10px 12px }
+  figcaption { padding:28px 10px 0 }
+  figcaption p { max-width:425px }
+}
+@media (max-width:560px) {
+  nav { padding:15px 0; flex-wrap:wrap; gap:8px 22px; justify-content:center }
+  nav .brand,footer .brand { width:100%; justify-content:center; margin:auto }
+  .hero { padding-top:132px; --frame:353px; --foot:258px; --landscape:450px; background-size:142% var(--landscape), auto; background-position:right 24% bottom var(--foot),center }
+  .hero>p { margin:17px auto 21px }
+  .compat,.guide { font-size:13px }
+  .chrome { font-size:12px; gap:5px; padding-left:10px }
+  .chrome small { font-size:11px; margin-right:10px }
+  .chrome i { width:10px; height:10px }
+  .window { width:92%; border-radius:14px }
+  figure { margin-top:35px }
+  .machine { gap:9px }
+  .machine button { font-size:13px; padding:8px 10px }
+  .machine svg { width:24px }
+  .hint { display:none }
+  .switch { font-size:14px }
+  .switch button { padding:9px 10px }
+  .toolbar>svg { display:none }
+  figcaption p { max-width:34ch; font-size:15px }
+  figcaption small { display:block; max-width:33ch; margin:9px auto 0 }
+  aside { padding:20px 16px; font-size:15px }
+  .section { font-size:16px }
+  .features .split { margin-top:30px }
+  summary { font-size:1.06rem }
+  footer { justify-content:center }
+}
+@media (max-width:365px) {
+  .devices { padding:16px 11px }
+  .machine>svg { display:none }
+  .switch button { padding:9px 7px; font-size:13px }
+  kbd { min-width:1.5em; font-size:.85rem }
+  .brand { font-size:16px }
+}

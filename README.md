@@ -1,5 +1,7 @@
 # TailRemote Client
 
+[Download for Mac](https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.0.0/TailRemoteClient-1.0.0-arm64.dmg) · [Feature tour](https://mriverodorta.github.io/TailRemoteClient/) · [Installation guide](https://mriverodorta.github.io/TailRemoteClient/#install)
+
 Independent native SwiftUI viewer for Apple Silicon Macs running macOS 14 or later. The viewer supports Tailscale HTTPS and trusted LAN connections, WebRTC for hardware HEVC or H.264 video and input, and AVFoundation for rendering with a Metal fallback. The remote session runs without a browser or WebView. The viewer does not serve a desktop. First-party app code uses Swift with SwiftUI, AppKit and system frameworks. The embedded native WebRTC library includes Objective-C and C++. The release build checks that both Mach-O binaries contain only arm64 code.
 
 ## Install the stable release

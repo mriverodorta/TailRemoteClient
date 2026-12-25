@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 640" preserveAspectRatio="none">
+  <!-- The three blue ridges and sun echo the native app icon. -->
+  <defs>
+    <radialGradient id="light"><stop stop-color="#fff"/><stop offset=".23" stop-color="#f4feff" stop-opacity=".83"/><stop offset="1" stop-color="#adfcff" stop-opacity="0"/></radialGradient>
+    <linearGradient id="far" x2="0.1" y2=".64"><stop stop-color="#6ab9fa"/><stop offset=".55" stop-color="#b1e7ff"/><stop offset="1" stop-color="#5fc3ed"/></linearGradient>
+    <linearGradient id="ice" x2=".04" y2=".7"><stop stop-color="#228cee"/><stop offset=".53" stop-color="#6fceff"/><stop offset="1" stop-color="#94fffc"/></linearGradient>
+    <linearGradient id="blue" x2=".08" y2=".85"><stop stop-color="#2267ed"/><stop offset=".7" stop-color="#37a1fa"/><stop offset="1" stop-color="#64d9fc"/></linearGradient>
+    <linearGradient id="cobalt" x2="0" y2="1"><stop stop-color="#1148d3"/><stop offset="1" stop-color="#3c75ff"/></linearGradient>
+    <linearGradient id="night" x2=".14" y2="1"><stop stop-color="#112893"/><stop offset="1" stop-color="#101e5e"/></linearGradient>
+  </defs>
+  <circle cx="1335" cy="181" r="250" fill="url(#light)"/>
+  <circle cx="1335" cy="181" r="52" fill="#fff"/>
+  <path fill="url(#far)" d="M0 167 54 151 129 181 209 126 235 137 250 135 323 167 378 158 502 221 745 180 1005 237 1160 199 1224 213 1260 191 1294 213 1340 224 1404 189 1459 172 1514 129 1550 142 1600 132V640H0Z"/>
+  <path fill="#defbff" opacity=".65" d="M91 181 209 126 235 137 250 135 323 167 279 158 240 150 225 156 206 143 157 180 121 201ZM1384 208 1459 172 1514 129 1550 142 1600 132 1545 155 1517 143 1501 166 1491 163 1464 185Z"/>
+  <path fill="url(#ice)" d="M0 126 76 165 100 167 195 224 249 215 375 249 422 207 724 314 1044 273 1147 234 1280 246 1372 260 1413 243 1449 238 1554 178 1600 190V640H0Z"/>
+  <path fill="url(#blue)" d="M0 255 47 232 63 234 120 211 166 229 222 264 259 273 337 330 575 303 848 448 1158 342 1257 293 1350 316 1395 297 1494 289 1521 270 1600 233V640H0Z"/>
+  <path fill="#1455dc" opacity=".32" d="M0 255 47 232 63 234 120 211 77 264 70 298 0 348ZM1600 233 1573 272 1510 330 1380 367 1494 289 1521 270Z"/>
+  <path fill="url(#cobalt)" d="M0 296 33 316 68 323 182 386 235 393 304 424 457 454 737 555 957 465 1215 419 1352 348 1419 357 1490 332 1513 338 1600 312V640H0Z"/>
+  <path fill="url(#night)" d="M0 396 123 464 157 472 193 497 281 520 418 541 700 605 1195 538 1330 523 1425 472 1478 459 1510 438 1543 430 1600 405V640H0Z"/>
+  <path fill="#0b1646" d="M0 490 64 512 106 518 233 586 388 601 652 625 1176 602 1410 559 1523 496 1600 468V640H0Z"/>
+</svg>
