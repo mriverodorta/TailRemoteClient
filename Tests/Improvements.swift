@@ -63,7 +63,7 @@ private actor ProbeCount {
         sync.expectCopy()
         sync.expectCopy()
         for byte in replies { sync.receive(Data([18,0,1,0,0,0,byte])) }
-        try await Task.sleep(for: .milliseconds(320))
+        await sync.waitForPendingRead()
         guard board.string(forType: .string) == "second" else { throw ViewerError("Late copy won") }
     }
     guard reads == 2 else { throw ViewerError("Duplicate copy reads") }

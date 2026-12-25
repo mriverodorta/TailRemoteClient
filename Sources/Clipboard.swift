@@ -39,6 +39,10 @@ import WebRTC
         pendingCopy = CopyIntent(count: count, deadline: .now + timeout, overlap: overlap)
     }
 
+    #if VIEWER_TESTS
+    func waitForPendingRead() async { await fetch?.value }
+    #endif
+
     func cancelCopy() {
         pendingCopy = nil
         fetch?.cancel()
