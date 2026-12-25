@@ -78,10 +78,12 @@ enum ComputerLibrary {
     private let sessions = NSHashTable<Session>.weakObjects()
     func add(_ session: Session) { sessions.add(session) }
     private var closing = [UUID: (owner: ObjectIdentifier, addresses: Set<String>)]()
-    func hold(_ addresses: Set<String>, owner: Session, until cleanup: Task<Void, Never>) {
+    /// The returned task finishes after the reservation is removed, not just after transport cleanup.
+    @discardableResult
+    func hold(_ addresses: Set<String>, owner: Session, until cleanup: Task<Void, Never>) -> Task<Void, Never> {
         let token = UUID()
         closing[token] = (ObjectIdentifier(owner), addresses)
-        Task { [weak self] in
+        return Task { [weak self] in
             await cleanup.value
             self?.closing.removeValue(forKey: token)
         }

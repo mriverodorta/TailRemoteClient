@@ -186,12 +186,15 @@ private actor ProbeCount {
     }
     let windows = ViewerSessions()
     let a = Session(), b = Session()
-    let closing = Task { try? await Task.sleep(for: .milliseconds(80)); return () }
-    windows.hold([address], owner: a, until: closing)
+    var heldDuringCleanup = false
+    let closing = Task { @MainActor in
+        heldDuringCleanup = windows.busy(address, except: b)
+    }
+    let released = windows.hold([address], owner: a, until: closing)
     guard windows.busy(address, except: b), !windows.busy(address, except: a) else { throw ViewerError("Closing alias lost") }
-    await closing.value
-    await Task.yield()
-    guard !windows.busy(address, except: b) else { throw ViewerError("Closing alias retained") }
+    await released.value
+    guard heldDuringCleanup else { throw ViewerError("Closing alias released before cleanup") }
+    guard !windows.busy(address, except: b), !windows.inUse else { throw ViewerError("Closing alias retained") }
     print("Discovery generation, incremental results, six-probe limit and closing reservations passed")
 
     let bounds = CGRect(x: 0, y: 0, width: 1600, height: 1000)
