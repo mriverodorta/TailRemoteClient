@@ -273,6 +273,14 @@ import WebRTC
                 guard generation == token, !Task.isCancelled else { return }
                 readout.arrangement = positions
             }
+            readout.createdVirtual = { [weak self] in self?.matcher?.createdVirtual == true }
+            readout.extensionTarget = { [weak self] in
+                ExtensionTarget.preferred(for: self?.surface?.window)
+            }
+            readout.extendDesktop = { [weak self] layout in
+                guard let self, generation == token, let target = readout.extensionTarget?() else { return }
+                showDisplays(layout, extending: target)
+            }
             readout.selectLayout = { [weak self] layout in
                 guard let self, generation == token else { return }
                 self.showDisplays(layout)
@@ -351,22 +359,30 @@ import WebRTC
         return (rtc, answer)
     }
 
-    func showDisplays(_ layout: DisplayLayout) {
+    func showDisplays(_ layout: DisplayLayout, extending extensionTarget: ExtensionTarget? = nil) {
         guard phase == .live, let (api, id) = remote, let matcher else { return }
         if layout == .single { stopGroup(); return }
         if let group { group.present(layout); return }
-        guard !readout.inputBlocked, !readout.preparing,
-              let anchor = DisplayGroup.anchor(in: readout.displays, active: readout.activeDisplay) else { return }
+        guard !readout.inputBlocked, !readout.preparing else { return }
+        let anchor: String
+        if extensionTarget != nil {
+            let panels = readout.displays.filter { $0.kind == .physical }
+            guard panels.count == 1, let panel = panels.first else { return }
+            anchor = panel.id
+        } else {
+            guard let id = DisplayGroup.anchor(in: readout.displays, active: readout.activeDisplay) else { return }
+            anchor = id
+        }
         // The server accepts frame bounds at offer time. Change the primary
         // stream once, then reuse both streams across layout switches.
         let limit = DisplayGroup.videoLimit(for: readout.displays, settings: options.screens)
-        if videoLimit == nil, let limit, let target,
+        if extensionTarget == nil, videoLimit == nil, let limit, let target,
            let row = readout.displays.first(where: { $0.id == anchor }),
            max(row.pixelWidth ?? 0, row.pixelHeight ?? 0) > limit {
             connect(target, tailscaleOnly: secureOnly, start: DisplayStart(display: anchor, layout: layout, limit: limit))
             return
         }
-        let group = DisplayGroup(owner: self, anchor: anchor, layout: layout)
+        let group = DisplayGroup(owner: self, anchor: anchor, layout: layout, extensionTarget: extensionTarget)
         self.group = group
         readout.preparing = true
         matcher.choose(anchor)
@@ -376,7 +392,10 @@ import WebRTC
 
     func openLinked(_ group: DisplayGroup, display: String, owner: Session, api: Signaling) {
         linked = group
-        videoLimit = owner.videoLimit ?? DisplayGroup.videoLimit(for: owner.readout.displays, settings: owner.options.screens)
+        // The original stream stays native during an extension, so opening
+        // or closing the virtual screen never disconnects the main desktop.
+        videoLimit = owner.videoLimit ?? group.streamLimit
+        displayKind = owner.readout.displays.first { $0.id == display }?.kind ?? .physical
         options = owner.options
         target = owner.target
         secureOnly = owner.secureOnly
@@ -413,8 +432,11 @@ import WebRTC
         readout.streamCount = 1
         readout.preparing = !closing
         let token = generation
-        draining = Task { [weak self] in
+        draining = Task { [weak self, matcher] in
             for task in tasks { await task.value }
+            if group.extensionTarget != nil, choice != "virtual", !closing {
+                await matcher?.endExtension()
+            }
             guard let self, generation == token, !closing else { return }
             if videoLimit != nil, let target {
                 connect(target, tailscaleOnly: secureOnly,
@@ -440,9 +462,11 @@ import WebRTC
     }
 
     private func refreshDisplays(_ status: Host) {
-        guard let matcher, !readout.switching, !status.displays.isEmpty else { return }
-        readout.displays = status.displays
-        group?.checkTopology(status.displays)
+        guard let matcher, !readout.switching, !readout.preparing, !status.displays.isEmpty else { return }
+        let rows = group?.extensionTarget == nil ? status.displays :
+            status.displays.sorted { $0.kind == .physical && $1.kind == .virtual }
+        readout.displays = rows
+        group?.checkTopology(rows)
         matcher.refreshTopology(status.displays, active: readout.activeDisplay)
         readout.manual = matcher.manual
     }
@@ -638,7 +662,10 @@ import WebRTC
         playback.stop()
         surface?.detach()
         surface = nil
-        receiver?.close()
+        // Keep the primary peer alive until the host has acknowledged cleanup.
+        // Closing WebRTC first can remove the only session proving ownership.
+        let primary = matcher != nil && remote != nil ? receiver : nil
+        if primary == nil { receiver?.close() }
         receiver = nil
         let hadOffer = pending != nil && pendingAPI != nil
         if let pending, let api = pendingAPI {
@@ -652,6 +679,7 @@ import WebRTC
             cleanup = Task { [matcher, draining] in
                 await draining?.value
                 await matcher?.finish()
+                primary?.close()
                 await api.close(id)
             }
         }

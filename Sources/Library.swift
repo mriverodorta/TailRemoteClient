@@ -77,12 +77,12 @@ enum ComputerLibrary {
     func take(_ token: UUID) -> Computer? { pending.removeValue(forKey: token) }
     private let sessions = NSHashTable<Session>.weakObjects()
     func add(_ session: Session) { sessions.add(session) }
-    private var closing = [UUID: (owner: ObjectIdentifier, addresses: Set<String>)]()
+    private var closing = [UUID: (owner: ObjectIdentifier, addresses: Set<String>, cleanup: Task<Void, Never>)]()
     /// The returned task finishes after the reservation is removed, not just after transport cleanup.
     @discardableResult
     func hold(_ addresses: Set<String>, owner: Session, until cleanup: Task<Void, Never>) -> Task<Void, Never> {
         let token = UUID()
-        closing[token] = (ObjectIdentifier(owner), addresses)
+        closing[token] = (ObjectIdentifier(owner), addresses, cleanup)
         return Task { [weak self] in
             await cleanup.value
             self?.closing.removeValue(forKey: token)
@@ -109,7 +109,10 @@ enum ComputerLibrary {
         }
     }
     func stop() -> [Task<Void, Never>] {
-        sessions.allObjects.compactMap { session in
+        // A viewer may have closed and deallocated just before Quit. Its
+        // temporary display still needs the authenticated cleanup request.
+        let pending = closing.values.map(\.cleanup)
+        return pending + sessions.allObjects.compactMap { session in
             session.disconnect()
             return session.cleanup
         }

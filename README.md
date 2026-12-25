@@ -95,6 +95,17 @@ Each additional screen has its own WebRTC network and processing threads. Openin
 
 Multiple streams use more network bandwidth and decoding power. Both layouts pause automatic virtual display matching and release Grab Audio. The optional remote companion requires a single session for speaker control and window management. Standard playback uses one audio stream across the windows and leaves the remote speakers unchanged. No changes to TailRemote Server are required.
 
+### Extend a Mac with one display (development builds after 1.2.0)
+
+A remote Mac with only its built-in panel can supply a second, independent desktop. Use the existing TailRemote Server on that Mac. The remote client companion is optional.
+
+1. Move the viewer to the local monitor where you want the remote Mac’s main screen. For two full-screen windows, take this window full screen first.
+2. Open the arrow beside the resolution. Under **Add Virtual Display**, choose **Separate Windows**. The viewer prefers another external monitor, matches its logical size and Retina scaling, and opens the extra desktop there. The original window shows the remote physical screen at its own aspect ratio. It may have margins if your monitors differ.
+3. Choose **Combined** to see both desktops in one window. With one local monitor, the virtual display uses that monitor’s size. Separate Windows tiles both windows when space permits.
+4. Close the extra window or choose **Single** in the main window to end the extension. Selecting the virtual screen alone keeps it until you switch back or disconnect. Choose **Automatic** to resume full-screen matching.
+
+The viewer leaves an existing host virtual display at its current size. Motion optimization can reduce the second stream’s video dimensions while the main stream stays native. The same audio and display matching limits apply as with multiple physical screens. The app waits for cleanup on normal quit. A network outage, force quit or another viewer can prevent removal. Check the host’s displays before reusing a leftover virtual display.
+
 ### Full-screen display matching
 
 By default, windowed sessions use the remote Mac's original display. Click the resolution to select a display from the current list. The viewer refreshes this list during the session. Manual selection suspends matching for this session. Select **Automatic** to resume. Turn off matching in **Display** to keep the original size even in full screen. In full screen, the client compares that display with the local screen containing the viewer, including Retina scaling. If they match, the client keeps the original display. Otherwise it switches the live session to a matching TailRemote virtual display. This extends the remote desktop. By default, windows stay on the original display.

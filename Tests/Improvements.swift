@@ -222,6 +222,7 @@ private actor ProbeCount {
     }
     let released = windows.hold([address], owner: a, until: closing)
     guard windows.busy(address, except: b), !windows.busy(address, except: a) else { throw ViewerError("Closing alias lost") }
+    guard windows.stop().contains(closing) else { throw ViewerError("Quit skipped pending display cleanup") }
     await released.value
     guard heldDuringCleanup else { throw ViewerError("Closing alias released before cleanup") }
     guard !windows.busy(address, except: b), !windows.inUse else { throw ViewerError("Closing alias retained") }

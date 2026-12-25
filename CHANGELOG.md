@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Extend a Mac with one physical display. Choose **Separate Windows** to put its main desktop and a virtual desktop on different local monitors, or **Combined** to view both together. No server changes are required.
+- Match the new virtual display to a second local monitor, including Retina scaling. A full-screen viewer can open the second window full screen automatically. Existing virtual displays keep their settings.
+- Fix additional windows opening on the main monitor. Wait for temporary display cleanup before closing the main connection or quitting.
+
 ## [1.2.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.2.0) · Simultaneous displays
 
 - View multiple remote screens simultaneously in **Combined** or **Separate Windows**. Switch layouts without reconnecting. Extended Sidecar displays work when the host reports them separately.

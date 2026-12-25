@@ -46,6 +46,7 @@ import SwiftUI
 @MainActor func checkDisplays() async throws {
     try checkHostWindows()
     try checkDisplayGroup()
+    try await checkExtension()
     try await checkMonitorSelection()
     let builtIn = try ScreenMode(size: CGSize(width: 1728, height: 1117), scale: 2)
     let external = try ScreenMode(size: CGSize(width: 1478, height: 1155), scale: 2)
@@ -141,6 +142,67 @@ import SwiftUI
         throw ViewerError("Removed an externally changed display")
     }
     print("Display matching, Retina, rapid exit, sharing, rollback and restoration passed")
+}
+
+@MainActor private func checkExtension() async throws {
+    guard ExtensionTarget.preferredIndex(builtIn: [true, false, false], current: 1) == 2,
+          ExtensionTarget.preferredIndex(builtIn: [true, false], current: 1) == 0,
+          ExtensionTarget.preferredIndex(builtIn: [false, false], current: 0) == 1,
+          ExtensionTarget.preferredIndex(builtIn: [true], current: 0) == 0 else {
+        throw ViewerError("Incorrect destination for the extension window")
+    }
+    let host = DisplayHost()
+    let matcher = DisplayMatcher(api: host, session: "viewer", original: "panel")
+    let native = try ScreenMode(size: host.primary.logicalSize, scale: 2)
+    let other = try ScreenMode(size: CGSize(width: 1920, height: 1080), scale: 1)
+    matcher.choose("panel")
+    await matcher.waitForChanges()
+    let pair = try await matcher.extend(native, anchor: "panel")
+    guard host.calls == ["create"], pair.map(\.id) == ["panel", "virtual"],
+          DisplayGroup.videoLimit(for: pair, settings: .init(), includeVirtual: true) == 2304,
+          DisplayGroup.videoLimit(for: pair, settings: .init(nativeStreams: true), includeVirtual: true) == nil,
+          matcher.manual == "panel" else { throw ViewerError("Extension replaced the original stream") }
+    await matcher.endExtension()
+    guard host.calls == ["create", "remove"], host.virtual == nil else { throw ViewerError("Extension not removed") }
+
+    _ = try await host.configureVirtual(other, create: true)
+    host.calls = []
+    _ = try await matcher.extend(native, anchor: "panel")
+    await matcher.endExtension()
+    guard let existing = host.virtual, other.matches(existing), host.calls.isEmpty else {
+        throw ViewerError("Pre-existing virtual display was changed")
+    }
+    host.virtual = nil
+    func expectRefusal() async throws {
+        do { _ = try await matcher.extend(native, anchor: "panel") }
+        catch is ViewerError { return }
+        throw ViewerError("Unsafe extension allowed")
+    }
+    host.shared = true
+    try await expectRefusal()
+    host.shared = false
+    host.other = [host.primary]
+    try await expectRefusal()
+    host.other = []
+    guard host.calls.isEmpty else { throw ViewerError("Wrong host was modified") }
+    host.roundSize = true
+    try await expectRefusal()
+    await matcher.endExtension()
+    guard host.virtual == nil else { throw ViewerError("Failed setup left a screen") }
+    host.roundSize = false
+    _ = try await matcher.extend(native, anchor: "panel")
+    _ = try await host.configureVirtual(other, create: false)
+    await matcher.endExtension()
+    guard let changed = host.virtual, other.matches(changed) else { throw ViewerError("External change was removed") }
+    host.virtual = nil
+    _ = try await matcher.extend(native, anchor: "panel")
+    host.shared = true
+    await matcher.endExtension()
+    guard host.virtual != nil, matcher.deferred else { throw ViewerError("Removed a shared screen") }
+    host.shared = false
+    await matcher.finish()
+    guard host.virtual == nil else { throw ViewerError("Missing final cleanup") }
+    print("Virtual extension, dock placement, identical displays, existing screens, failures and safe cleanup passed")
 }
 
 @MainActor private func checkHostWindows() throws {

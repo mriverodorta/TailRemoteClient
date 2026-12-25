@@ -60,6 +60,7 @@ struct DisplayBarrier {
     private var original: String
     private var switched = false
     private var change: (applied: Host.Display, created: Bool)?
+    var createdVirtual: Bool { change?.created == true }
     private(set) var manual: String?
     private var requested: ScreenMode?
     private var revision = 0
@@ -191,11 +192,55 @@ struct DisplayBarrier {
 
     func waitForChanges() async { await work?.value }
 
+    // Extend the desktop without selecting the new display on the main stream.
+    // A virtual display that was already present belongs to the host.
+    func extend(_ mode: ScreenMode, anchor: String) async throws -> [Host.Display] {
+        let host = try await status()
+        guard !closing, manual == anchor, !changing, !deferred, change == nil,
+              exclusive(host), host.platform == "macos",
+              host.displays.filter({ $0.kind == .physical }).map(\.id) == [anchor] else {
+            throw ViewerError("Check the displays and close other sessions before extending this Mac.")
+        }
+        let existing = host.displays.filter { $0.kind == .virtual }
+        if !existing.isEmpty {
+            guard existing.count == 1, let row = existing.first, row.id == "virtual",
+                  row.isVirtual == true, row.canRestore != true else {
+                throw ViewerError("The remote virtual display is busy or unavailable.")
+            }
+            return host.displays
+        }
+        try Task.checkCancellation()
+        let row = try await api.configureVirtual(mode, create: true)
+        guard row.id == "virtual", row.isVirtual == true else {
+            throw ViewerError("The host did not return a virtual display.")
+        }
+        // Record ownership before any cancellation, validation or further I/O.
+        change = (row, true)
+        guard mode.matches(row) else { throw ViewerError("The host could not match this resolution.") }
+        let updated = try await status()
+        guard exclusive(updated), updated.displays.count == 2,
+              updated.displays.contains(where: { $0.id == anchor && $0.kind == .physical }),
+              updated.displays.contains(where: { row.sameMode(as: $0) }) else {
+            throw ViewerError("The remote displays changed during setup.")
+        }
+        return updated.displays
+    }
+
+    func endExtension() async {
+        // Called after the secondary stream closes. Keep the ownership record
+        // for another cleanup attempt on disconnect if the host is still busy.
+        await waitForChanges()
+        await retryUndo()
+    }
+
     func finish() async {
         closing = true
         revision += 1
         await waitForChanges()
-        // The stream is closing, so no need to switch its capture source.
+        await retryUndo()
+    }
+
+    private func retryUndo() async {
         for attempt in 0..<2 {
             do {
                 try await undoChange()

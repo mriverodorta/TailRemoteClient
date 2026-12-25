@@ -52,21 +52,50 @@ struct DisplayCanvas {
     }
 }
 
+// Resolve the local destination once when the user requests the extension.
+// Prefer an unused external monitor over the laptop panel in a docked setup.
+@MainActor struct ExtensionTarget {
+    let screen: NSScreen
+    let mode: ScreenMode
+
+    static func preferredIndex(builtIn: [Bool], current: Int) -> Int {
+        builtIn.indices.first { $0 != current && !builtIn[$0] }
+            ?? builtIn.indices.first { $0 != current } ?? current
+    }
+
+    static func preferred(for window: NSWindow?) -> ExtensionTarget? {
+        let screens = NSScreen.screens
+        guard let current = window?.screen ?? NSScreen.main, let index = screens.firstIndex(of: current) else { return nil }
+        let builtIn = screens.map { screen in
+            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return false }
+            return CGDisplayIsBuiltin(id.uint32Value) != 0
+        }
+        let screen = screens[preferredIndex(builtIn: builtIn, current: index)]
+        guard let mode = try? ScreenMode(size: screen.frame.size, scale: screen.backingScaleFactor) else { return nil }
+        return ExtensionTarget(screen: screen, mode: mode)
+    }
+}
+
 @MainActor final class DisplayGroup {
     weak var owner: Session?
     let anchor: String
+    let extensionTarget: ExtensionTarget?
+    var streamLimit: Int? {
+        guard let owner else { return nil }
+        return Self.videoLimit(for: screens, settings: owner.options.screens, includeVirtual: extensionTarget != nil)
+    }
 
     // A pair of full Retina desktops can exceed the host encoder throughput.
     // Limit the video offer only, never the remote desktop or input coordinates.
-    static func videoLimit(for rows: [Host.Display], settings: DisplaySettings) -> Int? {
-        let physical = rows.filter { $0.kind == .physical }
-        guard settings.nativeStreams != true, physical.count >= 2 else { return nil }
-        let pixels = physical.reduce(0.0) { total, row in
+    static func videoLimit(for rows: [Host.Display], settings: DisplaySettings, includeVirtual: Bool = false) -> Int? {
+        let streams = rows.filter { includeVirtual || $0.kind == .physical }
+        guard settings.nativeStreams != true, streams.count >= 2 else { return nil }
+        let pixels = streams.reduce(0.0) { total, row in
             total + Double(max(0, row.pixelWidth ?? 0)) * Double(max(0, row.pixelHeight ?? 0))
         }
         guard pixels > 8_000_000 else { return nil }
         // Keep a comparable total pixel budget as the screen count rises.
-        return max(1280, Int(1152 * sqrt(2 / Double(physical.count))) * 2)
+        return max(1280, Int(1152 * sqrt(2 / Double(streams.count))) * 2)
     }
 
     private var layout: DisplayLayout
@@ -77,7 +106,8 @@ struct DisplayCanvas {
     private var open = true
     private var presented = false
 
-    init(owner: Session, anchor: String, layout: DisplayLayout) {
+    init(owner: Session, anchor: String, layout: DisplayLayout, extensionTarget: ExtensionTarget? = nil) {
+        self.extensionTarget = extensionTarget
         self.owner = owner
         self.anchor = anchor
         self.layout = layout
@@ -93,29 +123,37 @@ struct DisplayCanvas {
         startup = Task { [weak self] in
             await matcher.waitForChanges()
             guard let self, open, let owner else { return }
-            // Finish removing a temporary virtual display before adding peers.
             do {
-                let host = try await api.status(timeout: 4)
-                guard open else { return }
-                guard owner.readout.activeDisplay == anchor, matcher.manual == anchor,
-                      !matcher.deferred, host.sessions?.count == 1, host.sessions?.first?.id == primary,
-                      Self.anchor(in: host.displays, active: anchor) == anchor else {
-                    failed("Check the remote displays and close other sessions before trying again.")
-                    return
+                guard owner.readout.activeDisplay == anchor, matcher.manual == anchor, !matcher.deferred else {
+                    throw ViewerError("Couldn’t prepare the original display.")
                 }
-                screens = host.displays.filter { $0.kind == .physical }
-                owner.readout.displays = host.displays
                 while owner.playback.checking {
                     try await Task.sleep(for: .milliseconds(100))
+                    guard open else { return }
                 }
                 guard open else { return }
                 owner.playback.setMultiple(true)
+                if let extensionTarget {
+                    let rows = try await matcher.extend(extensionTarget.mode, anchor: anchor)
+                    guard open else { return }
+                    screens = rows.sorted { $0.kind == .physical && $1.kind == .virtual }
+                    owner.readout.displays = screens
+                } else {
+                    let host = try await api.status(timeout: 4)
+                    guard open else { return }
+                    guard host.sessions?.count == 1, host.sessions?.first?.id == primary,
+                          Self.anchor(in: host.displays, active: anchor) == anchor else {
+                        throw ViewerError("Check the remote displays and close other sessions before trying again.")
+                    }
+                    screens = host.displays.filter { $0.kind == .physical }
+                    owner.readout.displays = host.displays
+                }
                 panes = screens.filter { $0.id != self.anchor }.map { DisplayPane(id: $0.id) }
                 for pane in panes {
                     pane.session.openLinked(self, display: pane.id, owner: owner, api: api)
                 }
             } catch {
-                failed("Couldn’t check the remote displays. Try again.")
+                failed((error as? ViewerError)?.message ?? "Couldn’t open the remote displays. Try again.")
             }
         }
     }
@@ -241,12 +279,11 @@ struct DisplayCanvas {
 
     func checkTopology(_ rows: [Host.Display]) {
         guard open, !screens.isEmpty else { return }
-        let physical = rows.filter { $0.kind == .physical }
-        guard screens.allSatisfy({ old in physical.contains { $0.id == old.id } }) else {
+        guard screens.allSatisfy({ old in rows.contains { $0.id == old.id && $0.kind == old.kind } }) else {
             failed("The display arrangement changed. Returned to one screen.")
             return
         }
-        let updated = screens.compactMap { old in physical.first { $0.id == old.id } }
+        let updated = screens.compactMap { old in rows.first { $0.id == old.id } }
         if updated.map(\.logicalSize) != screens.map(\.logicalSize) {
             screens = updated
             arrange()
@@ -283,7 +320,9 @@ struct DisplayCanvas {
 
     func close() -> [Task<Void, Never>] {
         open = false
-        startup?.cancel()
+        // Cancelling a POST can leave a saved virtual screen behind. Drain it
+        // before cleanup, even when the window closes during negotiation.
+        if let startup { pendingClose.append(startup) }
         restoreFrame()
         owner?.surface?.clearCanvas()
         for pane in panes {
@@ -319,7 +358,7 @@ struct DisplayCanvas {
         let child = session
         let audio = owner.playback
         let stage = StageView(desktop: desktop) { [weak self] capture in
-            AnyView(SessionToolbar(name: title, dimensions: child.dimensions, kind: .physical,
+            AnyView(SessionToolbar(name: title, dimensions: child.dimensions, kind: child.displayKind,
                 fullScreen: capture != nil, capture: capture ?? .off,
                 route: child.isLAN ? .lan : .tailscale, readout: child.readout, playback: audio,
                 shortcuts: { child.surface?.stage?.toggleShortcuts() },
@@ -327,7 +366,11 @@ struct DisplayCanvas {
                 disconnect: { [weak self] in self?.window?.performClose(nil) }))
         }
         stage.session = child
-        let other = NSScreen.screens.filter { $0 != owner.surface?.window?.screen }
+        let primary = owner.surface?.window?.screen
+        var other = NSScreen.screens.filter { $0 != primary }
+        if let target = group.extensionTarget?.screen, let position = other.firstIndex(of: target) {
+            other.swapAt(0, position)
+        }
         let screen = index < other.count ? other[index] : owner.surface?.window?.screen ?? NSScreen.main
         let area = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1000, height: 700)
         let width = max(SessionTitleBar.minimumWidth, min(900, area.width * 0.65))
@@ -337,8 +380,12 @@ struct DisplayCanvas {
         let y = index < other.count ? area.midY + 250 : (origin?.maxY ?? area.maxY) - 48 - offset
         let frame = NSRect(x: min(area.maxX - width, max(area.minX, x)),
                            y: max(area.minY, min(area.maxY, y) - 500), width: width, height: 470)
-        let panel = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                             backing: .buffered, defer: false)
+        // AppKit constrains a new window to the main screen unless we pass
+        // the destination explicitly. Its initializer takes screen-local points.
+        let local = frame.offsetBy(dx: -(screen?.frame.minX ?? 0), dy: -(screen?.frame.minY ?? 0))
+        let panel = NSWindow(contentRect: local, styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                             backing: .buffered, defer: false, screen: screen)
+        panel.setFrameOrigin(frame.origin)
         panel.isReleasedWhenClosed = false
         panel.title = title + " · " + (child.readout.displays.first { $0.id == id }?.title ?? "Display")
         panel.backgroundColor = .black
@@ -351,6 +398,8 @@ struct DisplayCanvas {
         desktop.frame = stage.bounds
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(desktop)
+        if group.extensionTarget != nil, owner.surface?.window is DisplayWindow,
+           panel.screen != primary, panel.screen != nil { stage.toggleDisplay() }
     }
 
     func windowWillClose(_ notification: Notification) {

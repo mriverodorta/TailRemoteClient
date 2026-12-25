@@ -20,6 +20,9 @@ private typealias DiagnosticState<Value> = SwiftUI.State<Value>
     @Published var preparing = false
     @Published var streamCount = 1
     var isAdditional = false
+    var createdVirtual: (() -> Bool)?
+    var extensionTarget: (() -> ExtensionTarget?)?
+    var extendDesktop: ((DisplayLayout) -> Void)?
     var selectLayout: ((DisplayLayout) -> Void)?
     var saveScreens: ((DisplaySettings) -> Bool)?
     var refreshArrangement: (() async -> Void)?
@@ -53,6 +56,9 @@ private typealias DiagnosticState<Value> = SwiftUI.State<Value>
         streamCount = 1
         preparing = false
         isAdditional = false
+        createdVirtual = nil
+        extensionTarget = nil
+        extendDesktop = nil
         selectLayout = nil
         saveScreens = nil
         refreshArrangement = nil

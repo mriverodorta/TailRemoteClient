@@ -213,6 +213,27 @@ struct DisplaySelector: View {
     private var rows: [Host.Display] { readout.displays }
     private var live: Bool { !rows.isEmpty && rows.allSatisfy { readout.arrangement[$0.id] != nil } }
 
+    private var extending: Bool {
+        readout.layout == .single && readout.extendDesktop != nil &&
+            rows.filter { $0.kind == .physical }.count == 1
+    }
+
+    @ViewBuilder private var extensionInfo: some View {
+        if let target = readout.extensionTarget?() {
+            let mode = target.mode
+            let existing = rows.contains { $0.kind == .virtual } && readout.createdVirtual?() != true
+            Label(existing ? "Use Virtual Display" : "Add Virtual Display", systemImage: "plus.rectangle.on.rectangle")
+                .font(.subheadline.weight(.semibold))
+            let size = "\(mode.width) × \(mode.height)\(mode.hiDPI ? " Retina" : "")"
+            Text(existing
+                ? "View the existing virtual screen alongside the main display at its current resolution."
+                : "Choose a layout to add a second desktop (\(size)). Separate Windows opens it on \(target.screen.localizedName).")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        } else {
+            Text("TailRemote cannot match this local monitor’s size.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
     private func save(_ settings: DisplaySettings) {
         failure = readout.saveScreens?(settings) != true
         if !failure { readout.screenSettings = settings }
@@ -232,12 +253,14 @@ struct DisplaySelector: View {
                     Button(editing ? "Done" : "Arrange") { editing.toggle() }
                 }
             }
-            if readout.selectLayout != nil && (readout.layout != .single || rows.filter({ $0.kind == .physical }).count > 1) {
+            if readout.selectLayout != nil && (extending || readout.layout != .single || rows.filter({ $0.kind == .physical }).count > 1) {
+                if extending && !readout.preparing { extensionInfo }
                 HStack(spacing: 4) {
                     ForEach(DisplayLayout.allCases, id: \.self) { mode in
                         Button {
+                            let action = extending && mode != .single ? readout.extendDesktop : readout.selectLayout
                             dismiss()
-                            DispatchQueue.main.async { readout.selectLayout?(mode) }
+                            DispatchQueue.main.async { action?(mode) }
                         } label: {
                             Text(mode.rawValue).font(.system(size: 12, weight: .medium))
                                 .lineLimit(1).padding(.horizontal, 9).frame(height: 26)
@@ -247,7 +270,8 @@ struct DisplaySelector: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(readout.layout == mode ? .isSelected : [])
-                        .disabled(readout.preparing ? mode != .single : readout.inputBlocked || mode == readout.layout)
+                        .disabled(readout.preparing ? mode != .single :
+                            readout.inputBlocked || mode == readout.layout || (extending && readout.extensionTarget?() == nil))
                     }
                 }
                 .padding(3).background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
@@ -341,6 +365,7 @@ struct DisplaySelector: View {
         if readout.preparing { return "Updating displays… Choose Single to keep one view." }
         switch readout.layout {
         case .single:
+            if extending { return "The main stream stays connected. Both layouts pause display matching and release Grab Audio." }
             return "Motion optimization can briefly reconnect to resize video. Both layouts pause display matching and release Grab Audio."
         case .combined:
             return "Choose a screen below to view it alone. Bandwidth covers all screens. Other readings follow the original screen."
@@ -355,7 +380,8 @@ struct DisplaySelector: View {
                                            saved: readout.screenSettings.positions)
             ForEach(Array(zip(rows.indices, frames)), id: \.0) { index, frame in
                 let row = rows[index]
-                MapScreen(number: index + 1, frame: frame, active: readout.layout == .combined ? row.kind == .physical : readout.activeDisplay == row.id,
+                let included = row.kind == .physical || readout.streamCount == rows.count
+                MapScreen(number: index + 1, frame: frame, active: readout.layout == .combined ? included : readout.activeDisplay == row.id,
                           editing: editing, select: { select(row.id) }) { center in
                     var next = readout.screenSettings
                     next.positions[row.id] = CGPoint(x: min(1,max(0,center.x/proxy.size.width)),
