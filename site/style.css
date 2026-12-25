@@ -312,13 +312,30 @@ code { overflow-wrap:anywhere; display:block; user-select:all }
 .get-client p { margin-top:6px; font-size:15px }
 .get-client .download { margin-left:auto; flex:none }
 footer { padding:32px 0 40px; flex-wrap:wrap }
+footer a { min-height:44px }
 footer .brand { font-size:1rem }
+footer .support {
+  gap:8px; padding:7px 15px; color:var(--blue); font-weight:600;
+  border-radius:24px; background:var(--tint); text-wrap:balance;
+}
+footer .support svg { width:22px; height:22px }
+footer .support:is(:hover,:focus-visible) { background:var(--selected) }
+@media (max-width:960px) {
+  footer { justify-content:center; row-gap:6px }
+  footer .brand { width:100%; justify-content:center; margin:0 }
+}
+@media (max-width:560px) {
+  footer .support { margin-top:6px }
+}
 
 .setup .split > div,.faq > h2 { position:sticky; top:var(--nav-space) }
 .setup h2 { max-width:12ch }
 .setup :focus-visible, #whats-new :focus-visible { outline-color:var(--link) }
 .setup .download { width:fit-content }
 @media (prefers-reduced-motion:no-preference) {
+  footer .support { transition:background-color .2s ease }
+  footer .support svg { transition:transform .2s ease }
+  footer .support:is(:hover,:focus-visible) svg { transform:rotate(-8deg) }
   :root { scroll-behavior:smooth }
   .hero-intro::after { transition:transform .2s ease-out }
   .buffering::before { animation:load-video .8s linear infinite }
