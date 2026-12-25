@@ -129,6 +129,10 @@ Clip the viewer at rounded corners. Use tighter corners for computer rows and ca
 - **Toolbar** shows the route and sample readings. Highlight the readings in blue when diagnostics open. Animate entry only when motion preferences allow it.
 - **Disclosures** use a plus when closed and a minus when open. Turn the heading blue on hover and while open.
 
+## Display preview
+
+Open the interactive tour in Combined. Reuse the mountain artwork with a different tint for each numbered display. Keep those colors and numbers consistent when changing layouts. Separate Windows adds Mac window controls. Single isolates the selected screen. Preserve the text guide and download when JavaScript is unavailable.
+
 ## Do's and Don'ts
 
 ### Do:
