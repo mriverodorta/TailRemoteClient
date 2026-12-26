@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -80 1600 720" preserveAspectRatio="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 540" preserveAspectRatio="none">
   <defs>
-    <linearGradient id="cobalt" x2="0" y2="1"><stop stop-color="#1148d3"/><stop offset="1" stop-color="#3c75ff"/></linearGradient>
-    <linearGradient id="night" x2=".14" y2="1"><stop stop-color="#112893"/><stop offset="1" stop-color="#101e5e"/></linearGradient>
+    <linearGradient id="plum" x1=".5" x2=".45" y1="0" y2=".89">
+      <stop stop-color="#ac2a5d"/><stop offset=".44" stop-color="#532344"/><stop offset="1" stop-color="#180f28"/>
+    </linearGradient>
   </defs>
-  <path fill="url(#cobalt)" d="M0 296 33 316 68 323 182 386 235 393 304 424 457 454 737 555 957 465 1215 419 1352 348 1419 357 1490 332 1513 338 1600 312V640H0Z"/>
-  <path fill="url(#night)" d="M0 396 123 464 157 472 193 497 281 520 418 541 700 605 1195 538 1330 523 1425 472 1478 459 1510 438 1543 430 1600 405V640H0Z"/>
-  <path fill="#0b1646" d="M0 490 64 512 106 518 233 586 388 601 652 625 1176 602 1410 559 1523 496 1600 468V640H0Z"/>
+  <path fill="url(#plum)" d="M0 261C508 637 1014 156 1265 290C1495 411 1675 247 1800 186V540H0Z"/>
+  <path fill="#180f28" d="M0 438C581 220 1307 643 1800 332V540H0Z"/>
 </svg>

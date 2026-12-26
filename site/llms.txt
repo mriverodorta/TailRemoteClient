@@ -1,6 +1,6 @@
-# TailRemote Client
+# TailRove
 
-> TailRemote Client is a free, independent native remote desktop viewer for Apple silicon Macs running macOS 14 or later. It connects to a separate TailRemote Server on the Mac you want to control.
+> TailRove is a free, independent native remote desktop viewer for Apple silicon Macs running macOS 14 or later. It connects to a separate TailRemote Server on the Mac you want to control.
 
 Install the client on the viewing Mac. The client cannot host a desktop. The public download is self-signed and lacks Apple notarization. Verify it before opening it.
 
@@ -10,39 +10,41 @@ The viewer supports keyboard capture, text and link sharing, audio, multiple mon
 
 ## Install and update
 
-- [Installation skill](https://tailremoteclient.com/SKILL.md): Instructions for an agent installing the viewer on a Mac.
-- [Manual setup](https://tailremoteclient.com/#install): Verify the disk image, install the viewer and connect to a host.
-- [What’s new in 1.7.2](https://tailremoteclient.com/#whats-new): Safer transfers, input recovery on scaled displays, adaptive quality recovery and more accurate connection benchmarks.
-- [Latest stable release](https://github.com/mriverodorta/TailRemoteClient/releases/latest): Apple silicon disk image and matching SHA-256 file.
-- [Release history](https://raw.githubusercontent.com/mriverodorta/TailRemoteClient/main/CHANGELOG.md): Changes by version.
+- [Installation skill](https://tailrove.com/SKILL.md): Instructions for an agent installing the viewer on a Mac.
+- [Manual setup](https://tailrove.com/#install): Verify the disk image, install the viewer and connect to a host.
+- [Upgrade to TailRove](https://tailrove.com/#migration): TailRemote Client is now TailRove. Version 1.7.2 or earlier needs a manual installation after the repository rename. Quit the old viewer first and keep your settings. Version 1.8.0 can update in place even under the old filename.
+- [Latest stable release](https://github.com/mriverodorta/TailRove/releases/latest): Apple silicon disk image and matching SHA-256 file.
+- [Release history](https://raw.githubusercontent.com/mriverodorta/TailRove/main/CHANGELOG.md): Changes by version.
 
 ## Use the viewer
 
-- [Full client documentation](https://raw.githubusercontent.com/mriverodorta/TailRemoteClient/main/README.md): Setup, permissions, commands, troubleshooting and source builds.
-- [Product tour](https://tailremoteclient.com/watch/product-tour/): Watch the full tour with chapters, captions and transcript.
-- [Tutorials](https://tailremoteclient.com/#tutorials): Search 25 narrated lessons with written instructions.
-- [Trusted LAN pairing](https://tailremoteclient.com/#pair): Connect using a matching Direct Network link or passcode.
-- [Session checks](https://tailremoteclient.com/#session-checks): Review active viewers before takeover. Reverse control and virtual desktop creation on a Mac without a display require separate approval.
-- [Keyboard capture](https://tailremoteclient.com/#input): Send shortcuts and Spaces gestures to the remote Mac.
-- [Streaming profiles](https://tailremoteclient.com/#streaming): Automatic can target up to 120 FPS on compatible systems. The actual frame rate depends on the display, host, content, network and viewer.
-- [Display preferences](https://tailremoteclient.com/#display-preferences): Save settings per display. Low Data targets 30 FPS at up to 3 Mbps and requests up to 1080p in Single view on compatible hosts.
-- [Actual pixels](https://tailremoteclient.com/#actual-pixels): Pan with Option-scroll. The viewer reserves Control-Option-Command-0 for Reset to Fit.
-- [Connection benchmark](https://tailremoteclient.com/#benchmark): Keep the route, display, resolution and profile fixed during each 30-second run. Incomplete or mixed runs do not replace the last valid comparison.
-- [HTTPS transfers](https://tailremoteclient.com/#secure-transfers): Require verified HTTPS for clipboard and file requests with trusted LAN video. Reconnect after enabling this setting. Transfers stop if verification fails.
-- [File transfers](https://tailremoteclient.com/#file-transfers): Files and images are off by default. Enable them in Privacy, reconnect and confirm each transfer. Select changed files again. If a remote copy times out, copy again before pasting.
-- [Physical resolution](https://tailremoteclient.com/#physical-resolution): Changing a physical display can move windows and affects everyone using the remote Mac.
-- [Virtual refresh rate](https://tailremoteclient.com/#refresh-rate): Request monitor matching, 60 Hz or 120 Hz when creating or resizing a virtual display.
-- [Remote input](https://tailremoteclient.com/#pointer): Cursor shapes, pinch to zoom, mouse navigation buttons and committed Unicode text.
-- [Wake on LAN](https://tailremoteclient.com/#wake): Wake a compatible Mac locally or through a connected host that lists eligible computers.
-- [Virtual displays](https://tailremoteclient.com/#displays): Add, resize or remove one virtual desktop.
-- [Workspace restoration](https://tailremoteclient.com/#restore): Remember layouts and restore window positions.
-- [HDR10](https://tailremoteclient.com/#hdr): TailRemote Client requests 10-bit HEVC on compatible displays with TailRemote Server 2.5.0. Older servers and H.264 use SDR.
-- [Live resizing](https://tailremoteclient.com/#live-resize): The viewer recalculates stream size when leaving Single view. On compatible hosts, it retries temporary sizing failures independently of frame rate changes. Older servers may require a brief reconnect.
-- [Audio](https://tailremoteclient.com/#sound): Remote playback, WebRTC audio sync for grouped tracks and optional Grab Audio.
-- [Viewer focus](https://tailremoteclient.com/#hide-viewers): Hide all viewers and restore focus to the last active viewer with Hyper–Escape.
+- [Full client documentation](https://raw.githubusercontent.com/mriverodorta/TailRove/main/README.md): Setup, permissions, commands, troubleshooting and source builds.
+- [Product tour](https://tailrove.com/watch/product-tour/): Watch the full tour with chapters, captions and transcript.
+- [Tutorials](https://tailrove.com/#tutorials): Search 25 narrated lessons with written instructions.
+- [Trusted LAN pairing](https://tailrove.com/#pair): Connect using a matching Direct Network link or passcode.
+- [Session checks](https://tailrove.com/#session-checks): Review active viewers before takeover. Reverse control and virtual desktop creation on a Mac without a display require separate approval.
+- [Keyboard capture](https://tailrove.com/#input): Send shortcuts and Spaces gestures to the remote Mac.
+- [Streaming profiles](https://tailrove.com/#streaming): Automatic can target up to 120 FPS on compatible systems. The actual frame rate depends on the display, host, content, network and viewer.
+- [Display preferences](https://tailrove.com/#display-preferences): Save settings per display. Low Data targets 30 FPS at up to 3 Mbps and requests up to 1080p in Single view on compatible hosts.
+- [Actual pixels](https://tailrove.com/#actual-pixels): Pan with Option-scroll. The viewer reserves Control-Option-Command-0 for Reset to Fit.
+- [Connection benchmark](https://tailrove.com/#benchmark): Keep the route, display, resolution and profile fixed during each 30-second run. Incomplete or mixed runs do not replace the last valid comparison.
+- [HTTPS transfers](https://tailrove.com/#secure-transfers): Require verified HTTPS for clipboard and file requests with trusted LAN video. Reconnect after enabling this setting. Transfers stop if verification fails.
+- [File transfers](https://tailrove.com/#file-transfers): Files and images are off by default. Enable them in Privacy, reconnect and confirm each transfer. Select changed files again. If a remote copy times out, copy again before pasting.
+- [Physical resolution](https://tailrove.com/#physical-resolution): Changing a physical display can move windows and affects everyone using the remote Mac.
+- [Virtual refresh rate](https://tailrove.com/#refresh-rate): Request monitor matching, 60 Hz or 120 Hz when creating or resizing a virtual display.
+- [Remote input](https://tailrove.com/#pointer): Cursor shapes, pinch to zoom, mouse navigation buttons and committed Unicode text.
+- [Wake on LAN](https://tailrove.com/#wake): Wake a compatible Mac locally or through a connected host that lists eligible computers.
+- [Virtual displays](https://tailrove.com/#displays): Add, resize or remove one virtual desktop.
+- [Workspace restoration](https://tailrove.com/#restore): Remember layouts and restore window positions.
+- [HDR10](https://tailrove.com/#hdr): TailRove requests 10-bit HEVC on compatible displays with TailRemote Server 2.5.0. Older servers and H.264 use SDR.
+- [Live resizing](https://tailrove.com/#live-resize): The viewer recalculates stream size when leaving Single view. On compatible hosts, it retries temporary sizing failures independently of frame rate changes. Older servers may require a brief reconnect.
+- [Audio](https://tailrove.com/#sound): Remote playback, WebRTC audio sync for grouped tracks and optional Grab Audio.
+- [Viewer focus](https://tailrove.com/#hide-viewers): Hide all viewers and restore focus to the last active viewer with Hyper–Escape.
 
 ## Optional
 
-- [Client source and license](https://github.com/mriverodorta/TailRemoteClient): AGPL-3.0-only repository.
-- [Report a client issue](https://github.com/mriverodorta/TailRemoteClient/issues): Remove private addresses, credentials and personal data before sharing diagnostics.
+- [Third-party notices](https://github.com/mriverodorta/TailRove/blob/main/Licensing/Third%20Party%20Notices.txt): Licenses for included dependencies.
+
+- [Client source and license](https://github.com/mriverodorta/TailRove): AGPL-3.0-only repository.
+- [Report a client issue](https://github.com/mriverodorta/TailRove/issues): Remove private addresses, credentials and personal data before sharing diagnostics.
 - [TailRemote Server](https://github.com/LewisOrton/tailremote): Separate project for the remote computer.

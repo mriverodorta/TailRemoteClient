@@ -70,12 +70,12 @@ const actionObserver = new IntersectionObserver(([entry]) => {
 }, {rootMargin:'-64px 0px 0px', threshold:[0,.9]});
 actionObserver.observe(select('.hero-actions'));
 
-const shortcutObserver = new IntersectionObserver(([entry], observer) => {
+const brandObserver = new IntersectionObserver(([entry], observer) => {
   if (entry.intersectionRatio < .7) return;
   if (!reduceMotion.matches) entry.target.classList.add('lit');
   observer.disconnect();
 }, {threshold:.7});
-shortcutObserver.observe(select('.keycaps'));
+brandObserver.observe(select('.new-mark'));
 
 const movie = select('.movie');
 const video = movie.querySelector('video');

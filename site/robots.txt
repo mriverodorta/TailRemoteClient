@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://tailremoteclient.com/sitemap.xml
+Sitemap: https://tailrove.com/sitemap.xml

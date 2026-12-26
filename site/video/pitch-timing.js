@@ -145,7 +145,7 @@ window.pitchTimeline = {
    203.5,
    "close",
    "install",
-   "Get TailRemote Client",
+   "Get TailRove",
    12.5
   ]
  ],
@@ -168,7 +168,7 @@ window.pitchTimeline = {
   [
    5.95,
    9.265,
-   "I'll just open TailRemote Client, and..."
+   "I'll just open TailRove, and..."
   ],
   [
    9.29,
@@ -603,7 +603,7 @@ window.pitchTimeline = {
   [
    211.97,
    214.64,
-   "That's TailRemote Client."
+   "That's TailRove."
   ]
  ]
 };

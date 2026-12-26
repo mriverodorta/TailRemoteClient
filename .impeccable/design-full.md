@@ -1,17 +1,17 @@
 ---
-name: TailRemote Client
+name: TailRove
 description: A Mac download page with an interactive tour of the native viewer.
 colors:
-  blue: "#075bda"
-  blue-hover: "#034cba"
-  ink: "#0b1938"
-  text: "#384961"
-  paper: "#f9fcff"
-  rule: "#d9e1ef"
-  midnight: "#0b1646"
-  frost: "#e4f2ff"
-  frost-hover: "#badaff"
-  deep-blue: "#062979"
+  rose: "#a21e50"
+  rose-hover: "#872046"
+  ink: "#24152e"
+  text: "#544456"
+  paper: "#fffdf9"
+  rule: "#e9d5d7"
+  midnight: "#180f28"
+  frost: "#ffe4c7"
+  frost-hover: "#ffc493"
+  deep-rose: "#6a1936"
   white: "#ffffff"
   reachable: "#31dd85"
   offline: "#9aa3b3"
@@ -56,15 +56,15 @@ spacing:
   section: "clamp(65px,8vw,110px)"
 components:
   download:
-    backgroundColor: "{colors.blue}"
+    backgroundColor: "{colors.rose}"
     textColor: "{colors.white}"
     rounded: "{rounded.download}"
     padding: "14px 27px"
   download-hover:
-    backgroundColor: "{colors.blue-hover}"
+    backgroundColor: "{colors.rose-hover}"
   download-inverse:
     backgroundColor: "{colors.frost}"
-    textColor: "{colors.deep-blue}"
+    textColor: "{colors.deep-rose}"
     rounded: "{rounded.download}"
     padding: "14px 27px"
   download-inverse-hover:
@@ -83,25 +83,25 @@ components:
     padding: "21px 0"
 ---
 
-# Design System: TailRemote Client
+# Design System: TailRove
 
 ## Overview
 
 **Creative North Star: "One Mac desktop"**
 
-Layered blue mountains echo the app icon behind the download and viewer preview. The app icon, sidebar and floating toolbar make the tour recognizable to Mac users.
+Layered plum, apricot and rose ribbons echo the folded R beside the two displays. The app icon, sidebar and floating toolbar make the tour recognizable to Mac users.
 
 The window carries the detail. Outside it, wide margins and fine rules give the feature guide and installation steps room to breathe.
 
 **Key Characteristics:**
 
 - A single prominent Mac download with requirements close by
-- Dark viewer controls over bright blue wallpaper
+- Dark viewer controls over warm folded wallpaper
 - Readable instructions with expandable details
 
 ## Colors
 
-Use blue for actions and open topics. Pair white labels with blue on paper, then deep blue labels with frost on midnight. Use ink for headings, slate text for paragraphs and pale rules for separators.
+Use rose for actions and open topics. Pair white labels with rose on paper, then plum labels with frost on midnight. Use ink for headings, slate text for paragraphs and pale rules for separators.
 
 **Computer status.** In the computer list, green means reachable. Gray means checking or offline.
 
@@ -119,19 +119,19 @@ Give the viewer the broadest shadow (`0 28px 56px -15px #05081175`). Use shorter
 
 ## Shapes
 
-Clip the viewer at rounded corners. Use tighter corners for computer rows and capsules for the toolbar, tour selector and download.
+Clip the viewer at rounded corners. Use tighter corners for computer rows and capsules for the toolbar, tour action and download.
 
 ## Components
 
-- **Navigation** pairs the app icon and name with text links that turn blue on hover.
+- **Navigation** pairs the app icon and name with text links that turn rose on hover.
 - **Download** pairs a downward arrow with “Download for Mac”. Darken the fill on hover and move down 1px on press.
 - **Viewer** keeps Discover, Full screen and Diagnostics in one frame. Mark the selected view with a light fill and `aria-pressed`. Update the caption with the view.
-- **Toolbar** shows the route and sample readings. Highlight the readings in blue when diagnostics open. Animate entry only when motion preferences allow it.
-- **Disclosures** use a plus when closed and a minus when open. Turn the heading blue on hover and while open.
+- **Toolbar** shows the route and sample readings. Highlight the readings in rose when diagnostics open. Animate entry only when motion preferences allow it.
+- **Disclosures** use a plus when closed and a minus when open. Turn the heading rose on hover and while open.
 
 ## Display preview
 
-Open the interactive tour in Combined. Reuse the mountain artwork with a different tint for each numbered display. Keep those colors and numbers consistent when changing layouts. Separate Windows adds Mac window controls. Single isolates the selected screen. Preserve the text guide and download when JavaScript is unavailable.
+Play the tour in the same space as the paired desktop illustration. Reuse the folded wallpaper in each display. Keep those colors and numbers consistent when changing layouts. Separate Windows adds Mac window controls. Single isolates the selected screen. Preserve the text guide and download when JavaScript is unavailable.
 
 ## Do's and Don'ts
 

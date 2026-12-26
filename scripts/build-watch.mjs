@@ -12,18 +12,24 @@ function output(path, value) {
   else writeFileSync(path, value);
 }
 
-const home = 'https://tailremoteclient.com';
-const media = 'https://media.tailremoteclient.com/web/videos';
-// First public Pages deployment, before the move to R2 (Actions run 51834444842).
+const home = 'https://tailrove.com';
+const repository = 'https://github.com/mriverodorta/TailRove';
+const media = 'https://media.tailrove.com/web/videos';
+// Original publication of this series. Keep the first publication date across the domain move.
 const published = '2026-12-25T19:11:56Z';
 const page = read('index.html');
+for (const file of ['index.html', 'llms.txt', 'SKILL.md']) {
+  const contents = read(file);
+  assert(contents.includes(repository + '/'), 'Check the release repository in ' + file);
+  assert(!/mriverodorta\/TailRemoteClient|tailremoteclient\.com/i.test(contents), 'Legacy link in ' + file);
+}
 const manifest = file => JSON.parse(read(file).replace(/^window\.\w+\s*=\s*/, '').trim().replace(/;$/, ''));
 const timing = {pitch:manifest('video/pitch-timing.js'), ...manifest('video/tutorials.js')};
 const guides = new Map([...page.matchAll(/<article id="([^"]+)" data-films="([^"]+)">/g)]
   .map(([,anchor,id]) => [id,anchor]));
 
 const catalog = [
-  ['pitch','product-tour','TailRemote Client product tour','Connect to another Mac, add a second desktop, send keyboard shortcuts and bring remote audio to your speakers.'],
+  ['pitch','product-tour','TailRove product tour','Connect to another Mac, add a second desktop, send keyboard shortcuts and bring remote audio to your speakers.'],
   ['discover','discover-a-mac','Discover and save a Mac','Find Macs running TailRemote Server on your LAN or Tailscale network. Save a computer so you can connect again from the sidebar.'],
   ['quick','quick-connect','Connect to a Mac by address','Use Quick Connect to open a remote Mac by name or Tailscale HTTPS address without saving it first.'],
   ['pair','lan-pairing','Pair a Mac on a trusted LAN','Pair a saved Mac with its Direct Network passcode, then switch to Tailscale when you use a shared network.'],
@@ -48,7 +54,7 @@ const catalog = [
   ['diagnostics','connection-details','Read connection details','Compare round-trip time and decoded frame rate in the toolbar graphs. Check jitter and packet loss when a video pauses.'],
   ['audio','remote-audio','Listen to a remote Mac','Start and stop remote audio with the speaker button. Use your Mac’s volume keys to control what you hear locally.'],
   ['grab','grab-audio','Play audio only on this Mac','Allow Grab Audio on the remote Mac, silence its speakers during playback and restore the original volume when you finish.'],
-  ['updates','app-updates','Update TailRemote Client','Check for a new release and choose whether to install it immediately or when you quit the viewer.']
+  ['updates','app-updates','Update TailRove','Check for updates in TailRove. If you still use TailRemote Client 1.7.2 or earlier, follow the manual upgrade steps.']
 ].map(([id,slug,title,description]) => {
   const path = '/watch/' + slug + '/';
   const poster = '/video/' + (id === 'pitch' ? 'cover' : id) + '.webp';
@@ -107,7 +113,7 @@ function transcript(f) {
 
 function watch(f, next, index) {
   const url = home + f.path;
-  const title = f.title.includes('TailRemote Client') ? f.title : f.title + ' | TailRemote Client';
+  const title = f.title.includes('TailRove') ? f.title : f.title + ' | TailRove';
   const json = {
     '@context':'https://schema.org', '@type':'WebPage', '@id':url, url, name:title,
     description:f.description, inLanguage:'en', isPartOf:{'@id':home + '/#website'},
@@ -123,16 +129,16 @@ function watch(f, next, index) {
   <title>${escape(title)}</title>
   <meta name="description" content="${escape(f.description)}">
   <meta name="robots" content="max-video-preview:-1, max-image-preview:large">
-  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f9fbff">
-  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#090f1d">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fffaf5">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#190f25">
   <link rel="canonical" href="${url}">
   <link rel="sitemap" type="application/xml" href="/sitemap.xml">
-  <link rel="alternate" type="text/plain" title="AI guide to TailRemote Client" href="/llms.txt">
+  <link rel="alternate" type="text/plain" title="AI guide to TailRove" href="/llms.txt">
   <link rel="icon" href="/assets/icon.png">
   <link rel="preload" href="/assets/fonts/manrope-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="${f.poster}" as="image" fetchpriority="high">
   <meta property="og:type" content="video.other">
-  <meta property="og:site_name" content="TailRemote Client">
+  <meta property="og:site_name" content="TailRove">
   <meta property="og:url" content="${url}">
   <meta property="og:title" content="${escape(title)}">
   <meta property="og:description" content="${escape(f.description)}">
@@ -144,7 +150,7 @@ function watch(f, next, index) {
   <meta property="og:video:type" content="video/mp4">
   <meta property="video:duration" content="${f.duration}">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="/style.css?v=1.5.2.1">
+  <link rel="stylesheet" href="/style.css?v=1.8.0">
   <link rel="stylesheet" href="/watch.css">
   <script type="application/ld+json">
   ${JSON.stringify(json,null,2).replaceAll('\n','\n  ').replaceAll('<','\\u003c')}
@@ -174,6 +180,7 @@ ${header}
   <div class="reading">
     <div>
       <p class="description">${escape(f.description)}</p>
+      <p class="disclosure">Illustrated demo with AI-generated narration.</p>${f.id === 'updates' ? '\n      <p><a href="/#migration">Moving from TailRemote Client? Install TailRove manually.</a></p>' : ''}
       <a class="guide" href="${guide}">${index ? 'Read the steps' : 'Set up both Macs'} ${icon('next-icon')}</a>
       <details>
         <summary>${index ? 'Transcript' : 'Chapters and transcript'}</summary>

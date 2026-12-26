@@ -1,29 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">
-  <!-- The three blue ridges and sun echo the native app icon. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 540" preserveAspectRatio="none">
   <defs>
-    <radialGradient id="light">
-      <stop stop-color="#fff"/>
-      <stop offset=".23" stop-color="#f4feff" stop-opacity=".83"/>
-      <stop offset=".48" stop-color="#dcfdff" stop-opacity=".53"/>
-      <stop offset=".7" stop-color="#c8fdff" stop-opacity=".22"/>
-      <stop offset=".84" stop-color="#bbfcff" stop-opacity=".065"/>
-      <stop offset=".94" stop-color="#b2fcff" stop-opacity=".01"/>
-      <stop offset="1" stop-color="#adfcff" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="far" x2="0.1" y2=".64"><stop stop-color="#6ab9fa"/><stop offset=".55" stop-color="#b1e7ff"/><stop offset="1" stop-color="#5fc3ed"/></linearGradient>
-    <linearGradient id="ice" x2=".04" y2=".7"><stop stop-color="#228cee"/><stop offset=".53" stop-color="#6fceff"/><stop offset="1" stop-color="#94fffc"/></linearGradient>
-    <linearGradient id="blue" x2=".08" y2=".85"><stop stop-color="#2267ed"/><stop offset=".7" stop-color="#37a1fa"/><stop offset="1" stop-color="#64d9fc"/></linearGradient>
+    <linearGradient id="fold" x1=".04" y1=".12" x2=".87" y2=".54">
+      <stop stop-color="#ffba69"/><stop offset=".24" stop-color="#f05377"/><stop offset=".66" stop-color="#8b2658"/><stop offset="1" stop-color="#ff6b69"/>
+    </linearGradient>
+    <linearGradient id="light" x1=".19" y1=".72" x2=".97" y2=".2">
+      <stop stop-color="#74204e"/><stop offset=".6" stop-color="#ffc370"/><stop offset="1" stop-color="#ffaf61"/>
+    </linearGradient>
   </defs>
-  <!-- Stretch the glow and ridges with the landscape. Draw the disc in the unscaled viewport. -->
-  <svg viewBox="0 -80 1600 720" preserveAspectRatio="none">
-    <circle cx="1428" cy="181" r="250" fill="url(#light)"/>
-  </svg>
-  <circle cx="89.25%" cy="36.25%" r="4.1%" fill="#fff"/>
-  <svg viewBox="0 -80 1600 720" preserveAspectRatio="none">
-  <path fill="url(#far)" d="M0 167 54 151 129 181 209 126 235 137 250 135 323 167 378 158 502 221 745 180 1005 237 1160 199 1224 213 1260 191 1294 213 1340 224 1404 189 1459 172 1514 129 1550 142 1600 132V640H0Z"/>
-  <path fill="#defbff" opacity=".65" d="M91 181 209 126 235 137 250 135 323 167 279 158 240 150 225 156 206 143 157 180 121 201ZM1384 208 1459 172 1514 129 1550 142 1600 132 1545 155 1517 143 1501 166 1491 163 1464 185Z"/>
-  <path fill="url(#ice)" d="M0 126 76 165 100 167 195 224 249 215 375 249 422 207 724 314 1044 273 1147 234 1280 246 1372 260 1413 243 1449 238 1554 178 1600 190V640H0Z"/>
-  <path fill="url(#blue)" d="M0 255 47 232 63 234 120 211 166 229 222 264 259 273 337 330 575 303 848 448 1158 342 1257 293 1350 316 1395 297 1494 289 1521 270 1600 233V640H0Z"/>
-  <path fill="#1455dc" opacity=".32" d="M0 255 47 232 63 234 120 211 77 264 70 298 0 348ZM1600 233 1573 272 1510 330 1380 367 1494 289 1521 270Z"/>
-  </svg>
+  <path fill="url(#light)" d="M0 355C186 34 533 310 1072 160C1352 82 1585 307 1800 5V540H0Z"/>
+  <path fill="url(#fold)" d="M0 45C248 45 325 388 749 321C1165 255 1471 115 1800 156V540H0Z"/>
+  <path fill="#ffedaf" opacity=".76" d="M0 45C248 45 325 388 749 321C325 395 248 52 0 46Z"/>
 </svg>
