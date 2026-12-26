@@ -745,6 +745,7 @@ struct StreamStartup {
         let answer: Answer
         do { answer = try await pending.value }
         catch Signaling.Refusal.reverse where !api.isLAN && linked == nil && mayAsk {
+            guard generation == token, !Task.isCancelled, self.pending == pending else { throw CancellationError() }
             self.pending = nil
             pendingAPI = nil
             try await ask(.reverse, token: token)

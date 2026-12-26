@@ -271,6 +271,7 @@ struct WheelSample {
             let reply = try await exchange(restrictMedia ? MediaPath.tailOnly(sdp) : sdp)
             guard !closed else { throw CancellationError() }
             try await accept(reply)
+            guard !closed else { throw CancellationError() }
             var direction = RTCRtpTransceiverDirection.inactive
             guard audio.currentDirection(&direction), direction == desired else {
                 throw ViewerError(enabled ? "The remote Mac did not accept audio." :

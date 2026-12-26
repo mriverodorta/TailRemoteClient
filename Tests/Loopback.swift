@@ -5,6 +5,15 @@ import CoreVideo
 import SwiftUI
 import WebRTC
 
+private final class ReleaseProbe: PlaybackLink, @unchecked Sendable {
+    private let lock = NSLock()
+    private var sent = [AudioLease]()
+    var packets: [AudioLease] { lock.withLock { sent } }
+    func send(_ packet: AudioLease, port: UInt16?) { lock.withLock { sent.append(packet) } }
+    func confirm(_ request: AudioLease) async -> Bool { false }
+    func claim(_ session: String, probe: Bool, grab: Bool, group: Bool) async -> Bool { false }
+}
+
 final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate {
     private let lock = NSLock()
     private var packets = [Data]()
@@ -229,6 +238,17 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         host = Host(platform: "macos", sessions: [.init(id: "sample"), .init(id: "other")], sameDevice: true,
                     screenRecording: nil, accessibility: nil, displays: [])
         guard !request.matches(host) else { throw ViewerError("Accepted ambiguous speaker session") }
+        let probe = ReleaseProbe()
+        let grouped = Playback(link: probe)
+        grouped.setMultiple(true, sessions: ["other", "sample"])
+        grouped.stop()
+        grouped.stop()
+        guard let packet = probe.packets.first, !packet.grab, !packet.probe, packet.groupAudio == true,
+              packet.matchesAudio(host), probe.packets == Array(repeating: packet, count: 3),
+              !grouped.multiple, !grouped.ready, grouped.settings == AudioPreference() else {
+            throw ViewerError("Disconnect lost the group lease or released it twice")
+        }
+        print("Multi-display disconnect, group identity and idempotent release passed")
         var drag = AudioLease.dragRequest(["other", "sample"])
         guard drag.matchesDrag(host), !drag.matches(host), !request.matchesDrag(host),
               !AudioLease.dragRequest(["other", "stale"]).matchesDrag(host),

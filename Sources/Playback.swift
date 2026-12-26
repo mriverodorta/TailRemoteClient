@@ -38,6 +38,14 @@ struct AudioRelease {
     }
 }
 
+protocol PlaybackLink: Sendable {
+    func send(_ packet: AudioLease, port: UInt16?)
+    func confirm(_ request: AudioLease) async -> Bool
+    func claim(_ session: String, probe: Bool, grab: Bool, group: Bool) async -> Bool
+}
+
+extension AudioLink: PlaybackLink {}
+
 @MainActor final class Playback: ObservableObject {
     @Published private(set) var settings = AudioPreference()
     @Published private(set) var ready = false
@@ -85,7 +93,10 @@ struct AudioRelease {
     private var session = ""
     private var endpoint: Endpoint?
     private var key = ""
-    private var link: AudioLink?
+    private var link: (any PlaybackLink)?
+
+    init(link: (any PlaybackLink)? = nil) { self.link = link }
+
     private var task: Task<Void, Never>?
     var notice: ((String) -> Void)?
 
@@ -156,16 +167,22 @@ struct AudioRelease {
         releaseCheck?.cancel()
         probe?.cancel()
         probe = nil
+        // The companion requires exactly the same session digest and group
+        // flag as the claim. Release before clearing the old membership.
+        release(stopStream: false)
+        settings = AudioPreference()
         supportsGrab = false
         multiple = false
         membership = nil
         availability = ""
         checking = false
-        release(stopStream: false)
         negotiation?.cancel()
         negotiation = nil
         rtc = nil
         api = nil
+        session = ""
+        endpoint = nil
+        key = ""
         notice = nil
     }
 
@@ -245,7 +262,7 @@ struct AudioRelease {
             // a newer grab. The remote lease also expires after four seconds.
             var packet = AudioLease(sessionID: membership ?? session, grab: false)
             if multiple { packet.groupAudio = true }
-            link.send(packet)
+            link.send(packet, port: nil)
             if stopStream {
                 progress = AudioRelease()
                 releaseCheck = Task { [weak self] in
@@ -258,7 +275,7 @@ struct AudioRelease {
                     }
                 }
             } else {
-                for _ in 0..<2 { link.send(packet) }
+                for _ in 0..<2 { link.send(packet, port: nil) }
             }
         }
         link = nil
@@ -334,7 +351,7 @@ struct AudioRelease {
                     if stalls >= 5 {
                         throw ViewerError("No audio received. Check the remote audio source.")
                     }
-                    if let link, !(await link.claim(session, group: multiple)) {
+                    if let link, !(await link.claim(session, probe: false, grab: true, group: multiple)) {
                         throw ViewerError("Lost Grab Audio control. Returning sound to the remote Mac.")
                     }
                 }
