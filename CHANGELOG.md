@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Request fresh host and clipboard data on every connection. Keep authentication cookies isolated to each LAN pairing and reject invalid session identifiers.
+
 ## [1.8.0](https://github.com/mriverodorta/TailRove/releases/tag/v1.8.0) · TailRemote Client becomes TailRove
 
 - Find the viewer under its new name, **TailRove**, with a new icon. Continue using your existing TailRemote Server.

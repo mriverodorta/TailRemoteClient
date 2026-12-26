@@ -47,6 +47,7 @@ private enum TransferFixture {
 }
 
 @MainActor func checkTransferHTTP() async throws {
+    try checkSignalingPrivacy()
     let parameters = NWParameters.tcp
     parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
     let server = try NWListener(using: parameters)

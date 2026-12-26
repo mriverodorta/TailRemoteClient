@@ -1,6 +1,23 @@
 @testable import TailRoveCore
 import SwiftUI
 
+func checkSignalingPrivacy() throws {
+    let tail = SignalingClient.configuration(lan: false)
+    let lan = SignalingClient.configuration(lan: true)
+    guard tail.httpCookieStorage == nil, !tail.httpShouldSetCookies,
+          let jar = lan.httpCookieStorage, jar !== SignalingClient.configuration(lan: true).httpCookieStorage,
+          lan.urlCredentialStorage == nil, tail.urlCredentialStorage == nil,
+          lan.urlCache == nil, tail.urlCache == nil,
+          tail.requestCachePolicy == .reloadIgnoringLocalCacheData, lan.requestCachePolicy == .reloadIgnoringLocalCacheData,
+          try SignalingClient.checkedID("ABC-xyz_123") == "ABC-xyz_123" else {
+        throw ViewerError("Unexpected signaling storage policy")
+    }
+    for id in ["", "a/b", ".", "..", "a\n", "a b", "a?b", "Ø", String(repeating: "a", count: 129)] {
+        guard (try? SignalingClient.checkedID(id)) == nil else { throw ViewerError("Invalid identifier accepted") }
+    }
+    print("Fresh signaling, isolated LAN cookies and strict session identifiers passed")
+}
+
 private actor ProbeCount {
     var active = 0
     var peak = 0

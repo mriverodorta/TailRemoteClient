@@ -24,12 +24,24 @@ public final class SignalingClient: Sendable {
     private let networkCheck: @Sendable () async -> Bool
     let http: URLSession
     public nonisolated var isLAN: Bool { base.scheme == "http" }
-    private static let https = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
-    nonisolated private static let discovery: URLSession = {
+    // Never reuse cached ownership, clipboard contents or download responses.
+    // Only a LAN client needs a cookie jar. Give each pairing a private one.
+    static func configuration(lan: Bool) -> URLSessionConfiguration {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
-        config.httpCookieStorage = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.urlCredentialStorage = nil
+        if lan { config.connectionProxyDictionary = [:] }
+        else {
+            config.httpShouldSetCookies = false
+            config.httpCookieStorage = nil
+        }
+        return config
+    }
+
+    private static let https = URLSession(configuration: configuration(lan: false), delegate: NoRedirect(), delegateQueue: nil)
+    nonisolated private static let discovery: URLSession = {
+        let config = configuration(lan: false)
         config.timeoutIntervalForResource = 3
         return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
     }()
@@ -81,7 +93,7 @@ public final class SignalingClient: Sendable {
     public init(loopback port: UInt16) {
         networkCheck = { true }
         base = URL(string: "http://127.0.0.1:\(port)")!
-        http = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+        http = URLSession(configuration: Self.configuration(lan: true), delegate: NoRedirect(), delegateQueue: nil)
     }
     #endif
 
@@ -92,12 +104,7 @@ public final class SignalingClient: Sendable {
             return await validateNetwork()
         }
         base = lan.url
-        // Keep each host's HttpOnly cookie in its own temporary session.
-        let config = URLSessionConfiguration.ephemeral
-        config.connectionProxyDictionary = [:]
-        config.urlCache = nil
-        config.urlCredentialStorage = nil
-        http = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+        http = URLSession(configuration: Self.configuration(lan: true), delegate: NoRedirect(), delegateQueue: nil)
     }
 
     deinit { if isLAN { http.invalidateAndCancel() } }
@@ -191,7 +198,7 @@ public final class SignalingClient: Sendable {
         let current = try await status()
         guard current.sessions?.map(\.id) == [session],
               let row = current.displays.first(where: { $0.id == display.id }),
-              row.id.range(of: #"^[a-zA-Z0-9_-]{1,128}$"#, options: .regularExpression) != nil,
+              (try? Self.checkedID(row.id)) != nil,
               row.isVirtual == false, row.kind == .physical, ScreenMode(row) == ScreenMode(display),
               mode.map({ row.physicalModes.contains($0) }) ?? (row.canRestore == true) else {
             throw ViewerError("The display changed or another viewer is connected.")
@@ -236,25 +243,35 @@ public final class SignalingClient: Sendable {
         }
     }
 
+    static func checkedID(_ id: String) throws -> String {
+        guard (1...128).contains(id.utf8.count), id.utf8.allSatisfy({
+            switch $0 {
+            case 48...57, 65...90, 97...122, 45, 95: true
+            default: false
+            }
+        }) else { throw ViewerError("The server returned an invalid session or display identifier.") }
+        return id
+    }
+
     public func updateStream(_ target: StreamTarget, session: String) async throws {
-        _ = try await request("api/sessions/" + session + "/stream", method: "POST",
+        _ = try await request("api/sessions/" + Self.checkedID(session) + "/stream", method: "POST",
                               body: JSONEncoder().encode(target), timeout: 3)
     }
 
     public func encoderStats(_ session: String) async throws -> EncoderStats {
-        let data = try await request("api/sessions/" + session + "/stats", timeout: 2)
+        let data = try await request("api/sessions/" + Self.checkedID(session) + "/stats", timeout: 2)
         return try JSONDecoder().decode(EncoderStats.self, from: data)
     }
 
     public func updateCaptureLimit(_ limit: Int?, session: String) async throws -> Bool {
         let body = try JSONEncoder().encode(CaptureLimit(limit))
-        let data = try await request("api/sessions/" + session + "/stream", method: "POST", body: body, timeout: 4)
+        let data = try await request("api/sessions/" + Self.checkedID(session) + "/stream", method: "POST", body: body, timeout: 4)
         return CaptureLimit.acknowledged(data)
     }
 
     public func selectDisplay(_ id: String, session: String) async throws {
         let body = try JSONEncoder().encode(["displayId": id])
-        _ = try await request("api/sessions/" + session + "/display", method: "POST", body: body)
+        _ = try await request("api/sessions/" + Self.checkedID(session) + "/display", method: "POST", body: body)
     }
 
     public func clipboardText() async throws -> String {
@@ -271,21 +288,19 @@ public final class SignalingClient: Sendable {
     public func exchange(_ offer: Offer) async throws -> Answer {
         let data = try await request("api/offer", method: "POST", body: JSONEncoder().encode(offer))
         let answer = try JSONDecoder().decode(Answer.self, from: data)
-        guard answer.sessionID.range(of: #"^[a-zA-Z0-9_-]{1,128}$"#, options: .regularExpression) != nil else {
-            throw ViewerError("The server returned an invalid session identifier.")
-        }
+        _ = try Self.checkedID(answer.sessionID)
         return answer
     }
 
     public func negotiateAudio(session: String, offer: String) async throws -> String {
         struct Reply: Decodable { let sdp: String }
         let payload = try JSONEncoder().encode(["sdp": offer])
-        let data = try await request("api/sessions/" + session + "/audio", method: "POST", body: payload, timeout: 6)
+        let data = try await request("api/sessions/" + Self.checkedID(session) + "/audio", method: "POST", body: payload, timeout: 6)
         return try JSONDecoder().decode(Reply.self, from: data).sdp
     }
 
     public func close(_ id: String) async {
-        _ = try? await request("api/sessions/" + id, method: "DELETE")
+        _ = try? await request("api/sessions/" + Self.checkedID(id), method: "DELETE")
     }
 }
 
