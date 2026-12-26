@@ -1,0 +1,2 @@
+# Preserve upstream byte ranges, including whitespace and line endings.
+"Third Party Notices.txt" -text -whitespace

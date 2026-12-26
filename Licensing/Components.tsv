@@ -1,0 +1,27 @@
+DWARF directory	primary notice	iOS arm64	iOS Simulator arm64	macOS arm64
+abseil-cpp	abseil-cpp	yes	yes	yes
+boringssl	boringssl	yes	yes	yes
+dav1d	dav1d	yes	yes	yes
+fiat	fiat	yes	yes	yes
+g711	g711	yes	yes	yes
+g722	g722	yes	yes	yes
+libaom	libaom	yes	yes	yes
+libc++	libc++	yes	yes	yes
+libc++abi	libc++abi	yes	yes	yes
+libsrtp	libsrtp	yes	yes	yes
+libvpx	libvpx	yes	yes	yes
+libyuv	libyuv	yes	yes	yes
+llvm-build	clang	yes	yes	yes
+llvm-libc	llvm-libc	yes	yes	yes
+ooura	ooura	yes	yes	yes
+opus	opus	yes	yes	yes
+perfetto	perfetto	yes	yes	yes
+pffft	pffft	yes	yes	yes
+protobuf	protobuf	yes	yes	yes
+rnnoise	rnnoise	yes	yes	yes
+rust	cxx	yes	yes	yes
+rust-toolchain	rust-Apache	yes	yes	yes
+sframe	sframe	yes	yes	yes
+spl_sqrt_floor	spl_sqrt_floor	yes	yes	yes
+utf8_range	utf8_range	yes	yes	yes
+vector	libaom-vector	yes	yes	yes
