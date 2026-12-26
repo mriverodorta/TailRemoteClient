@@ -20,7 +20,7 @@ Use [the latest GitHub release](https://github.com/mriverodorta/TailRemoteClient
 - `TailRemoteClient-X.Y.Z-arm64.dmg`
 - `TailRemoteClient-X.Y.Z-arm64.dmg.sha256`
 
-For [v1.7.1](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.7.1), the pair is `TailRemoteClient-1.7.1-arm64.dmg` and `TailRemoteClient-1.7.1-arm64.dmg.sha256`. For this version only, also require 8,337,360 bytes and DMG SHA-256 `4c4c7a2aece8823e9521a6b02327efd769127ade11158a5e06896171a3a1e4c1`. For later releases, use the version, size and digest from that stable release.
+For [v1.7.2](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.7.2), the pair is `TailRemoteClient-1.7.2-arm64.dmg` and `TailRemoteClient-1.7.2-arm64.dmg.sha256`. For this version only, also require 8,352,529 bytes and DMG SHA-256 `33e40301efe9a8fa6f805dbae107555e0f0bc1690174fb0761355a4bb5e3a796`. For later releases, use the version, size and digest from that stable release.
 
 Use a fresh private temporary directory. Download both over HTTPS, following only HTTPS redirects. Keep macOS quarantine metadata intact. Do not use a third-party mirror or run downloaded scripts.
 

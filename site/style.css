@@ -29,6 +29,7 @@ a { color:var(--blue); text-underline-offset:.18em }
 a:hover { color: #003e9e }
 button,summary { cursor:pointer }
 button { padding:0; color:inherit; font:inherit; background:none; border:0 }
+.symbols { position:absolute; width:0; height:0 }
 svg { width:1.2em; height:1.2em; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; flex:none }
 h1,h2,h3,.brand { font-family:var(--face); line-height:1.12; text-wrap:balance; letter-spacing:-.035em; font-weight:800 }
 h1 span { display:inline-block; max-width:100% }

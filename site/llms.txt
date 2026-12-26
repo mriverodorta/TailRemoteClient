@@ -12,6 +12,7 @@ The viewer supports keyboard capture, text and link sharing, audio, multiple mon
 
 - [Installation skill](https://tailremoteclient.com/SKILL.md): Instructions for an agent installing the viewer on a Mac.
 - [Manual setup](https://tailremoteclient.com/#install): Verify the disk image, install the viewer and connect to a host.
+- [What’s new in 1.7.2](https://tailremoteclient.com/#whats-new): Safer transfers, input recovery on scaled displays, adaptive quality recovery and more accurate connection benchmarks.
 - [Latest stable release](https://github.com/mriverodorta/TailRemoteClient/releases/latest): Apple silicon disk image and matching SHA-256 file.
 - [Release history](https://raw.githubusercontent.com/mriverodorta/TailRemoteClient/main/CHANGELOG.md): Changes by version.
 
@@ -25,10 +26,10 @@ The viewer supports keyboard capture, text and link sharing, audio, multiple mon
 - [Keyboard capture](https://tailremoteclient.com/#input): Send shortcuts and Spaces gestures to the remote Mac.
 - [Streaming profiles](https://tailremoteclient.com/#streaming): Automatic can target up to 120 FPS on compatible systems. The actual frame rate depends on the display, host, content, network and viewer.
 - [Display preferences](https://tailremoteclient.com/#display-preferences): Save settings per display. Low Data targets 30 FPS at up to 3 Mbps and requests up to 1080p in Single view on compatible hosts.
-- [Actual pixels](https://tailremoteclient.com/#actual-pixels): Pan with Option-scroll and return to Fit with Control-Option-Command-0.
-- [Connection benchmark](https://tailremoteclient.com/#benchmark): Compare 30-second runs and preview local diagnostics.
-- [HTTPS transfers](https://tailremoteclient.com/#secure-transfers): In 1.7.1, require verified HTTPS for clipboard and file requests with trusted LAN video. Reconnect after enabling this setting. Transfers stop if verification fails.
-- [File transfers](https://tailremoteclient.com/#file-transfers): Files and images are off by default. Enable them in Privacy, reconnect and confirm each transfer.
+- [Actual pixels](https://tailremoteclient.com/#actual-pixels): Pan with Option-scroll. The viewer reserves Control-Option-Command-0 for Reset to Fit.
+- [Connection benchmark](https://tailremoteclient.com/#benchmark): Keep the route, display, resolution and profile fixed during each 30-second run. Incomplete or mixed runs do not replace the last valid comparison.
+- [HTTPS transfers](https://tailremoteclient.com/#secure-transfers): Require verified HTTPS for clipboard and file requests with trusted LAN video. Reconnect after enabling this setting. Transfers stop if verification fails.
+- [File transfers](https://tailremoteclient.com/#file-transfers): Files and images are off by default. Enable them in Privacy, reconnect and confirm each transfer. Select changed files again. If a remote copy times out, copy again before pasting.
 - [Physical resolution](https://tailremoteclient.com/#physical-resolution): Changing a physical display can move windows and affects everyone using the remote Mac.
 - [Virtual refresh rate](https://tailremoteclient.com/#refresh-rate): Request monitor matching, 60 Hz or 120 Hz when creating or resizing a virtual display.
 - [Remote input](https://tailremoteclient.com/#pointer): Cursor shapes, pinch to zoom, mouse navigation buttons and committed Unicode text.
@@ -36,7 +37,7 @@ The viewer supports keyboard capture, text and link sharing, audio, multiple mon
 - [Virtual displays](https://tailremoteclient.com/#displays): Add, resize or remove one virtual desktop.
 - [Workspace restoration](https://tailremoteclient.com/#restore): Remember layouts and restore window positions.
 - [HDR10](https://tailremoteclient.com/#hdr): TailRemote Client requests 10-bit HEVC on compatible displays with TailRemote Server 2.5.0. Older servers and H.264 use SDR.
-- [Live resizing](https://tailremoteclient.com/#live-resize): Change video resolution without reconnecting when supported. Older servers may require a brief reconnect.
+- [Live resizing](https://tailremoteclient.com/#live-resize): The viewer recalculates stream size when leaving Single view. On compatible hosts, it retries temporary sizing failures independently of frame rate changes. Older servers may require a brief reconnect.
 - [Audio](https://tailremoteclient.com/#sound): Remote playback, WebRTC audio sync for grouped tracks and optional Grab Audio.
 - [Viewer focus](https://tailremoteclient.com/#hide-viewers): Hide all viewers and restore focus to the last active viewer with Hyper–Escape.
 
