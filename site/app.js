@@ -328,6 +328,14 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) players.forEach(player => player.pause());
 });
 
+// A detached or cancelled player must not deliver late failures to the next view.
+function releaseFilm(player) {
+  if (!player.dataset.film) return;
+  delete player.dataset.film;
+  player.replaceChildren();
+  player.load();
+}
+
 function playFilm(player, name) {
   if (player.dataset.film !== name) {
     player.dataset.film = name;
@@ -358,10 +366,14 @@ function showRetry(kind, message) {
   retry.scrollIntoView({block:'center'});
 }
 function unavailable(player) {
-  if (!player.dataset.film || (player === demo && !demo.isConnected)) return;
+  if (!player.dataset.film) return;
+  if (player.hidden || !player.isConnected) {
+    releaseFilm(player);
+    return;
+  }
   player.parentElement.querySelector('.buffering').hidden = true;
   player.pause();
-  delete player.dataset.film;
+  releaseFilm(player);
   if (player === video) {
     setTourOpen(false);
     showRetry('film', 'The tour could not load.');
@@ -392,6 +404,8 @@ function setTourOpen(open) {
     chapter();
   } else {
     video.pause();
+    // Keep the playhead for a loaded tour. Abort a pending first load.
+    if (video.readyState === 0) releaseFilm(video);
     subtitle.hidden = chapterLink.hidden = true;
     resume.remove();
   }
@@ -532,6 +546,7 @@ function changePoster(name) {
 function selectLesson(name) {
   currentLesson = name;
   demo.pause();
+  if (demo.dataset.film !== name) releaseFilm(demo);
   demoBox.remove();
   select('#lesson-error').textContent = '';
   cover.hidden = false;
