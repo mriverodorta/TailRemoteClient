@@ -17,6 +17,7 @@ import WebRTC
     }
     private var pendingCopy: CopyIntent?
     private var fetch: Task<Void, Never>?
+    private var expiry: Task<Void, Never>?
     var transfers: FileTransfers?
     var writeFormatted: ((String, String) async throws -> Void)?
     private weak var copySource: DesktopView?
@@ -40,7 +41,16 @@ import WebRTC
         remoteChange = count
         guard allowDownload else { return }
         copySource = source
-        pendingCopy = CopyIntent(count: count, deadline: .now + timeout, overlap: overlap)
+        let intent = CopyIntent(count: count, deadline: .now + timeout, overlap: overlap)
+        pendingCopy = intent
+        expiry = Task { [weak self] in
+            do { try await Task.sleep(until: intent.deadline, clock: .continuous) } catch { return }
+            guard let self, pendingCopy?.id == intent.id else { return }
+            cancelCopy()
+            if allowDownload, board.changeCount == intent.count {
+                onError?("Remote copy timed out. Copy again to retry.")
+            }
+        }
     }
 
     #if VIEWER_TESTS
@@ -49,6 +59,8 @@ import WebRTC
 
     func cancelCopy() {
         pendingCopy = nil
+        expiry?.cancel()
+        expiry = nil
         fetch?.cancel()
         fetch = nil
     }
@@ -146,10 +158,12 @@ import WebRTC
                 let text = try await read()
                 guard let self, !Task.isCancelled, allowDownload,
                       pendingCopy?.id == intent.id, .now < intent.deadline else { return }
-                pendingCopy = nil
+                self.pendingCopy = nil
+                expiry?.cancel()
                 apply(text, replacing: intent.count)
             } catch {
                 if !Task.isCancelled, self?.pendingCopy?.id == intent.id, .now < intent.deadline {
+                    self?.cancelCopy()
                     self?.onError?("Could not copy remote text.")
                 }
             }

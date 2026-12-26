@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## [1.7.2](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.7.2) · Display recovery, safer transfers and more accurate benchmarks
+
+### Displays and playback
+
+- Resume input after a slow display switch once the client verifies the picture. Keep checking if verification takes longer than ten seconds.
+- Recalculate stream sizes when switching from Single to Combined or Separate Windows. A small window no longer limits the next display.
+- Retry temporary resizing failures with increasing delays. Keep sizing and HDR checks available when a host rejects live frame rate changes.
+- Restore Automatic quality gradually after congestion, even with occasional latency spikes.
+- Keep valid display preferences when another record is unreadable. Preserve unknown settings and keep a recovery copy before replacing damaged data.
+- Reserve Control-Option-Command-0 for Reset to Fit so the Hide All Viewers shortcut cannot take it over.
+
+### Clipboard and files
+
+- Show a retry notice when a remote copy expires. Keep newer local clipboard content intact.
+- Reject files that changed after selection. Prepare one private temporary copy at a time for upload. Keep enough free space for the largest file.
+- Check the active session during file batches. Stop remaining transfers if ownership changes.
+- Check space on both the destination and temporary volumes when downloading to an external drive.
+
+### Diagnostics
+
+- Report stalled, idle and missing time separately. Include measured pauses in the time-weighted decoded frame rate.
+- Label benchmarks that change route, display, resolution or profile. Exclude mixed and incomplete runs from the previous comparison.
+- Record the longest frame gap even after the sample buffer fills.
+
 ## [1.7.1](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.7.1) · Display preferences, safer connections and encrypted transfers
 
 Open **Connection details** to adjust each display or compare 30-second benchmarks. To require encrypted file and clipboard requests with LAN video, open **Settings → Privacy** and reconnect.

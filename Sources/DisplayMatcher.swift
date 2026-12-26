@@ -41,9 +41,11 @@ struct DisplayBarrier {
     // scale factor instead of scaling the new long edge to the offer limit.
     // Verify the actual raster against this stream and the acknowledged mode.
     mutating func needsVerification(count: Int, size: CGSize, now: ContinuousClock.Instant) -> Bool {
+        // A slow status response must not permanently strand a verified switch.
+        let period: Duration = now - started < .seconds(10) ? .seconds(1) : .seconds(4)
         guard display != nil, count > self.count, !matches(size),
-              now - started >= .milliseconds(300), now - started < .seconds(10),
-              lastProbe.map({ now - $0 >= .seconds(1) }) ?? true else { return false }
+              now - started >= .milliseconds(300),
+              lastProbe.map({ now - $0 >= period }) ?? true else { return false }
         lastProbe = now
         return true
     }

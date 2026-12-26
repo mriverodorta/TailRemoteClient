@@ -78,8 +78,10 @@ struct StreamStartup {
     private var sizing: Task<Void,Never>?
     private var sizeCandidate: Int?
     private var sizeSince = ContinuousClock.now
-    private var unsupportedSizing = false
+    private var sizeRetry = SizeRetry()
+    var sizeUncertain: Bool { sizeRetry.uncertain }
     private var requestedHDR = false
+    private var legacySessionList = false
     private var activeOptions: ViewerOptions { readout.displayOptions.applying(to: options) }
 
     private func loadMonitor(_ display: String) {
@@ -109,13 +111,13 @@ struct StreamStartup {
     }
 
     private func fitStream(_ row: Host.Display?, rtc: Receiver) {
-        guard !unsupportedSizing, sizing == nil, group == nil, linked == nil,
+        guard sizeRetry.ready(at: .now), sizing == nil, group == nil, linked == nil,
               let surface, let window = surface.window, surface.visibleForPlayback, !surface.busy,
               !readout.inputBlocked, !readout.preparing, let w = row?.pixelWidth, let h = row?.pixelHeight else { return }
         let desired = readout.displayOptions.captureEdge(pixels: CGSize(width: w, height: h),
             viewport: surface.convertToBacking(surface.bounds).size, actual: readout.actualPixels)
         if desired != sizeCandidate { sizeCandidate = desired; sizeSince = .now; return }
-        guard desired != videoLimit, ContinuousClock.now - sizeSince >= .seconds(1), !window.inLiveResize else { return }
+        guard desired != videoLimit || sizeRetry.uncertain, ContinuousClock.now - sizeSince >= .seconds(1), !window.inLiveResize else { return }
         readout.preparing = true
         sizing = Task { [weak self, weak rtc] in
             guard let self else { return }
@@ -123,13 +125,7 @@ struct StreamStartup {
             guard !Task.isCancelled, let rtc, receiver === rtc else { return }
             sizing = nil
             readout.preparing = false
-            if applied {
-                readout.sizeNote = nil
-                rtc.requestPicture()
-            } else {
-                unsupportedSizing = true
-                readout.sizeNote = "No size confirmation. Keeping the current stream."
-            }
+            if applied == .applied { rtc.requestPicture() }
         }
     }
     private var tuning: Task<Void, Never>?
@@ -246,7 +242,7 @@ struct StreamStartup {
         options = ViewerOptions.read(computer.id)
         let tailscaleOnly = tailscaleOnly || (computer.tail != nil && options.policy == .tail)
         secureOnly = tailscaleOnly
-        if !recovering && start == nil { requireHTTPS = encrypted }
+        if !recovering && (start == nil || encrypted) { requireHTTPS = encrypted }
         let skipDirect = tailscaleOnly || (computer.tail != nil && (options.policy == .encrypted || requireHTTPS))
         phase = .connecting("Checking the computer…")
         let token = generation
@@ -670,28 +666,33 @@ struct StreamStartup {
         // A display stream has its own input channel but shares the host pasteboard.
         let privacy = options.secureTransfers && api.isLAN
         let transfer = privacy ? target?.tail.map { Signaling(endpoint: $0) } : api
-        let verify: @MainActor () async throws -> Signaling = { [weak self] in
+        let verify: @MainActor (Bool) async throws -> Signaling = { [weak self] files in
             guard let transfer, let self, generation == token, let (_, id) = remote else {
                 throw ViewerError("Transfers require a verified connection. Check Tailscale.")
             }
-            if privacy {
-                let status = try await transfer.liveStatus()
-                guard generation == token, streamID == id, status.sameDevice == false,
-                      status.sessions?.contains(where: { $0.id == id }) == true,
-                      let url = status.url, let endpoint = try? Endpoint(url), endpoint == target?.tail
-                else { throw ViewerError("Cannot verify this session over HTTPS. Transfer canceled.") }
+            if privacy || files {
+                let status = try await transfer.status(timeout: 3)
+                guard generation == token, streamID == id, !status.invalidOwnership,
+                      status.sessionLocked != true,
+                      status.sessions?.contains(where: { $0.id == id }) ?? (!privacy && legacySessionList)
+                else { throw ViewerError("Cannot verify the active session. Transfer canceled.") }
+                if privacy {
+                    guard status.sameDevice == false, let url = status.url,
+                          let endpoint = try? Endpoint(url), endpoint == target?.tail
+                    else { throw ViewerError("Cannot verify this session over HTTPS. Transfer canceled.") }
+                }
             }
             try Task.checkCancellation()
             return transfer
         }
         let clipboard = linked?.owner?.receiver?.clipboard ??
-            ClipboardSync(read: { try await verify().clipboardText() },
-                          write: { try await verify().setClipboardText($0) })
+            ClipboardSync(read: { try await verify(false).clipboardText() },
+                          write: { try await verify(false).setClipboardText($0) })
         if linked == nil {
-            if options.richPaste { clipboard.writeFormatted = { try await verify().formattedPaste($0, html: $1) } }
+            if options.richPaste { clipboard.writeFormatted = { try await verify(false).formattedPaste($0, html: $1) } }
             if options.fileTransfers, let transfer {
                 clipboard.transfers = FileTransfers(api: transfer, computer: target?.name ?? "remote computer",
-                    verify: { _ = try await verify() }, sessionID: { [weak self] in self?.streamID })
+                    verify: { _ = try await verify(true) }, sessionID: { [weak self] in self?.streamID })
             }
             readout.transferRoute = transfer == nil ? "Blocked · HTTPS required" :
                 transfer?.isLAN == true ? "LAN · HTTP" : "Tailscale · HTTPS"
@@ -718,6 +719,7 @@ struct StreamStartup {
         guard generation == token, !Task.isCancelled else { throw CancellationError() }
         guard !latest.invalidOwnership, latest.sameDevice != true,
               latest.displays.contains(where: { $0.id == display }) else { throw Signaling.Refusal.conflict }
+        legacySessionList = latest.sessions == nil
         if latest.sessionLocked == true { throw Signaling.Refusal.locked }
         if latest.screenRecording == false || latest.accessibility == false { throw Signaling.Refusal.permission }
         if let linked {
@@ -1009,7 +1011,7 @@ struct StreamStartup {
         // Keep the primary native for a virtual extension. Physical pairs can
         // share a capture budget without disrupting the existing peer.
         var primaryLimit: Int?
-        if extensionTarget == nil, videoLimit == nil,
+        if extensionTarget == nil,
            let limit = DisplayGroup.videoLimit(for: readout.displays, settings: options.screens),
            let row = readout.displays.first(where: { $0.id == anchor }),
            max(row.pixelWidth ?? 0, row.pixelHeight ?? 0) > limit {
@@ -1023,21 +1025,38 @@ struct StreamStartup {
         group.start(api: api, primary: id, matcher: matcher, primaryLimit: primaryLimit)
     }
 
-    func applyCaptureLimit(_ limit: Int?) async -> Bool {
-        guard let (api, id) = remote, phase == .live else { return false }
-        if videoLimit == limit { return true }
-        let token = generation
-        guard (try? await api.updateCaptureLimit(limit, session: id)) == true,
-              token == generation, streamID == id else { return false }
-        videoLimit = limit
-        return true
+    func applyCaptureLimit(_ limit: Int?) async -> SizeRetry.Result {
+        guard let (api, id) = remote, phase == .live else { return .delayed }
+        if videoLimit == limit && !sizeRetry.uncertain { return .applied }
+        let token = generation, display = readout.activeDisplay
+        let result: SizeRetry.Result
+        do {
+            result = try await api.updateCaptureLimit(limit, session: id) ? .applied : .unsupported
+        } catch Signaling.Refusal.rateUnsupported {
+            result = .unsupported
+        } catch {
+            result = .delayed
+        }
+        guard !Task.isCancelled, token == generation, streamID == id, display == readout.activeDisplay else { return .delayed }
+        sizeRetry.record(result, at: .now)
+        switch result {
+        case .applied:
+            videoLimit = limit
+            readout.sizeNote = nil
+        case .unsupported:
+            readout.sizeNote = "Host did not confirm live sizing. Keeping the current stream."
+        case .delayed:
+            readout.sizeNote = group == nil && linked == nil ?
+                "Stream resize delayed. Retrying automatically." : "Stream resize delayed. Keeping the current picture."
+        }
+        return result
     }
 
     func openLinked(_ group: DisplayGroup, display: String, owner: Session, api: Signaling) {
         linked = group
         // The original stream stays native during an extension, so opening
         // or closing the virtual screen never disconnects the main desktop.
-        videoLimit = group.limit(for: display, initial: owner.videoLimit)
+        videoLimit = group.limit(for: display)
         displayKind = owner.readout.displays.first { $0.id == display }?.kind ?? .physical
         options = owner.options
         target = owner.target
@@ -1098,10 +1117,10 @@ struct StreamStartup {
                 await matcher?.endExtension()
             }
             guard let self, generation == token, !closing else { return }
-            if videoLimit != nil, let target {
+            if videoLimit != nil || sizeRetry.uncertain, let target {
                 let applied = await applyCaptureLimit(nil)
                 guard generation == token else { return }
-                if !applied {
+                if applied == .unsupported {
                     connect(target, tailscaleOnly: secureOnly,
                             start: DisplayStart(display: select ? choice : group.anchor, layout: .single))
                     return
@@ -1380,6 +1399,7 @@ struct StreamStartup {
                     var performance = sample?.performance(since: previous) ?? VideoPerformance()
                     performance.idle = health.idle && !receiving && !readout.stalled
                     performance.resumed = readout.value.idle && !performance.idle
+                    performance.stalled = readout.stalled || readout.rendererBlocked
                     if let group {
                         readout.totalMbps = group.bandwidth(primary: performance.mbps)
                         group.evaluateQuality()
@@ -1416,16 +1436,15 @@ struct StreamStartup {
             (coveredSince.map { now - $0 >= .seconds(3) } ?? false)
         if wasHidden && !hidden { rtc.requestPicture() }
         wasHidden = hidden
-        guard tuning == nil, !rateFallback,
-              retryTuningAfter.map({ ContinuousClock.now >= $0 }) ?? true else { return }
         let row = readout.displays.first { $0.id == readout.activeDisplay }
         let options = activeOptions
         let hdrPossible = options.allowHDR && options.codec != .h264 && row?.hdr == true &&
             (surface?.window?.screen?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1) > 1
         let note = hdrPossible != requestedHDR ? "HDR capabilities changed. Reconnect to renegotiate color." : nil
         if readout.colorNote != note { readout.colorNote = note }
-        if !hidden { fitStream(row, rtc: rtc) }
-        guard sizing == nil else { return }
+        if !hidden && tuning == nil { fitStream(row, rtc: rtc) }
+        guard sizing == nil, tuning == nil, !rateFallback,
+              retryTuningAfter.map({ ContinuousClock.now >= $0 }) ?? true else { return }
         let base = options.target(local: surface?.window?.screen?.maximumFramesPerSecond ?? 60,
                                   remote: row?.refreshRate, multiple: linked != nil || group != nil)
         let wanted = governor.next(base: base, sample: sample, visible: !hidden,
@@ -1513,7 +1532,7 @@ struct StreamStartup {
     private func closeTransport() {
         sizing?.cancel()
         sizing = nil
-        unsupportedSizing = false
+        sizeRetry = SizeRetry()
         coveredSince = nil
         sizeCandidate = nil
         tuning?.cancel()

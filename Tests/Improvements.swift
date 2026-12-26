@@ -16,6 +16,7 @@ private actor ProbeCount {
     try await checkNativeFeatures()
     try await checkTransferHTTP()
     try checkAdaptiveViewer()
+    try await checkAuditFixes()
     try checkSpaceSwipes()
     try checkReleaseFeed()
     let suite = "test.viewer." + UUID().uuidString
@@ -659,4 +660,146 @@ private func checkSpaceSwipes() throws {
     }
     guard changes == 1 else { throw ViewerError("Update event coalescing") }
     print("Scaled switches, metadata, ownership, low FPS, path changes, decoder budgets, display settings, pixel mapping, wheel, HEVC and report privacy passed")
+}
+
+@MainActor private func checkAuditFixes() async throws {
+    let now = ContinuousClock.now
+    let data = Data(#"{"displays":[{"id":"one","pixelWidth":3456,"pixelHeight":2234}],"sessions":[{"id":"a","width":1728,"height":1116}]}"#.utf8)
+    let host = try JSONDecoder().decode(Host.self, from: data)
+    let size = CGSize(width: 1728, height: 1116)
+    var barrier = DisplayBarrier(count: 0, display: host.displays.first)
+    for step in 1...12 {
+        let time = now + .seconds(step)
+        _ = barrier.needsVerification(count: step, size: size, now: time)
+        guard !barrier.ready(count: step, size: size, now: time) else { throw ViewerError("Premature display input") }
+    }
+    guard barrier.needsVerification(count: 15, size: size, now: now + .seconds(15)) else {
+        throw ViewerError("Stopped checking a delayed switch")
+    }
+    barrier.verify(host, session: "other")
+    guard !barrier.ready(count: 15, size: size, now: now + .seconds(15)) else { throw ViewerError("Wrong session") }
+    barrier.verify(host, session: "a")
+    guard !barrier.ready(count: 16, size: size, now: now + .seconds(16)),
+          barrier.ready(count: 17, size: size, now: now + .seconds(17)) else { throw ViewerError("Late verification failed") }
+
+    var governor = StreamGovernor()
+    func sample(_ value: VideoPerformance) -> StreamTarget {
+        governor.next(base: .legacy, sample: value, visible: true, background: true, automatic: true)
+    }
+    var result = StreamTarget.legacy
+    for _ in 1...15 { result = sample(.init(fps: 55, rttMS: 15, jitterMS: 40, loss: 6)) }
+    guard result.fps == 30, result.maxBitrateMbps == 7 else { throw ViewerError("Congestion guard lost") }
+    for i in 1...100 {
+        result = sample(.init(fps: 30, rttMS: i % 7 == 0 ? 160 : 20, jitterMS: 5, loss: 0, displayedFPS: 30))
+    }
+    guard result == .legacy else { throw ViewerError("Intermittent high RTT blocked recovery") }
+    var retry = SizeRetry()
+    retry.record(.delayed, at: now)
+    guard retry.uncertain, !retry.ready(at: now), retry.ready(at: now + .seconds(2)) else { throw ViewerError("Sizing backoff") }
+    retry.record(.applied, at: now)
+    guard !retry.uncertain, retry.ready(at: now) else { throw ViewerError("Sizing did not recover") }
+    retry.record(.unsupported, at: now)
+    guard !retry.ready(at: now + .seconds(3600)) else { throw ViewerError("Unsupported resize repeated") }
+    let owner = Session()
+    owner.readout.captureEdge = 1280
+    for layout in [DisplayLayout.combined, .windows] {
+        let group = DisplayGroup(owner: owner, anchor: "one", layout: layout)
+        guard group.limit(for: "other") == nil else { throw ViewerError("Inherited small window cap") }
+    }
+    guard ViewerShortcut(29, [.control,.option,.command]).problem != nil,
+          ViewerShortcut.standard.problem == nil else { throw ViewerError("Reset to Fit shortcut collision") }
+    print("Late scaled switch, isolated RTT spikes, sizing retries, independent monitor limits and shortcut reservations passed")
+
+    let suite = "viewer.repair." + UUID().uuidString
+    let prefs = UserDefaults(suiteName: suite)!
+    defer { prefs.removePersistentDomain(forName: suite) }
+    let key = MonitorOptions.key("fixture")
+    let option = MonitorOptions()
+    MonitorOptions.save(option, for: "fixture", display: "a", store: prefs)
+    var rows = try JSONSerialization.jsonObject(with: prefs.data(forKey: key)!) as! [String: [String: Any]]
+    rows["a"]?["futureKey"] = 7
+    rows["b"] = ["profile": "future"]
+    prefs.set(try JSONSerialization.data(withJSONObject: rows), forKey: key)
+    guard MonitorOptions.load("fixture", store: prefs) == ["a": option] else { throw ViewerError("Lost valid monitor") }
+    MonitorOptions.save(option, for: "fixture", display: "a", store: prefs)
+    let saved = try JSONSerialization.jsonObject(with: prefs.data(forKey: key)!) as! [String: [String: Any]]
+    guard saved["a"]?["futureKey"] as? Int == 7, saved["b"]?["profile"] as? String == "future" else {
+        throw ViewerError("Lost future monitor fields")
+    }
+    let broken = Data("invalid".utf8)
+    prefs.set(broken, forKey: key)
+    MonitorOptions.save(option, for: "fixture", display: "c", store: prefs)
+    guard prefs.data(forKey: key + ".recovery") == broken else { throw ViewerError("Missing recovery copy") }
+
+    var intervals = FrameIntervals()
+    for i in 0...240 { intervals.record(Double(i) / 120) }
+    intervals.record(2.35)
+    guard let maximum = intervals.take()?.1, abs(maximum - 350) < 0.01 else { throw ViewerError("Lost late frame gap") }
+    intervals.record(2.36)
+    guard (intervals.take()?.1 ?? 0) < 11 else { throw ViewerError("Stale gap") }
+    let readout = VideoReadout()
+    func benchmark(_ mixed: Bool) -> String {
+        readout.reset()
+        readout.benchmarkStart = 0
+        for t in 1...30 {
+            readout.record(.init(traffic: true, fps: t <= 10 ? 0 : 60, mediaRoute: mixed && t > 15 ? "Tail" : "LAN"),
+                           now: Double(t))
+        }
+        return readout.benchmarkResult ?? ""
+    }
+    let valid = benchmark(false)
+    guard valid.contains("stalled 10.0 s"), valid.contains("pauses 40.00"), benchmark(true).contains("Mixed benchmark")
+    else { throw ViewerError("Stalls or route change missing") }
+    readout.reset()
+    readout.benchmarkStart = 0
+    readout.record(.init(fps: 5, mediaRoute: "Tail"), now: 30)
+    guard readout.benchmarkResult?.contains("Incomplete") == true, benchmark(false).contains("Prior benchmark\nLAN") else {
+        throw ViewerError("Sparse benchmark replaced previous comparison")
+    }
+    print("Independent monitor records, future fields, recovery copies, benchmark coverage, mixed routes and late gaps passed")
+
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    board.setString("initial", forType: .string)
+    var notices = 0
+    let clipboard = ClipboardSync(board: board, read: { try await Task.sleep(for: .seconds(1)); return "late" }, write: { _ in })
+    clipboard.onError = { _ in notices += 1 }
+    clipboard.expectCopy(timeout: .milliseconds(40))
+    clipboard.receive(Data([0x15]))
+    try await Task.sleep(for: .milliseconds(110))
+    guard notices == 1, board.string(forType: .string) == "initial" else { throw ViewerError("Silent clipboard timeout") }
+    clipboard.expectCopy(timeout: .milliseconds(40))
+    board.clearContents()
+    board.setString("newer", forType: .string)
+    try await Task.sleep(for: .milliseconds(90))
+    guard notices == 1, board.string(forType: .string) == "newer" else { throw ViewerError("Stale clipboard timeout") }
+
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appendingPathComponent("original")
+    try Data("aaaa".utf8).write(to: url)
+    let item = try SendItem.collect([url])[0]
+    let payload = try item.snapshot(in: root)
+    try Data("bbbb".utf8).write(to: url, options: .atomic)
+    guard (try? item.validate()) == nil, try Data(contentsOf: payload) == Data("aaaa".utf8) else {
+        throw ViewerError("Same-size replacement accepted")
+    }
+    try TransferSpace.check(folder: root, total: 32, largest: 16)
+    guard TransferSpace.fits(total: 32, largest: 16, destination: 32, temporary: 16, shared: false),
+          !TransferSpace.fits(total: 32, largest: 16, destination: 32, temporary: 16, shared: true),
+          !TransferSpace.fits(total: 32, largest: 16, destination: 100, temporary: 15, shared: false)
+    else { throw ViewerError("Incorrect temporary storage budget") }
+    var session = "current", checks = 0
+    let checkpoint = TransferCheckpoint(current: { session }, verify: { checks += 1 })
+    try await checkpoint.check(at: now)
+    try await checkpoint.check(at: now + .seconds(1))
+    try await checkpoint.check(at: now + .seconds(4))
+    guard checks == 2 else { throw ViewerError("Missing transfer recheck") }
+    session = "replacement"
+    do {
+        try await checkpoint.check(at: now + .seconds(5))
+        throw ViewerError("Transfer survived session replacement")
+    } catch is CancellationError {}
+    print("Clipboard expiry, upload snapshot, replacement rejection, session changes and split storage budgets passed")
 }

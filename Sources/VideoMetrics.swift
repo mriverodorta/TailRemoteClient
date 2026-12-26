@@ -3,16 +3,19 @@ import Foundation
 struct FrameIntervals {
     private var previous: Double?
     private var gaps = [Double]()
+    private var maximum = 0.0
     mutating func record(_ time: Double) {
         defer { previous = time }
-        guard let previous, time > previous, gaps.count < 240 else { return }
-        gaps.append((time - previous) * 1000)
+        guard let previous, time > previous else { return }
+        let gap = (time - previous) * 1000
+        maximum = max(maximum, gap)
+        if gaps.count < 240 { gaps.append(gap) }
     }
     mutating func take() -> (Double, Double)? {
         guard !gaps.isEmpty else { return nil }
         gaps.sort()
-        defer { gaps.removeAll(keepingCapacity: true) }
-        return (gaps[(95 * gaps.count - 1) / 100], gaps[gaps.count - 1])
+        defer { gaps.removeAll(keepingCapacity: true); maximum = 0 }
+        return (gaps[(95 * gaps.count - 1) / 100], maximum)
     }
 }
 
@@ -134,6 +137,7 @@ struct VideoSample {
 
 struct VideoPerformance: Equatable {
     var idle = false, resumed = false, traffic = false, pathChanged = false
+    var stalled = false
     var sampledAt: TimeInterval = 0
     var decodeMS: Double?
     var fps: Double?

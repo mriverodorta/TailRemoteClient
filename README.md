@@ -1,17 +1,17 @@
 # TailRemote Client
 
-[Download for Mac](https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.7.1/TailRemoteClient-1.7.1-arm64.dmg) · [What’s new in 1.7.1](CHANGELOG.md) · [Feature tour](https://tailremoteclient.com/) · [Installation guide](https://tailremoteclient.com/#install)
+[Download for Mac](https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.7.2/TailRemoteClient-1.7.2-arm64.dmg) · [What’s new in 1.7.2](CHANGELOG.md) · [Feature tour](https://tailremoteclient.com/) · [Installation guide](https://tailremoteclient.com/#install)
 
-**New in 1.7.1** · Remember quality settings for each display, use Low Data on slower links and require HTTPS for transfers. Review active viewers before connecting. [See all changes](https://tailremoteclient.com/#whats-new).
+**Fixed in 1.7.2** · Recover input after slow display switches, restore video quality after brief latency spikes and keep file transfers tied to your selection. [See all changes](https://tailremoteclient.com/#whats-new).
 
 Independent native SwiftUI viewer for Apple Silicon Macs running macOS 14 or later. The viewer supports Tailscale HTTPS and trusted LAN connections, WebRTC for hardware HEVC or H.264 video and input, and AVFoundation for rendering with a Metal fallback. The remote session runs without a browser or WebView. The viewer does not serve a desktop. First-party app code uses Swift with SwiftUI, AppKit and system frameworks. The embedded native WebRTC library includes Objective-C and C++. The release build checks that both Mach-O binaries contain only arm64 code.
 
 ## Install the stable release
 
-**Updating from 1.0.0 through 1.7.0?** Choose **TailRemote Client → Check for Updates…**. Select **Install Now** to quit and reopen the viewer, or **Install on Restart** to apply the update when you next quit. Stable builds receive only stable updates. From RC1 or RC2, update to 1.0.0 first, then check again for 1.7.1.
+**Updating from 1.0.0 through 1.7.1?** Choose **TailRemote Client → Check for Updates…**. Select **Install Now** to quit and reopen the viewer, or **Install on Restart** to apply the update when you next quit. Stable builds receive only stable updates. From RC1 or RC2, update to 1.0.0 first, then check again for 1.7.2.
 
 1. Download the Apple silicon DMG and matching SHA-256 file from the [latest stable release](https://github.com/mriverodorta/TailRemoteClient/releases/latest). Run the separate [TailRemote](https://github.com/LewisOrton/tailremote) host on the remote computer.
-2. Compare the DMG with the published digest before opening it. From the download directory, run `shasum -a 256 -c TailRemoteClient-1.7.1-arm64.dmg.sha256`, substituting the version you downloaded. The release certificate SHA-256 fingerprint is `0E:B8:98:80:4B:FB:A9:86:2D:94:59:4B:2F:69:EC:35:DB:BC:D6:92:92:AB:6A:49:C2:4C:93:7E:71:B2:9C:F1`.
+2. Compare the DMG with the published digest before opening it. From the download directory, run `shasum -a 256 -c TailRemoteClient-1.7.2-arm64.dmg.sha256`, substituting the version you downloaded. The release certificate SHA-256 fingerprint is `0E:B8:98:80:4B:FB:A9:86:2D:94:59:4B:2F:69:EC:35:DB:BC:D6:92:92:AB:6A:49:C2:4C:93:7E:71:B2:9C:F1`.
 3. Copy **TailRemote Client** into Applications. If you already have a local development build, keep it and install the public copy in your personal `~/Applications` folder. Public builds use their own settings, pairing records and macOS permission identity. Eject the disk image.
 4. The app is self-signed and has no Apple notarization. macOS may block launch. Review [Apple's instructions](https://support.apple.com/en-us/102445) and proceed only if you trust the verified download. Never disable Gatekeeper. Do not open a damaged or malware-flagged download.
 
@@ -170,13 +170,13 @@ Choose **Settings → Display → Streaming** for new connections or set a per-c
 | Ultra | 120 | 50 Mbps |
 | Custom | 30, 60, 90 or 120 | 1–50 Mbps |
 
-Low Data also requests a 1080p capture limit in Single view. Hosts that cannot confirm resizing keep the current picture size. **Connection details → Display preferences** can fit capture to the window's backing pixels. These options resize the stream without changing the remote desktop mode.
+Low Data also requests a 1080p capture limit in Single view. Hosts that cannot confirm resizing keep the current picture size. Temporary failures retry with increasing delays. Single-view window limits do not carry over to other displays. **Connection details → Display preferences** can fit capture to the window's backing pixels. These options resize the stream without changing the remote desktop mode.
 
 **Remember on this display** saves the current stream profile, playback, HDR preference and bandwidth options for this computer and display ID. HDR takes effect on reconnect. **Reduce bandwidth when covered** waits for full occlusion before applying the background target. Keep the global hidden-viewer limit enabled to use it.
 
 **Viewing options** offers 1:1 pixels in Single and Separate Windows, a compact overlay and toolbar pinning. Option-scroll pans locally. Control-Option-Command-0 resets to Fit. Pinch remains remote.
 
-**Diagnostics and benchmark** records 30 seconds of samples even if you close Connection details. Repeat the same activity on each route. The previous summary stays in memory for comparison. Preview the report before copying it to this Mac. It excludes names, addresses, session IDs, files, clipboard content and original error messages. Server notices are informational. Manage server updates on the remote Mac.
+**Diagnostics and benchmark** records 30 seconds of samples even if you close Connection details. Repeat the same activity on each route. The previous complete, consistent summary stays in memory for comparison. Changing the route, display, profile or resolution marks a mixed run. The client marks a run incomplete when coverage falls below 24 seconds or 80% of elapsed time. Active averages exclude quiet desktops. Time-weighted decoded FPS includes measured pauses. Missing intervals appear separately. Preview the report before copying it to this Mac. It excludes names, addresses, session IDs, files, clipboard content and original error messages. Server notices are informational. Manage server updates on the remote Mac.
 
 Automatic considers both screens’ refresh rates. It reduces limits during sustained loss, jitter, increased round-trip time or processing pressure and raises them gradually after recovery. Hosts without refresh data start at 60 FPS. A rejected custom offer can retry with the previous 60 FPS settings. Playback buffering remains a separate choice.
 
@@ -238,6 +238,7 @@ Enable **Allow file and image transfers with confirmation** in Privacy or Comput
 - Drag files or folders from Finder onto the desired remote display. Review the detected app, Finder folder, Desktop or Downloads destination. For apps, the host may drop or paste the files. The viewer checks the target again after uploading. Check a pending drop before repeating it. The viewer skips hidden items and rejects links and packages. Compress packages first.
 - With local paste enabled, copy files or a screenshot locally and press **Command-V** in the viewer. Confirm the transfer. Press **Command-V** again in the destination app after the remote clipboard is ready. This prevents delayed input from reaching a different app.
 - With remote copy enabled, select files in remote Finder and press **Command-C**. Choose a local folder when prompted. The server supplies up to 16 nonempty files per copy. Save remote screenshots as files first. Compress remote folders before copying.
+- The client checks each selection again and makes a private temporary copy of one upload at a time. Keep enough space on the Mac for the largest file. If a source changes, select it again. The client checks the local session for each item and periodically verifies the remote session during batches. Downloads check temporary storage separately when you choose an external volume.
 - Cancel in the progress sheet to stop the remaining transfer. Completed files stay in place. Retry restarts only the failed item. An ambiguous upload failure requires checking the destination first. Downloads never replace existing files or open automatically.
 
 ### Hide and restore all remote windows
@@ -322,13 +323,13 @@ For releases without new features, increment only the patch number (for example,
 Use the dedicated **TailRemote Client Release Signing** identity in the login Keychain. Keep an encrypted, tested backup of the release identity. Store its password separately. Keep all private keys, credentials and export files outside the repository. A replacement certificate requires a manual installation. Ordinary development builds use a separate local signing identity.
 
 ```sh
-scripts/build.sh --release 1.7.1
-scripts/release-image.sh --release 1.7.1
+scripts/build.sh --release 1.7.2
+scripts/release-image.sh --release 1.7.2
 ```
 
 Both scripts require the same version. They use `.build/releases/<version>/` and leave the development installation alone. The packaging script verifies the disk image, includes license notices, checks tamper rejection and installs into a disposable test copy. It produces the DMG and checksum. Neither script creates a tag or publishes files. Include the matching source tag and mark each candidate as a prerelease. Attach only the intended DMG and its checksum. The original `scripts/release-image.sh` command without arguments still tests a local development build.
 
-After publication, run `scripts/test-hosted-upgrade.sh 1.7.0 1.7.1` on the signing Mac. It downloads the first image, verifies the release signature and uses the viewer’s GitHub updater to install and launch the expected next version in a temporary directory. The test leaves installed viewers alone. Run this while the target version is the newest eligible offer.
+After publication, run `scripts/test-hosted-upgrade.sh 1.7.1 1.7.2` on the signing Mac. It downloads the first image, verifies the release signature and uses the viewer’s GitHub updater to install and launch the expected next version in a temporary directory. The test leaves installed viewers alone. Run this while the target version is the newest eligible offer.
 
 ### Private updates
 

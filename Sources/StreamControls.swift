@@ -1,5 +1,27 @@
 import AppKit
 
+// Only a definite rejection disables sizing. A lost response can mean that
+// the host resized, so reassert even an unchanged limit on the next attempt.
+struct SizeRetry {
+    enum Result { case applied, delayed, unsupported }
+    private var failures = 0
+    private var retry: ContinuousClock.Instant?
+    private var unsupported = false
+    var uncertain: Bool { retry != nil }
+    func ready(at now: ContinuousClock.Instant) -> Bool {
+        !unsupported && (retry.map { now >= $0 } ?? true)
+    }
+    mutating func record(_ result: Result, at now: ContinuousClock.Instant) {
+        switch result {
+        case .applied: self = Self()
+        case .unsupported: unsupported = true; retry = nil
+        case .delayed:
+            failures = min(failures + 1, 5)
+            retry = now + .seconds(1 << failures)
+        }
+    }
+}
+
 enum VideoProfile: String, Codable, CaseIterable {
     case automatic = "Automatic", saver = "Data Saver", economy = "Low Data", balanced = "Balanced"
     case high = "High Quality", ultra = "Ultra", custom = "Custom"
@@ -42,7 +64,10 @@ extension ViewerOptions {
 // A cap complements the host's congestion controller. Avoid rapid oscillation
 // on an isolated burst, an idle desktop or an interval without measurements.
 struct StreamGovernor {
-    private var pressure = 0, clear = 0, level = 0
+    private var pressure = 0, level = 0
+    // Require 20 healthy samples in the last 24. Isolated latency spikes
+    // can delay a step up, but sustained pressure always resets progress.
+    private var clear: UInt32 = 0
     private var baseline: Double?
     private var decoderSteps = 0
     private var decoderClear = 0
@@ -86,13 +111,15 @@ struct StreamGovernor {
                 decoderClear = 0
             }
             pressure = congestion || rendering ? pressure + 1 : 0
-            clear = healthy && !rendering ? clear + 1 : 0
+            let good = healthy && !rendering
+            clear = ((clear << 1) | (good ? 1 : 0)) & 0xFF_FFFF
             if pressure >= 5 {
                 level = min(3, level + 1)
                 reason = congestion ? "Network congestion" : "Presentation load"
                 pressure = 0
+                clear = 0
             }
-            if clear >= 20 {
+            if good && clear.nonzeroBitCount >= 20 {
                 level = max(0, level - 1)
                 clear = 0
             }

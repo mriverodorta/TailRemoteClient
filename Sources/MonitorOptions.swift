@@ -28,16 +28,38 @@ struct MonitorOptions: Codable, Equatable {
     }
 
     static func key(_ host: String) -> String { ViewerOptions.key(host) + ".monitors" }
+    private static func record(_ value: Any) -> Self? {
+        guard let object = value as? [String: Any],
+              let bytes = try? JSONSerialization.data(withJSONObject: object),
+              let setting = try? JSONDecoder().decode(Self.self, from: bytes),
+              StreamTarget.rates.contains(setting.fps), (1...50).contains(setting.cap) else { return nil }
+        return setting
+    }
+
     static func load(_ host: String, store: UserDefaults = .standard) -> [String: Self] {
         guard let data = store.data(forKey: key(host)),
-              let values = try? JSONDecoder().decode([String: Self].self, from: data) else { return [:] }
-        return values.filter { StreamTarget.rates.contains($0.value.fps) && (1...50).contains($0.value.cap) }
+              let rows = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        return rows.compactMapValues(record)
     }
+
+    // Edit only the selected display. Leave future records and unrecognized keys intact.
     static func save(_ setting: Self?, for host: String, display: String, store: UserDefaults = .standard) {
-        var values = load(host, store: store)
-        values[display] = setting
-        if values.isEmpty { store.removeObject(forKey: key(host)) }
-        else if let data = try? JSONEncoder().encode(values) { store.set(data, forKey: key(host)) }
+        let name = key(host)
+        let original = store.object(forKey: name)
+        let raw = (original as? Data).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        var rows = raw ?? [:]
+        let unreadable = original != nil && (raw == nil || rows[display].map { record($0) == nil } == true)
+        if let setting {
+            guard let data = try? JSONEncoder().encode(setting),
+                  let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+            rows[display] = (rows[display] as? [String: Any] ?? [:]).merging(fields) { _, new in new }
+        } else {
+            guard rows.removeValue(forKey: display) != nil else { return }
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: rows) else { return }
+        if unreadable { store.set(original, forKey: name + ".recovery") }
+        if rows.isEmpty { store.removeObject(forKey: name) }
+        else { store.set(data, forKey: name) }
     }
 
     // The cap follows the aspect ratio of the host. A 1:1 view needs native pixels.

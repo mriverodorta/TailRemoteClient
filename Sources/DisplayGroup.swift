@@ -134,10 +134,10 @@ struct DisplayCanvas {
         return owner?.surface?.window?.screen
     }
 
-    func limit(for id: String, initial: Int?) -> Int? {
-        if reduced.contains(id) { return min(1600, initial ?? streamLimit ?? 1600) }
+    func limit(for id: String) -> Int? {
+        if reduced.contains(id) { return min(1600, streamLimit ?? 1600) }
         if owner?.options.screens.adaptive == true && owner?.options.screens.detailDisplay == id { return nil }
-        return initial ?? streamLimit
+        return streamLimit
     }
 
     func evaluateQuality() {
@@ -163,17 +163,17 @@ struct DisplayCanvas {
         lastChange = .now
         quality[pane.id] = nil
         if low { reduced.remove(pane.id) } else { reduced.insert(pane.id) }
-        let limit = limit(for: pane.id, initial: nil)
+        let limit = limit(for: pane.id)
         let stream = pane.session.streamID
         adjusting = Task { [weak self, weak pane] in
             guard let self, let pane else { return }
             defer { adjusting = nil }
             let applied = await pane.session.applyCaptureLimit(limit)
-            guard !applied, open, !Task.isCancelled, panes.contains(where: { $0 === pane }),
+            guard applied != .applied, open, !Task.isCancelled, panes.contains(where: { $0 === pane }),
                   pane.session.streamID == stream, !recovering.contains(pane.id) else { return }
             // A legacy reconnect can lose a held button or audio lease. Check
             // again because input may have started while awaiting the reply.
-            guard !owner.readout.preparing, !owner.playback.settings.grab, !owner.playback.checking,
+            guard applied == .unsupported, !owner.readout.preparing, !owner.playback.settings.grab, !owner.playback.checking,
                   owner.surface?.busy == false, !pane.desktop.busy, !pane.session.readout.inputBlocked else {
                 if low { reduced.insert(pane.id) } else { reduced.remove(pane.id) }
                 return
@@ -310,10 +310,16 @@ struct DisplayCanvas {
                 guard owner.readout.activeDisplay == anchor, matcher.manual == anchor, !matcher.deferred else {
                     throw ViewerError("Couldn’t prepare the original display.")
                 }
-                if let primaryLimit {
-                    let applied = await owner.applyCaptureLimit(primaryLimit)
+                if owner.readout.captureEdge != primaryLimit || owner.sizeUncertain {
+                    var applied = await owner.applyCaptureLimit(primaryLimit)
                     guard open, owner.group === self, primary == owner.streamID else { return }
-                    if !applied, let target = owner.target {
+                    if applied == .delayed {
+                        try await Task.sleep(for: .seconds(2))
+                        guard open, owner.group === self, primary == owner.streamID, owner.readout.activeDisplay == anchor else { return }
+                        applied = await owner.applyCaptureLimit(primaryLimit)
+                        guard open, owner.group === self, primary == owner.streamID else { return }
+                    }
+                    if applied == .unsupported, extensionTarget == nil, let target = owner.target {
                         owner.connect(target, tailscaleOnly: owner.secureOnly,
                                       start: Session.DisplayStart(display: anchor, layout: layout, limit: primaryLimit))
                         return

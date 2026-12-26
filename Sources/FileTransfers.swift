@@ -59,6 +59,33 @@ struct RemoteFile: Equatable {
     }
 }
 
+// Bind every confirmed selection to its original filesystem object.
+struct TransferIdentity: Equatable, Sendable {
+    let device: dev_t
+    let inode: ino_t
+    let size: off_t
+    let modified, changed: timespec
+    let directory: Bool
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.device == b.device && a.inode == b.inode && a.size == b.size && a.directory == b.directory &&
+        a.modified.tv_sec == b.modified.tv_sec && a.modified.tv_nsec == b.modified.tv_nsec &&
+        a.changed.tv_sec == b.changed.tv_sec && a.changed.tv_nsec == b.changed.tv_nsec
+    }
+    init(_ url: URL, descriptor: Int32? = nil) throws {
+        var s = stat()
+        let result = descriptor.map { fstat($0, &s) } ?? lstat(url.path, &s)
+        let kind = s.st_mode & S_IFMT
+        guard result == 0, kind == S_IFREG || kind == S_IFDIR else { throw SendItem.changed }
+        device = s.st_dev
+        inode = s.st_ino
+        size = s.st_size
+        directory = kind == S_IFDIR
+        modified = s.st_mtimespec
+        changed = s.st_ctimespec
+    }
+}
+
 struct SendItem: Sendable {
     let url: URL
     let relative: String
@@ -66,13 +93,40 @@ struct SendItem: Sendable {
     let size: Int64
     let identifier: String
 
+    let identity: TransferIdentity
+    static var changed: ViewerError { ViewerError("The selection changed or contains a link. Select the files again to confirm.") }
+
     func validate() throws {
-        let current = URL(fileURLWithPath: url.path)
-        let values = try current.resourceValues(forKeys: [.isSymbolicLinkKey, .fileSizeKey, .isRegularFileKey, .isDirectoryKey])
         guard url.standardizedFileURL.path == url.resolvingSymlinksInPath().path,
-              values.isSymbolicLink == false,
-              directory ? values.isDirectory == true : values.isRegularFile == true && values.fileSize == Int(size)
-        else { throw ViewerError("A file changed or contains a link. Choose regular files and folders.") }
+              try TransferIdentity(url) == identity, directory == identity.directory,
+              directory || identity.size == size else { throw Self.changed }
+    }
+
+    // URLSession reopens files by path. Hand it a private snapshot instead of
+    // reopening a selection that may have changed after the confirmation.
+    func snapshot(in folder: URL) throws -> URL {
+        try validate()
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { throw Self.changed }
+        let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? input.close() }
+        guard try TransferIdentity(url, descriptor: fd) == identity else { throw Self.changed }
+        let output = folder.appendingPathComponent("payload")
+        let dest = open(output.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard dest >= 0 else { throw ViewerError("Could not prepare a private transfer copy.") }
+        let writer = FileHandle(fileDescriptor: dest, closeOnDealloc: true)
+        defer { try? writer.close() }
+        var left = size
+        while left > 0 {
+            try Task.checkCancellation()
+            guard let bytes = try input.read(upToCount: Int(min(left, 1_048_576))), !bytes.isEmpty else { throw Self.changed }
+            try writer.write(contentsOf: bytes)
+            left -= Int64(bytes.count)
+        }
+        try writer.close()
+        guard try TransferIdentity(url, descriptor: fd) == identity else { throw Self.changed }
+        try validate()
+        return output
     }
 
     static func collect(_ urls: [URL]) throws -> [Self] {
@@ -87,7 +141,8 @@ struct SendItem: Sendable {
             let directory = v.isDirectory == true
             let size = directory ? 0 : Int64(v.fileSize ?? -1)
             guard size >= 0, size <= remaining, v.isPackage != true else { throw ViewerError("Compress packages before sending.") }
-            let item = Self(url: url, relative: path, directory: directory, size: size, identifier: id)
+            let item = Self(url: url, relative: path, directory: directory, size: size, identifier: id,
+                                identity: try TransferIdentity(url))
             try item.validate()
             remaining -= size
             items.append(item)
@@ -156,6 +211,53 @@ final class TransferProgress: NSObject, URLSessionDownloadDelegate {
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         if totalBytesWritten > limit || totalBytesExpectedToWrite > limit { downloadTask.cancel() }
         else { update(totalBytesWritten) }
+    }
+}
+
+enum TransferSpace {
+    static func fits(total: Int64, largest: Int64, destination: Int64?, temporary: Int64?, shared: Bool) -> Bool {
+        if let destination {
+            guard destination >= total, !shared || destination - total >= largest else { return false }
+        }
+        return temporary.map { $0 >= largest } ?? true
+    }
+
+    static func check(folder: URL, total: Int64, largest: Int64) throws {
+        let temporary = FileManager.default.temporaryDirectory
+        func free(_ url: URL) -> Int64? {
+            try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+                .volumeAvailableCapacityForImportantUsage
+        }
+        let shared = try TransferIdentity(folder.resolvingSymlinksInPath()).device ==
+            TransferIdentity(temporary.resolvingSymlinksInPath()).device
+        guard fits(total: total, largest: largest, destination: free(folder), temporary: free(temporary), shared: shared) else {
+            throw ViewerError("Check free space on the destination and this Mac’s temporary volume.")
+        }
+    }
+}
+
+// Check the local session on every item and the remote session at bounded intervals,
+// including after a slow snapshot or a confirmation sheet.
+@MainActor final class TransferCheckpoint {
+    private let expected: String?
+    private var checked: ContinuousClock.Instant?
+    private let current: () -> String?
+    private let verify: () async throws -> Void
+
+    init(current: @escaping () -> String?, verify: @escaping () async throws -> Void) {
+        self.current = current
+        self.verify = verify
+        expected = current()
+    }
+
+    func check(at now: ContinuousClock.Instant = .now, force: Bool = false) async throws {
+        try Task.checkCancellation()
+        guard let expected, current() == expected else { throw CancellationError() }
+        if !force, let checked, now - checked < .seconds(4) { return }
+        try await verify()
+        try Task.checkCancellation()
+        guard current() == expected else { throw CancellationError() }
+        checked = now
     }
 }
 
@@ -337,7 +439,8 @@ final class TransferProgress: NSObject, URLSessionDownloadDelegate {
                                name: NSApplication.didResignActiveNotification, object: NSApp)
             defer { center.removeObserver(self, name: NSApplication.didResignActiveNotification, object: NSApp) }
             let expected = sessionID()
-            try await verify()
+            let checkpoint = TransferCheckpoint(current: sessionID, verify: verify)
+            try await checkpoint.check()
             try startProgress(in: window, total: total)
             var paths = [String]()
             var offset: Int64 = 0
@@ -348,7 +451,9 @@ final class TransferProgress: NSObject, URLSessionDownloadDelegate {
                 while true {
                     currentLine?.stringValue = "\(completed + 1) of \(items.count) · \(item.relative)"
                     do {
-                        path = try await api.upload(item, to: actual, progress: meter(item.size, offset: offset))
+                        path = try await api.upload(item, to: actual, progress: meter(item.size, offset: offset)) {
+                            try await checkpoint.check()
+                        }
                         break
                     } catch is Signaling.RejectedUpload {
                         try await retryItem(item.relative, in: window, total: total, offset: offset)
@@ -415,18 +520,16 @@ final class TransferProgress: NSObject, URLSessionDownloadDelegate {
             guard Set(files.map { $0.name.lowercased() }).count == files.count,
                   files.allSatisfy({ !FileManager.default.fileExists(atPath: folder.appendingPathComponent($0.name).path) })
             else { throw ViewerError("A file has the same name. Choose another folder or copy one at a time.") }
-            try await verify()
-            if let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-                .volumeAvailableCapacityForImportantUsage,
-               free < total || free - total < (files.map(\.size).max() ?? 0) {
-                throw ViewerError("Insufficient free space for the download and temporary copy.")
-            }
+            let checkpoint = TransferCheckpoint(current: sessionID, verify: verify)
+            try await checkpoint.check()
+            try TransferSpace.check(folder: folder, total: total, largest: files.map(\.size).max() ?? 0)
             try startProgress(in: window, total: total)
             var offset: Int64 = 0
             for file in files {
                 var done = false
                 while !done {
                     currentLine?.stringValue = "\(completed + 1) of \(files.count) · \(file.name)"
+                    try await checkpoint.check()
                     do {
                         try await api.download(file, into: folder, progress: meter(file.size, offset: offset))
                         done = true

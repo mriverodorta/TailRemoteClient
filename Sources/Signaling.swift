@@ -338,8 +338,22 @@ extension Signaling {
     }
 
     struct RejectedUpload: Error {}
-    func upload(_ item: SendItem, to place: TransferDestination, progress: TransferProgress) async throws -> String {
+    func upload(_ item: SendItem, to place: TransferDestination, progress: TransferProgress,
+                beforeSending: @MainActor @Sendable () async throws -> Void = {}) async throws -> String {
         struct Result: Decodable { let path: String; let size: Int64 }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var snapshot: URL?
+        if !item.directory {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+        }
+        defer { if !item.directory { try? FileManager.default.removeItem(at: folder) } }
+        if !item.directory {
+            let copying = Task.detached(priority: .utility) { try item.snapshot(in: folder) }
+            snapshot = try await withTaskCancellationHandler { try await copying.value } onCancel: { copying.cancel() }
+        }
+        try Task.checkCancellation()
+        try await beforeSending()
         var req = try await transferRequest("upload")
         try item.validate()
         req.httpMethod = "POST"
@@ -353,8 +367,12 @@ extension Signaling {
         header(item.url.lastPathComponent, "X-Filename")
         header(item.relative, "X-Relative-Path")
         if let path = place.path { header(path, "X-Destination-Path") }
-        let result = item.directory ? try await http.upload(for: req, from: Data(), delegate: progress)
-                                    : try await http.upload(for: req, fromFile: item.url, delegate: progress)
+        let result: (Data, URLResponse)
+        if let snapshot {
+            result = try await http.upload(for: req, fromFile: snapshot, delegate: progress)
+        } else {
+            result = try await http.upload(for: req, from: Data(), delegate: progress)
+        }
         if let status = (result.1 as? HTTPURLResponse)?.statusCode, [400,403,413,422,429].contains(status) {
             throw RejectedUpload()
         }

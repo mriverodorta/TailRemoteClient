@@ -80,7 +80,17 @@ enum VirtualDisplayAction {
     var refreshHost: (() async -> Void)?
     var diagnosticsVisible = false
 
-    @Published var benchmarkStart: TimeInterval?
+    private struct BenchmarkContext: Equatable {
+        let display: String?
+        let raster: CGSize
+        let profile: VideoProfile
+        let route: String
+    }
+    private var benchmarkContext: BenchmarkContext?
+    private var mixedBenchmark = false
+    @Published var benchmarkStart: TimeInterval? {
+        didSet { benchmarkContext = nil; mixedBenchmark = false }
+    }
     @Published var benchmarkResult: String?
     @Published var captureEdge: Int?
     // Only anonymized measurements survive a reconnect. Nothing goes to disk.
@@ -93,14 +103,24 @@ enum VirtualDisplayAction {
         if showHUD { desktop?.updateHUD() }
         if history.count >= 60 { history.removeFirst() }
         history.append(next)
-        if let start = benchmarkStart, now - start >= 30 {
-            let route = SessionToolbar.Route(rawValue: next.mediaRoute ?? "")?.description ?? "Unknown"
-            let result = "\(route) · \(profile.rawValue) · \(Int(raster.width)) × \(Int(raster.height))\n" +
-                SessionReport.summary(history.filter { $0.sampledAt >= start })
+        guard let start = benchmarkStart else { return }
+        let route = SessionToolbar.Route(rawValue: next.mediaRoute ?? "")?.description ?? "Unknown"
+        let current = BenchmarkContext(display: activeDisplay, raster: raster, profile: profile, route: route)
+        if let benchmarkContext, benchmarkContext != current { mixedBenchmark = true }
+        benchmarkContext = current
+        guard now - start >= 30 else { return }
+        let samples = history.filter { $0.sampledAt >= start }
+        let summary = SessionReport.summary(samples, start: start)
+        if !SessionReport.Coverage(samples, start: start).sufficient {
+            benchmarkResult = "Incomplete benchmark · Retry with continuous video.\n" + summary
+        } else if mixedBenchmark {
+            benchmarkResult = "Mixed benchmark · Route, display, resolution or profile changed. Repeat for comparison.\n" + summary
+        } else {
+            let result = "\(route) · \(profile.rawValue) · \(Int(raster.width)) × \(Int(raster.height))\n" + summary
             benchmarkResult = "Benchmark\n" + result + (Self.priorBenchmark.map { "\nPrior benchmark\n" + $0 } ?? "")
             Self.priorBenchmark = result
-            benchmarkStart = nil
         }
+        benchmarkStart = nil
     }
 
     func reset() {

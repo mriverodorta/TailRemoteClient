@@ -58,7 +58,7 @@ enum ComputerLibrary {
         // Preserve the high-water mark even when deleting the last legacy record.
         store.set(max(original.id, store.integer(forKey: highWater)), forKey: highWater)
         if clear, lastAlias(original, in: list), let id = original.pairingDestination {
-            for key in [ViewerOptions.key(id), WakeTarget.key(id), AudioPreference.key(id), MonitorOptions.key(id)] {
+            for key in [ViewerOptions.key(id), WakeTarget.key(id), AudioPreference.key(id), MonitorOptions.key(id), MonitorOptions.key(id) + ".recovery"] {
                 store.removeObject(forKey: key)
             }
         }

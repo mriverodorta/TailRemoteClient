@@ -37,6 +37,9 @@ struct ViewerShortcut: Equatable, Codable {
             return "Include a modifier or use a function key."
         }
         if matches(53, flags: [.command, .option]) { return "macOS reserves this shortcut for Force Quit." }
+        if matches(29, flags: [.control, .option, .command]) {
+            return "Reset to Fit uses this shortcut. Choose another in Settings → Input."
+        }
         if matches(ShortcutChoice.capture.code, flags: [.control, .option, .shift]) ||
            matches(ShortcutChoice.full.code, flags: [.control, .command]) ||
            (bits == 10 && [29,18,19,20,21,23,22,26,28,25].contains(code)) {

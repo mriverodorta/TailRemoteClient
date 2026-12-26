@@ -23,19 +23,48 @@ enum SessionReport {
         return String(current - previous)
     }
 
-    static func summary(_ history: [VideoPerformance]) -> String {
+    struct Coverage {
+        var measured = 0.0, idle = 0.0, stalled = 0.0, frames = 0.0
+        let elapsed: Double
+        var missing: Double { max(0, elapsed - measured) }
+        var sufficient: Bool { measured >= 24 && measured >= elapsed * 0.8 }
+        init(_ samples: [VideoPerformance], start: Double) {
+            var prior = start
+            for sample in samples where sample.sampledAt > prior {
+                let duration = sample.sampledAt - prior
+                prior = sample.sampledAt
+                // Don't extrapolate a single snapshot across a sleeping Mac.
+                guard duration <= 2.5, let fps = sample.fps, fps.isFinite, fps >= 0 else { continue }
+                measured += duration
+                frames += fps * duration
+                if sample.idle { idle += duration }
+                else if sample.stalled || (fps == 0 && sample.traffic) { stalled += duration }
+            }
+            elapsed = prior - start
+        }
+        var description: String {
+            let rate = measured > 0 ? String(format: "%.2f", frames / measured) : "—"
+            return String(format: "Measured %.1f s · idle %.1f s · stalled %.1f s · missing %.1f s", measured, idle, stalled, missing)
+                + "\nTime-weighted decoded FPS including pauses \(rate)"
+        }
+    }
+
+    static func summary(_ history: [VideoPerformance], start: Double? = nil) -> String {
         let active = history.filter { !$0.idle && !$0.resumed && ($0.fps ?? 0) > 0 }
         func average(_ values: [Double?]) -> String {
             let numbers = values.compactMap { $0 }.filter(\.isFinite)
             guard !numbers.isEmpty else { return "—" }
             return String(format: "%.2f", numbers.reduce(0, +) / Double(numbers.count))
         }
+        let coverage = Coverage(history, start: start ?? history.first?.sampledAt ?? 0)
+        let observed = history.filter { !$0.idle && !$0.resumed }
         return """
+        \(coverage.description)
         Active samples \(active.count) / \(history.count)
-        Mean decoded / displayed FPS \(average(active.map(\.fps))) / \(average(active.map(\.displayedFPS)))
-        Mean RTT \(average(active.map(\.rttMS))) ms · loss \(average(active.map(\.loss)))%
+        Active decoded / displayed FPS \(average(active.map(\.fps))) / \(average(active.map(\.displayedFPS)))
+        Mean RTT \(average(observed.map(\.rttMS))) ms · loss \(average(observed.map(\.loss)))%
         Mean decode \(average(active.map(\.decodeMS))) ms · traffic \(average(active.map(\.mbps))) Mbps
-        Largest delivery gap \(average([active.compactMap(\.maxGap).max()])) ms
+        Largest delivery gap \(average([observed.compactMap(\.maxGap).max()])) ms
         """
     }
 }
