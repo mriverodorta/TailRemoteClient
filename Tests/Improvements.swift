@@ -27,8 +27,13 @@ private actor ProbeCount {
     guard !options.clipboardFromRemote, !options.clipboardToRemote, options.policy == .tail else {
         throw ViewerError("Unknown playback value changed privacy")
     }
+    guard options.allowHDR else { throw ViewerError("Older preferences disabled HDR") }
+    options.allowHDR = false
     options.matchDisplay = false
     options.save(address, store: store)
+    guard !ViewerOptions.read(address, store: store).allowHDR, ViewerOptions.read(store: store).allowHDR else {
+        throw ViewerError("Per-computer HDR setting leaked into defaults")
+    }
     let record = try JSONSerialization.jsonObject(with: store.data(forKey: key)!) as! [String: Any]
     guard record["future"] as? [Int] == [1,2], record["mode"] as? String == "Unknown" else {
         throw ViewerError("Future preferences lost on edit")

@@ -158,6 +158,12 @@ final class Signaling: DisplayAPI {
         }
     }
 
+    func updateCaptureLimit(_ limit: Int?, session: String) async throws -> Bool {
+        let body = try JSONEncoder().encode(CaptureLimit(limit))
+        let data = try await request("api/sessions/" + session + "/stream", method: "POST", body: body, timeout: 4)
+        return CaptureLimit.acknowledged(data)
+    }
+
     func selectDisplay(_ id: String, session: String) async throws {
         let body = try JSONEncoder().encode(["displayId": id])
         _ = try await request("api/sessions/" + session + "/display", method: "POST", body: body)

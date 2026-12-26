@@ -175,7 +175,9 @@ struct ViewerShortcut: Equatable, Codable {
         guard !switching, available, !recording else { return }
         if NSApp.isHidden {
             NSApp.unhide(nil)
-            NSApp.activate()
+            // The user explicitly requested the viewers. Cooperative activation
+            // can leave the previous local app in front after unhiding.
+            NSApp.activate(ignoringOtherApps: true)
             return
         }
         // Preserve AppKit's window ordering, child relationships, minimized

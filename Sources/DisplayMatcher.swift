@@ -262,8 +262,11 @@ struct DisplayBarrier {
         let existing = host.displays.filter { $0.kind == .virtual }
         if !existing.isEmpty {
             guard !standalone else { throw ViewerError("A virtual display already exists. Select it in Displays.") }
+            // A host-restored temporary mode can be viewed even when only
+            // the host may change or remove it. Never adopt its ownership.
             guard existing.count == 1, let row = existing.first, row.id == "virtual",
-                  canManage(row) else {
+                  row.isVirtual == true, row.primary != true,
+                  change == nil || canManage(row) else {
                 throw ViewerError("The remote virtual display is busy or unavailable.")
             }
             if ownsExtension, change?.applied.sameMode(as: row) != true {

@@ -448,6 +448,12 @@ import SwiftUI
     guard let existing = host.virtual, other.matches(existing), host.calls.isEmpty else {
         throw ViewerError("Pre-existing virtual display was changed")
     }
+    _ = try await host.configureVirtual(native, create: false)
+    host.calls = []
+    let restored = try await matcher.extend(other, anchor: "panel", followWindow: true)
+    await matcher.endExtension()
+    guard let row = restored.last, row.canRestore == true, native.matches(row), !matcher.canManage(row),
+          !matcher.ownsExtension, host.calls.isEmpty else { throw ViewerError("Host-restored mode was overwritten") }
     host.virtual = nil
     func expectRefusal() async throws {
         do { _ = try await matcher.extend(native, anchor: "panel") }

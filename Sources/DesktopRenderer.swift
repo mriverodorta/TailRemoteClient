@@ -20,10 +20,9 @@ final class DesktopRenderer: NSObject, RTCVideoRenderer {
     // A single video track delivers frames serially, outside the main thread.
     func renderFrame(_ frame: RTCVideoFrame?) {
         guard let frame, let fallback else { return }
-        guard frame.rotation == ._0, let buffer = frame.buffer as? RTCCVPixelBuffer,
-              !buffer.requiresCropping(),
-              frame.width == CVPixelBufferGetWidth(buffer.pixelBuffer),
-              frame.height == CVPixelBufferGetHeight(buffer.pixelBuffer),
+        guard frame.rotation == ._0, let image = StreamColor.surface(frame.buffer),
+              frame.width == CVPixelBufferGetWidth(image),
+              frame.height == CVPixelBufferGetHeight(image),
               output.status != .failed else {
             self.fallback = nil
             fallback(frame)
@@ -31,7 +30,6 @@ final class DesktopRenderer: NSObject, RTCVideoRenderer {
         }
         // Don't queue stale frames if the display can't keep up.
         guard output.isReadyForMoreMediaData else { meter.skip(); return }
-        let image = buffer.pixelBuffer
         do {
             let description: CMVideoFormatDescription
             if let format, format.matchesImageBuffer(image) {

@@ -139,7 +139,13 @@ final class HEVCDecoder: NSObject, RTCVideoDecoder {
             if status == noErr, let image { decoded.set(image) }
         }
         guard result == noErr, let image = decoded.take() else { reset(); return -1 }
-        let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: image), rotation: rotation,
+        let pixels: RTCVideoFrameBuffer
+        if HDRSurface.isTenBit(image) {
+            pixels = HDRSurface(image)
+        } else {
+            pixels = RTCCVPixelBuffer(pixelBuffer: image)
+        }
+        let frame = RTCVideoFrame(buffer: pixels, rotation: rotation,
                                   timeStampNs: Int64(timestamp) * 1_000_000_000 / 90_000)
         frame.timeStamp = Int32(bitPattern: timestamp)
         callback(frame)

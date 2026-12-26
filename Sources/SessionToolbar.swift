@@ -21,13 +21,15 @@ struct SessionToolbar: View {
     private var media: Route? { readout.value.mediaRoute.flatMap(Route.init(rawValue:)) }
     private var routeHelp: String {
         let path = media?.description ?? "Checking route"
-        return "\(name) · Setup via \(route.description) · Media: \(path)"
+        let server = readout.serverVersion.map { " · Server " + $0 } ?? ""
+        let color = readout.color.map { " · " + $0.rawValue } ?? ""
+        return "\(name) · Setup via \(route.description) · Media: \(path)" + server + color
     }
     @ObservedObject var playback: Playback
     @Environment(\.controlSize) private var controlSize
     private var narrow: Bool { controlSize == .mini }
     private var compact: Bool { narrow || controlSize == .small }
-    private var spacing: CGFloat { narrow ? 2 : compact ? 6 : 8 }
+    private var spacing: CGFloat { narrow ? 1 : compact ? 6 : 8 }
     let shortcuts, toggle, disconnect: () -> Void
 
     private var resolution: String { "\(Int(dimensions.width)) × \(Int(dimensions.height))" }
@@ -72,13 +74,20 @@ struct SessionToolbar: View {
                 if !narrow {
                     Circle().fill(readout.inputBlocked ? Color.orange : Color.green).frame(width: 7, height: 7).accessibilityHidden(true)
                     Text(verbatim: name).font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1).truncationMode(.middle).frame(maxWidth: compact ? 56 : 100, alignment: .leading)
+                        .lineLimit(1).truncationMode(.middle).frame(maxWidth: compact ? 40 : 82, alignment: .leading)
                 }
-                Text(verbatim: media?.rawValue ?? "…")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .padding(.horizontal, narrow ? 3 : 6).padding(.vertical, 2)
-                    .background((media == .lan ? Color.green : media == nil ? .gray : .blue).opacity(0.18), in: Capsule())
-                    .fixedSize()
+                VStack(spacing: 0) {
+                    Text(verbatim: media?.rawValue ?? "…")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                    if readout.color == .hdr10 {
+                        Text(verbatim: compact ? "HDR" : "HDR10").font(.system(size: 8, weight: .bold, design: .rounded))
+                    }
+                }
+                .frame(width: compact ? 22 : 28)
+                .padding(.horizontal, narrow ? 3 : 6).padding(.vertical, 2)
+                .background((media == .lan ? Color.green : media == nil ? .gray : .blue).opacity(0.18),
+                            in: RoundedRectangle(cornerRadius: 8))
+                .fixedSize()
             }
             .help(routeHelp)
             .accessibilityElement(children: .ignore)
@@ -93,10 +102,10 @@ struct SessionToolbar: View {
                 separator
                 metric(readout.value.fpsLabel, help: "Video frames decoded per second on this Mac")
                 separator
-                metric(readout.value.latencyLabel + " RTT", width: narrow ? 58 : 72,
+                metric(readout.value.latencyLabel + " RTT", width: narrow ? 56 : 72,
                        help: "Network round-trip time to \(name) over the active WebRTC connection")
                 separator
-                metric(readout.toolbarBandwidth, width: narrow ? 59 : 76,
+                metric(readout.toolbarBandwidth, width: narrow ? 57 : 76,
                        help: readout.layout == .combined ? "Total bandwidth across all displays" : "This stream, download and upload combined")
             }
             .contentShape(Rectangle())

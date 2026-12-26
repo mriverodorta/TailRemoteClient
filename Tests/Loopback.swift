@@ -379,11 +379,13 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
                                    route: kind == .physical ? .lan : .tailscale,
                                    readout: readout, playback: Playback(), shortcuts: {}, toggle: {}, disconnect: {}))
         }
+        readout.color = .hdr10
+        readout.value.mediaRoute = "LAN"
         for (size, limit) in [(ControlSize.mini, 640), (.small, 740), (.regular, 890)] {
             let wide = toolbar(.physical, String(repeating: "Wide", count: 20), .active)
             let host = NSHostingView(rootView: wide.controlSize(size))
             guard host.fittingSize.width + 33 <= CGFloat(limit) else {
-                throw ViewerError("Full-screen performance readings overflowed at \(limit) points")
+                throw ViewerError("Full-screen performance readings overflowed at \(limit) points: \(host.fittingSize.width)")
             }
         }
         let bar = NSHostingView(rootView: toolbar(.physical, "Studio", .off))
@@ -437,6 +439,7 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
                 throw ViewerError("Floating toolbar lost a side button")
             }
         }
+        readout.color = .sdr
         readout.value = VideoPerformance(decodeMS: 12.4, fps: 120, rttMS: 123, mbps: 123.4)
         try await Task.sleep(for: .milliseconds(50))
         surface.centerToolbar()
@@ -855,6 +858,96 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         print("Preferences, favorites, recent order, window isolation, wake packet and shortcuts passed")
     }
 
+    @MainActor static func checkServerCompatibility() async throws {
+        let decoder = JSONDecoder()
+        func host(_ fields: String, version: String) throws -> Host {
+            let json = """
+            {"platform":"macos","codecs":["H265","H264"],"update":{"current":"\(version)"},
+             "displays":[{"id":"panel","primary":true\(fields)}]}
+            """
+            return try decoder.decode(Host.self, from: Data(json.utf8))
+        }
+        let legacy = try host("", version: "2.4.0")
+        let current = try host(#","hdr":true"#, version: "2.5.0")
+        let unlisted = try host("", version: "9.0.0")
+        let backport = try host(#","hdr":true"#, version: "2.4.0")
+        let sdr = try host(#","hdr":false"#, version: "2.5.0")
+        func policy(_ host: Host, _ screen: CGFloat = 2, _ options: ViewerOptions = .init()) -> StreamPolicy {
+            StreamPolicy(display: host.displays.first, hevc: true, options: options, headroom: screen)
+        }
+        let unknown = try decoder.decode(Host.self, from: Data(#"{"update":false,"displays":[]}"#.utf8))
+        guard unknown.update?.current == nil else { throw ViewerError("Malformed host metadata changed capabilities") }
+        let old = policy(legacy)
+        let auto = policy(current)
+        guard current.update?.current == "2.5.0", auto.hdr, auto.automatic,
+              !old.hdr, !old.automatic, policy(backport).hdr, !policy(unlisted).hdr,
+              !policy(sdr).hdr, !policy(current, 1).hdr, !policy(current, 2, .init(codec: .h264)).hevc,
+              !policy(current, 2, .init(allowHDR: false)).hdr else {
+            throw ViewerError("HDR capability or legacy fallback failed")
+        }
+        func payload(_ policy: StreamPolicy) throws -> [String: Any] {
+            let data = try JSONEncoder().encode(policy.offer("sdp", display: "panel", client: "test", limit: 2304))
+            return try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+        }
+        let original = try payload(old), native = try payload(auto)
+        guard original["hdr"] == nil, original["preferredCodec"] == nil, original["codec"] as? String == "H265",
+              native["hdr"] as? Bool == true, native["preferredCodec"] as? String == "H265",
+              native["codec"] as? String == "auto", native["maxWidth"] as? Int == 2304 else {
+            throw ViewerError("Unexpected legacy or HDR wire offer")
+        }
+        if HEVCDecoder.available {
+            for hdr in [false, true] {
+                let client = try Receiver(hevc: true, hdr: hdr)
+                defer { client.close() }
+                let sdp = try await client.offer()
+                guard sdp.contains("profile-id=1;"), sdp.contains("profile-id=2;") == hdr else {
+                    throw ViewerError("Wrong HEVC profile in WebRTC offer")
+                }
+            }
+        }
+        var image: CVPixelBuffer?
+        let attrs = [kCVPixelBufferIOSurfacePropertiesKey: [:] as NSDictionary] as CFDictionary
+        guard CVPixelBufferCreate(nil, 64, 64, kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, attrs, &image) == kCVReturnSuccess,
+              let image else { throw ViewerError("Could not allocate Main10 test image") }
+        let buffer = HDRSurface(image)
+        guard StreamColor.detect(buffer) == .sdr else { throw ViewerError("Bit depth alone reported HDR") }
+        CVBufferSetAttachment(image, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_2020, .shouldPropagate)
+        CVBufferSetAttachment(image, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ, .shouldPropagate)
+        guard StreamColor.detect(buffer) == .hdr10, StreamColor.surface(buffer) === image,
+              buffer.toI420().width == 64 else { throw ViewerError("HDR surface or SDR conversion failed") }
+        let sync = "m=video 9 UDP/TLS/RTP/SAVPF 35\r\na=msid:desktop screen\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=msid:desktop system-audio\r\n"
+        guard Receiver.sharedMediaStream(sync),
+              !Receiver.sharedMediaStream(sync.replacingOccurrences(of: "desktop system", with: "other system")),
+              !Receiver.sharedMediaStream(sync.replacingOccurrences(of: "audio 9", with: "audio 0")),
+              !Receiver.sharedMediaStream(sync.replacingOccurrences(of: "desktop", with: "-")) else {
+            throw ViewerError("WebRTC shared audio and video identification failed")
+        }
+        let meter = RenderMeter()
+        meter.configure(mode: .smooth, jitter: 0.03)
+        for frame in 0..<180 {
+            if frame == 30 { meter.setSynchronizedAudio(true) }
+            if frame == 120 { meter.setSynchronizedAudio(false) }
+            let t = Double(frame) / 60
+            let delay = meter.schedule(source: t, now: t) - t
+            if frame == 119 && delay > 0.001 || frame == 179 && delay < 0.03 {
+                throw ViewerError("Video queue did not yield to WebRTC and resume")
+            }
+        }
+        for (data, expected) in [(#"{"maxSizeApplied":true}"#, true), ("{}", false),
+                                 (#"{"maxSizeApplied":false}"#, false), ("invalid", false)] {
+            guard CaptureLimit.acknowledged(Data(data.utf8)) == expected else {
+                throw ViewerError("Live stream update acknowledgement mismatch")
+            }
+        }
+        for limit in [nil, 1600] as [Int?] {
+            let data = try JSONEncoder().encode(CaptureLimit(limit))
+            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  object["maxWidth"] as? Int == (limit ?? 0), object["maxHeight"] as? Int == (limit ?? 0),
+                  object["updateMaxSize"] as? Bool == true else { throw ViewerError("Wrong stream limit request") }
+        }
+        print("Server capability negotiation, legacy offers, HDR10 surfaces, native sync and live resizing passed")
+    }
+
     @MainActor static func checkVideoOptions() throws {
         // Synthetic candidate addresses and malformed bitstreams only.
         let overlay = "a=candidate:1 1 UDP 1 fd7a:115c:a1e0::1 1234 typ host"
@@ -903,6 +996,7 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         try checkLibrary()
         try await checkReview()
         try checkVideoOptions()
+        try await checkServerCompatibility()
         let clock = ContinuousClock.now
         let initial = StreamStartup(start: clock, canRetry: true)
         let other = StreamStartup(start: clock, canRetry: false)
@@ -1337,7 +1431,13 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         window.makeKeyAndOrderFront(nil)
     }
     NSApp.activate()
-    try await Task.sleep(for: .milliseconds(250))
+    // Activation can outlast the first layout pass, particularly with Sidecar.
+    // Wait for the test window itself before delivering recorder events.
+    for _ in 0..<30 {
+        try await Task.sleep(for: .milliseconds(100))
+        if NSApp.isActive, windows.contains(where: { $0.isKeyWindow }), controller.available { break }
+        if NSApp.isActive && NSApp.keyWindow == nil { windows.last?.makeKeyAndOrderFront(nil) }
+    }
     guard controller.available, controller.message == nil else {
         throw ViewerError("Shortcut unavailable: " + (controller.message ?? "missing windows"))
     }
@@ -1379,8 +1479,14 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         if count > 0, !(stages[count - 1].desktop.window is DisplayWindow) {
             stages[count - 1].toggleDisplay()
         }
-        stages[focus].desktop.window?.makeKeyAndOrderFront(nil)
-        try await Task.sleep(for: .milliseconds(180))
+        // AppKit may still be moving the borderless child to its display.
+        // Establish focus before testing the shortcut, never during restore.
+        guard let requested = stages[focus].desktop.window else { throw ViewerError("Missing viewer") }
+        for _ in 0..<8 {
+            requested.makeKeyAndOrderFront(nil)
+            try await Task.sleep(for: .milliseconds(180))
+            if NSApp.keyWindow === requested { break }
+        }
         let panels = stages.compactMap { $0.desktop.window }
         let frames = (windows + panels).map(\.frame)
         guard panels.count == 2, panels.filter({ $0 is DisplayWindow }).count == count else {
@@ -1390,21 +1496,30 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
             throw ViewerError("Both test windows appeared on the same display")
         }
         let key = NSApp.keyWindow
-        guard key === panels[focus] else { throw ViewerError("Could not focus display \(focus + 1) before hiding") }
+        guard key === panels[focus] else { throw ViewerError("Could not focus display \(focus + 1) before hiding (\(count) full screens, active: \(NSApp.isActive))") }
         stages[0].desktop.sendKey(.init(code: 55, down: true, mods: 8))
         if count == 2 {
             guard controller.intercept(53, flags: [], hyper: true, repeated: false) else {
                 throw ViewerError("Captured Hyper Escape missed")
             }
         } else { controller.toggle() }
+        // Wait for AppKit to finish hiding both screens, including Sidecar.
         try await Task.sleep(for: .milliseconds(250))
-        guard NSApp.isHidden, controller.hidden, !panels.contains(where: \.isVisible),
-              !stages[0].desktop.busy, streams.allSatisfy(\.ready),
-              !NSApp.presentationOptions.contains(.hideDock) else {
-            throw ViewerError("Failed to hide \(count) full screens or release remote input")
+        for _ in 0..<12 {
+            if NSApp.isHidden, controller.hidden, !panels.contains(where: \.isVisible) { break }
+            try await Task.sleep(for: .milliseconds(100))
         }
+        guard NSApp.isHidden, controller.hidden, !panels.contains(where: \.isVisible) else {
+            throw ViewerError("Failed to hide \(count) full screens: hidden=\(NSApp.isHidden), controller=\(controller.hidden), visible=\(panels.map(\.isVisible))")
+        }
+        guard !stages[0].desktop.busy else { throw ViewerError("Remote input still held after hiding") }
+        guard streams.allSatisfy(\.ready) else { throw ViewerError("Stream dropped after hiding") }
+        guard !NSApp.presentationOptions.contains(.hideDock) else { throw ViewerError("Dock still hidden after hiding") }
         controller.toggle()
         try await Task.sleep(for: .milliseconds(300))
+        for _ in 0..<12 where NSApp.keyWindow !== key {
+            try await Task.sleep(for: .milliseconds(100))
+        }
         guard !NSApp.isHidden, !controller.hidden, streams.allSatisfy(\.ready), panels.allSatisfy(\.isVisible),
               stages.compactMap({ $0.desktop.window }) == panels else {
             throw ViewerError("Viewer visibility, streams or windows changed for \(count) full screens")

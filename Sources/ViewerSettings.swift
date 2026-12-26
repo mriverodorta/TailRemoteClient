@@ -30,6 +30,9 @@ private struct VideoOptions: View {
         }
         Text("Automatic prefers hardware HEVC on compatible hosts. H.264 remains available if setup fails.")
             .foregroundStyle(.secondary)
+        Toggle("Use HDR on compatible displays", isOn: $options.allowHDR)
+            .disabled(options.codec == .h264)
+            .help("Requests 10-bit HEVC when both displays support HDR. Reconnect to apply.")
         Picker("Playback", selection: $options.mode) {
             ForEach(PlaybackMode.allCases, id: \.self) { Text($0.rawValue) }
         }.pickerStyle(.segmented)

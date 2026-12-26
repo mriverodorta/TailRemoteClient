@@ -122,8 +122,17 @@ struct DisplayCanvas {
     private var retrying = [String: Task<Void, Never>]()
     private var recovering = Set<String>()
     private var reduced = Set<String>()
+    private var adjusting: Task<Void, Never>?
     private var quality = StreamQuality()
     private var lastChange = ContinuousClock.now
+
+    func destination(_ id: String) -> NSScreen? {
+        if layout == .windows {
+            if id == "virtual", let extensionTarget { return extensionTarget.screen }
+            return owner?.options.screens.seats?[id]?.screen
+        }
+        return owner?.surface?.window?.screen
+    }
 
     func limit(for id: String, initial: Int?) -> Int? {
         if reduced.contains(id) { return min(1600, initial ?? streamLimit ?? 1600) }
@@ -132,7 +141,7 @@ struct DisplayCanvas {
     }
 
     func evaluateQuality() {
-        guard presented, open, let owner, !owner.readout.preparing, owner.options.screens.adaptive == true,
+        guard adjusting == nil, presented, open, let owner, !owner.readout.preparing, owner.options.screens.adaptive == true,
               owner.options.screens.nativeStreams != true, recovering.isEmpty,
               let root = owner.surface, !root.busy, !owner.readout.inputBlocked,
               !owner.playback.settings.grab, !owner.playback.checking,
@@ -147,7 +156,23 @@ struct DisplayCanvas {
         lastChange = .now
         quality = StreamQuality()
         if low { reduced.remove(pane.id) } else { reduced.insert(pane.id) }
-        restart(pane, qualityChange: true)
+        let limit = limit(for: pane.id, initial: nil)
+        let stream = pane.session.streamID
+        adjusting = Task { [weak self, weak pane] in
+            guard let self, let pane else { return }
+            defer { adjusting = nil }
+            let applied = await pane.session.applyCaptureLimit(limit)
+            guard !applied, open, !Task.isCancelled, panes.contains(where: { $0 === pane }),
+                  pane.session.streamID == stream, !recovering.contains(pane.id) else { return }
+            // A legacy reconnect can lose a held button or audio lease. Check
+            // again because input may have started while awaiting the reply.
+            guard !owner.readout.preparing, !owner.playback.settings.grab, !owner.playback.checking,
+                  owner.surface?.busy == false, !pane.desktop.busy, !pane.session.readout.inputBlocked else {
+                if low { reduced.insert(pane.id) } else { reduced.remove(pane.id) }
+                return
+            }
+            restart(pane, qualityChange: true)
+        }
     }
 
     func recover(_ session: Session) {
@@ -269,7 +294,7 @@ struct DisplayCanvas {
         return (physical.first { $0.id == active } ?? physical.first { $0.primary == true } ?? physical.first)?.id
     }
 
-    func start(api: Signaling, primary: String, matcher: DisplayMatcher) {
+    func start(api: Signaling, primary: String, matcher: DisplayMatcher, primaryLimit: Int? = nil) {
         signaling = api
         startup = Task { [weak self] in
             await matcher.waitForChanges()
@@ -277,6 +302,15 @@ struct DisplayCanvas {
             do {
                 guard owner.readout.activeDisplay == anchor, matcher.manual == anchor, !matcher.deferred else {
                     throw ViewerError("Couldn’t prepare the original display.")
+                }
+                if let primaryLimit {
+                    let applied = await owner.applyCaptureLimit(primaryLimit)
+                    guard open, owner.group === self, primary == owner.streamID else { return }
+                    if !applied, let target = owner.target {
+                        owner.connect(target, tailscaleOnly: owner.secureOnly,
+                                      start: Session.DisplayStart(display: anchor, layout: layout, limit: primaryLimit))
+                        return
+                    }
                 }
                 guard open else { return }
                 owner.playback.setMultiple(true)
@@ -509,6 +543,7 @@ struct DisplayCanvas {
 
     func close() -> [Task<Void, Never>] {
         open = false
+        adjusting?.cancel()
         for retry in retrying.values { retry.cancel() }
         dragCheck?.cancel()
         owner?.surface?.dragPeers = nil

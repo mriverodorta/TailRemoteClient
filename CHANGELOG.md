@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## [1.6.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.6.0) · HDR10, live stream resizing and audio sync
+
+### TailRemote Server 2.5.0 compatibility
+
+- The viewer requests 10-bit HEVC when the remote display advertises HDR and the viewing screen supports it. Both toolbars identify HDR video. Click a measurement to see the server version and the color format of each incoming stream.
+- Turn off **Use HDR on compatible displays** in Settings or Computer Settings for SDR. Older hosts receive the original SDR offer. H.264 remains available when HEVC fails.
+- Motion optimization and adaptive secondary video can now change stream size without reopening the connection. If the host cannot confirm the change, the client uses its previous reconnect path.
+- A virtual display already present on the host takes priority over the saved resolution. The viewer can use a host-managed temporary display without taking ownership. It still recreates a missing extension from the saved workspace.
+- When the host groups audio and video for WebRTC synchronization, playback drains the additional video buffer. Muting or releasing playback restores the selected buffering mode. Older hosts retain the previous playback behavior.
+
+### Viewer focus
+
+- The hide-and-restore shortcut now returns focus to the previous viewer when you switch back from a local app.
+
 ## [1.5.2](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.5.2) · Hide all viewers and remember virtual resolutions
 
 ### Switch between remote and local work

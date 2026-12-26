@@ -27,6 +27,7 @@ enum ConnectionPolicy: String, CaseIterable, Codable {
 struct ViewerOptions: Codable, Equatable {
     var policy = ConnectionPolicy.automatic
     var codec = VideoCodec.auto
+    var allowHDR = true
     var mode = PlaybackMode.balanced
     var clipboardToRemote = true
     var clipboardFromRemote = true
@@ -44,6 +45,7 @@ struct ViewerOptions: Codable, Equatable {
     private struct Overrides: Codable {
         var policy: ConnectionPolicy?
         var codec: VideoCodec?
+        var allowHDR: Bool?
         var mode: PlaybackMode?
         var clipboardToRemote: Bool?
         var clipboardFromRemote: Bool?
@@ -56,6 +58,7 @@ struct ViewerOptions: Codable, Equatable {
             var result = [String]()
             if policy != nil { result.append("Connection") }
             if codec != nil { result.append("Codec") }
+            if allowHDR != nil { result.append("HDR") }
             if mode != nil { result.append("Playback") }
             if clipboardToRemote != nil { result.append("Paste on remote Mac") }
             if clipboardFromRemote != nil { result.append("Copy to this Mac") }
@@ -114,6 +117,7 @@ struct ViewerOptions: Codable, Equatable {
             }
             fields.policy = field("policy")
             fields.codec = field("codec")
+            fields.allowHDR = field("allowHDR")
             fields.mode = field("mode")
             fields.clipboardToRemote = field("clipboardToRemote")
             fields.clipboardFromRemote = field("clipboardFromRemote")
@@ -149,6 +153,7 @@ struct ViewerOptions: Codable, Equatable {
             let local = record.fields
             if let field = local.policy { value.policy = field }
             if let field = local.codec { value.codec = field }
+            if let field = local.allowHDR { value.allowHDR = field }
             if let field = local.mode { value.mode = field }
             if let field = local.clipboardToRemote { value.clipboardToRemote = field }
             if let field = local.clipboardFromRemote { value.clipboardFromRemote = field }
@@ -196,6 +201,7 @@ struct ViewerOptions: Codable, Equatable {
         update("policy", \.policy) { $0.rawValue }
         update("mode", \.mode) { $0.rawValue }
         update("codec", \.codec) { $0.rawValue }
+        update("allowHDR", \.allowHDR)
         update("clipboardToRemote", \.clipboardToRemote)
         update("clipboardFromRemote", \.clipboardFromRemote)
         update("resumeCapture", \.resumeCapture)

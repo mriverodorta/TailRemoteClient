@@ -41,6 +41,16 @@ struct Host: Decodable {
         let port: Int
         let addresses: [Address]
     }
+    // Capabilities are optional, including on hosts with a newer version string.
+    struct Update: Decodable {
+        let current: String?
+        init(from decoder: Decoder) throws {
+            // A differently shaped update feed must never block a connection.
+            struct Info: Decodable { let current: String }
+            current = try? Info(from: decoder).current
+        }
+    }
+    var update: Update?
     var codecs: [String]?
     var lan: [LAN]?
     var direct: Direct?
@@ -49,6 +59,7 @@ struct Host: Decodable {
         let id: String
         let primary, isVirtual, canRestore: Bool?
         var name: String?
+        var hdr: Bool?
         var removableVirtual: Bool {
             id == "virtual" && isVirtual == true && primary != true && canRestore != true
         }
@@ -132,6 +143,8 @@ struct Offer: Encodable {
     let audio = false
     let showCursor = false
     var codec = "H264"
+    var preferredCodec: String?
+    var hdr: Bool?
     var hevcLevel: Int?
     var maxWidth: Int?
     var maxHeight: Int?
@@ -186,5 +199,18 @@ enum Wire {
         data.little(dx.bitPattern)
         data.little(dy.bitPattern)
         return data
+    }
+}
+
+// Older /stream handlers can return HTTP 200 while ignoring size fields.
+// Only an explicit acknowledgement lets us keep this WebRTC session.
+struct CaptureLimit: Encodable {
+    let updateMaxSize = true
+    let maxWidth, maxHeight: Int
+    init(_ limit: Int?) { maxWidth = limit ?? 0; maxHeight = limit ?? 0 }
+
+    static func acknowledged(_ data: Data) -> Bool {
+        struct Reply: Decodable { let maxSizeApplied: Bool }
+        return (try? JSONDecoder().decode(Reply.self, from: data))?.maxSizeApplied == true
     }
 }

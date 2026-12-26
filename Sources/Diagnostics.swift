@@ -20,6 +20,9 @@ enum VirtualDisplayAction {
     }
     @Published var history = [VideoPerformance]()
     @Published var mode = PlaybackMode.balanced
+    @Published var serverVersion: String?
+    @Published var color: StreamColor?
+    @Published var syncedAudio = false
     @Published var serverFPS: Double?
     @Published var stalled = false
     @Published var switching = false
@@ -68,6 +71,9 @@ enum VirtualDisplayAction {
         raster = .zero
         routeNote = nil
         history.removeAll()
+        serverVersion = nil
+        color = nil
+        syncedAudio = false
         serverFPS = nil
         stalled = false
         switching = false
@@ -163,6 +169,7 @@ private struct StreamDetails: View {
             }
             .chartXAxis(.hidden).chartXScale(domain: min(-59.0, history.first?.time ?? 0)...0.0).frame(height: 86)
             VStack(spacing: 6) {
+                row("TailRemote Server", readout.serverVersion)
                 row("Session setup", setup)
                 row("Media route", data.mediaRoute)
                 row("Native pixels", readout.displays.first { $0.id == readout.activeDisplay }?.pixelSize)
@@ -171,6 +178,8 @@ private struct StreamDetails: View {
                 else if data.idle { row("Video", "Idle · host frames unchanged") }
                 else if data.resumed { row("Video", "Resumed · gap includes idle") }
                 row("Video codec", data.codec)
+                row("Stream color", readout.color?.rawValue)
+                if readout.syncedAudio { row("Audio sync", "Shared WebRTC stream") }
                 row("Renderer", data.metal ? "Metal fallback" : "AVFoundation")
                 row("Delivery · p95 / raw max", data.p95Gap.flatMap { p95 in
                     data.maxGap.map { String(format: "%.1f / %.1f ms", p95, $0) }

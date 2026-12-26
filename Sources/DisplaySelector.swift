@@ -538,7 +538,7 @@ struct DisplaySelector: View {
                                 next.adaptive = enabled
                                 save(next)
                             }))
-                            .help("Briefly reconnect a secondary display to reduce or restore video detail. Off by default.")
+                            .help("Change secondary video detail during playback. Older servers may reconnect that stream. Off by default.")
                         if readout.screenSettings.adaptive == true {
                             Picker("Preserve detail", selection: Binding(get: { readout.screenSettings.detailDisplay ?? "" },
                                 set: { id in
@@ -650,7 +650,7 @@ struct DisplaySelector: View {
         switch readout.layout {
         case .single:
             if extending { return "Combined and Separate Windows open both desktops and renegotiate audio." }
-            return "Motion optimization can briefly reconnect to resize video. Both layouts pause display matching and release Grab Audio."
+            return "Older servers may reconnect to resize video. Both layouts pause display matching and release Grab Audio."
         case .combined:
             return "Choose a screen below to view it alone. Bandwidth covers all screens. Other readings follow the original screen."
         case .windows:

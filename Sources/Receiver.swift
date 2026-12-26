@@ -19,9 +19,11 @@ private final class MacDecoder: NSObject, RTCVideoDecoderFactory {
                 "packetization-mode": "1", "level-asymmetry-allowed": "1", "profile-level-id": profile
             ])
         }
-        let hevc = HEVCDecoder.available ? [RTCVideoCodecInfo(name: "H265", parameters: [
-            "profile-id": "1", "tier-flag": "0", "level-id": "156", "tx-mode": "SRST"
-        ])] : []
+        let hevc = HEVCDecoder.available ? ["1", "2"].map { profile in
+            RTCVideoCodecInfo(name: "H265", parameters: [
+                "profile-id": profile, "tier-flag": "0", "level-id": "156", "tx-mode": "SRST"
+            ])
+        } : []
         return profiles + hevc + standard.filter { $0.name.uppercased() != "H264" }
     }
 }
@@ -32,6 +34,8 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
     private let lock = NSLock()
     private var dimensions = CGSize.zero
     private var frames = 0
+    private var color: StreamColor?
+    var streamColor: StreamColor? { lock.withLock { color } }
     private var intervals = FrameIntervals()
     func takeIntervals() -> (Double, Double)? { lock.withLock { intervals.take() } }
     var snapshot: (size: CGSize, count: Int) { lock.withLock { (dimensions, frames) } }
@@ -43,6 +47,7 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
             dimensions = CGSize(width: Int(frame.width), height: Int(frame.height))
             intervals.record(ProcessInfo.processInfo.systemUptime)
             frames += 1
+            color = StreamColor.detect(frame.buffer)
         }
     }
 }
@@ -83,6 +88,26 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
     let track: RTCVideoTrack
     private var audio: RTCRtpTransceiver?
     private(set) var receivingAudio = false
+    private var sharedClock = false
+    private(set) var synchronizedAudio = false
+
+    // A shared MediaStream lets WebRTC synchronize the two tracks. Older
+    // hosts put audio and video in independent streams. Ignore SSRC aliases.
+    static func sharedMediaStream(_ sdp: String) -> Bool {
+        var kind = ""
+        var audio = Set<Substring>(), video = Set<Substring>()
+        for line in sdp.split(whereSeparator: { $0.isNewline }) {
+            if line.hasPrefix("m=") {
+                let fields = line.dropFirst(2).split(separator: " ")
+                kind = fields.count > 1 && fields[1] != "0" ? String(fields[0]) : ""
+            } else if line.hasPrefix("a=msid:"),
+                      let id = line.dropFirst(7).split(separator: " ").first, id != "-" {
+                if kind == "audio" { audio.insert(id) }
+                if kind == "video" { video.insert(id) }
+            }
+        }
+        return !audio.isDisjoint(with: video)
+    }
     let meter = FrameMeter()
     let renderMeter = RenderMeter()
     let clipboard: ClipboardSync?
@@ -95,7 +120,7 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
     var controlsReady: Bool { input.readyState == .open }
     var ready: Bool { controlsReady && meter.snapshot.count > 0 }
 
-    init(clipboard: ClipboardSync? = nil, hevc: Bool = false, restrictMedia: Bool = false, linked: Bool = false) throws {
+    init(clipboard: ClipboardSync? = nil, hevc: Bool = false, hdr: Bool = false, restrictMedia: Bool = false, linked: Bool = false) throws {
         self.restrictMedia = restrictMedia
         peerFactory = linked ? Self.makeFactory() : Self.factory
         let pc = try Self.makePeer(using: peerFactory)
@@ -106,7 +131,9 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
               let reliable = pc.dataChannel(forLabel: "input", configuration: RTCDataChannelConfiguration())
         else { throw ViewerError("Cannot create the video or input channel.") }
         let codecs = peerFactory.rtpReceiverCapabilities(forKind: "video").codecs
-        let hevcCodecs = codecs.filter { $0.name.uppercased() == "H265" }
+        let hevcCodecs = codecs.filter {
+            $0.name.uppercased() == "H265" && (hdr || $0.parameters["profile-id"] != "2")
+        }
         let selected = (hevc ? hevcCodecs : []) + codecs.filter { ["h264","rtx"].contains($0.name.lowercased()) }
         guard selected.contains(where: { $0.name.uppercased() == "H264" }) else {
             throw ViewerError("H.264 decoding is unavailable on this Mac.")
@@ -180,10 +207,10 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
             direction.direction = desired
             audio = peer.addTransceiver(of: .audio, init: direction)
         }
-        guard let audio, let track = audio.receiver.track as? RTCAudioTrack else {
+        guard let audio, audio.receiver.track is RTCAudioTrack else {
             throw ViewerError("WebRTC audio is unavailable.")
         }
-        track.isEnabled = false
+        playAudio(false)
         do {
             // Disabling the local track alone leaves the sender running. Keep
             // this media section reusable and negotiate its direction instead.
@@ -203,6 +230,7 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
                     "The server did not stop sending audio.")
             }
             receivingAudio = enabled
+            sharedClock = enabled && Self.sharedMediaStream(reply)
         } catch {
             if !closed && peer.signalingState == .haveLocalOffer {
                 try? await peer.setLocalDescription(RTCSessionDescription(type: .rollback, sdp: ""))
@@ -216,6 +244,8 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
         // output level, so a previous app slider cannot attenuate the signal.
         guard let track = audio?.receiver.track as? RTCAudioTrack else { return }
         track.isEnabled = receivingAudio && enabled
+        synchronizedAudio = track.isEnabled && sharedClock
+        renderMeter.setSynchronizedAudio(synchronizedAudio)
     }
 
     func videoSample() async -> VideoSample? {
