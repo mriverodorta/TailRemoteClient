@@ -40,7 +40,11 @@ player.addEventListener('ended', () => {
   if (player.dataset.film === 'pitch') return;
   try {
     const key = 'tailremote.watched.v1';
-    const watched = new Set(JSON.parse(localStorage.getItem(key) || '[]'));
+    const raw = localStorage.getItem(key);
+    let saved;
+    try { saved = JSON.parse(raw); } catch { /* Repair malformed progress on completion. */ }
+    const isLesson = id => typeof id === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(id) && id !== 'pitch';
+    const watched = new Set(Array.isArray(saved) ? saved.filter(isLesson) : []);
     watched.add(player.dataset.film);
     localStorage.setItem(key, JSON.stringify([...watched]));
   } catch { /* Private browsing can disable storage. */ }
