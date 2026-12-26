@@ -10,7 +10,7 @@ Install the viewer only on the Mac the user selected. Do not change the remote M
 ## Check this Mac
 
 - Require macOS 14 or later (`sw_vers -productVersion`) and Apple silicon (`sysctl -n hw.optional.arm64` returns `1`). Stop on an unsupported Mac.
-- Check /Applications and ~/Applications for TailRemote Client.app. For an existing public installation, use **TailRemote Client → Check for Updates…**. Leave active sessions alone. If the latest stable version is already installed, report that and stop.
+- Check /Applications and ~/Applications for TailRemote Client.app. For an existing public installation, use **TailRemote Client → Check for Updates…**. Leave active sessions alone. For RC1 or RC2, update to 1.0.0 first, then check again for the latest stable release. If the latest stable version is already installed, report that and stop.
 - Keep development builds and user settings intact. If a development build occupies /Applications, use ~/Applications for the public build. Never overwrite a conflicting app.
 
 ## Get the stable release
@@ -19,6 +19,8 @@ Use [the latest GitHub release](https://github.com/mriverodorta/TailRemoteClient
 
 - `TailRemoteClient-X.Y.Z-arm64.dmg`
 - `TailRemoteClient-X.Y.Z-arm64.dmg.sha256`
+
+For [v1.7.1](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.7.1), the pair is `TailRemoteClient-1.7.1-arm64.dmg` and `TailRemoteClient-1.7.1-arm64.dmg.sha256`. For this version only, also require 8,337,360 bytes and DMG SHA-256 `4c4c7a2aece8823e9521a6b02327efd769127ade11158a5e06896171a3a1e4c1`. For later releases, use the version, size and digest from that stable release.
 
 Use a fresh private temporary directory. Download both over HTTPS, following only HTTPS redirects. Keep macOS quarantine metadata intact. Do not use a third-party mirror or run downloaded scripts.
 
@@ -39,4 +41,4 @@ Stop on any unexpected name, version, signature, digest or verification failure.
 1. Copy the verified app with Finder or `ditto` to an unused destination in /Applications or ~/Applications. Do not use sudo. Verify the installed bundle again, including its signature, signer and version.
 2. On success or failure, eject only the volume you mounted with `diskutil eject "$mount"`. Confirm detachment before removing your temporary directory. Keep any pre-existing apps and data.
 3. Explain that the release is self-signed and Apple has not notarized it. Open the installed copy. If macOS blocks an unidentified developer, let the user decide whether to follow [Apple’s Open Anyway instructions](https://support.apple.com/en-us/102445). Never disable Gatekeeper, remove quarantine or change trust settings. Stop on damage or malware warnings.
-4. Report the installed path, version, verification result and any pending approval. Confirm launch only if observed. Point to [connection instructions](https://tailremoteclient.com/#remote-setup). Leave permissions and pairing to the user unless separately requested. Never ask for passwords, passcodes or pairing links in chat.
+4. Report the installed path, version, verification result and any pending approval. Confirm launch only if observed. Point to [connection instructions](https://tailremoteclient.com/#remote-setup). Leave permissions, pairing and transfer settings to the user unless separately requested. Installation does not authorize taking over a session, reversing control or creating a virtual display. Never ask for passwords, passcodes or pairing links in chat.

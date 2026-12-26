@@ -4,7 +4,7 @@
 
 Install the client on the viewing Mac. The client cannot host a desktop. The public download is self-signed and lacks Apple notarization. Verify it before opening it.
 
-Use Tailscale HTTPS or a trusted LAN. Direct Network uses unencrypted HTTP for setup, passcodes, clipboard data, file names and file contents. Select **Use Tailscale Only** for encrypted transfers. Keep passcodes and pairing links private.
+Use Tailscale HTTPS or a trusted LAN. Direct Network uses HTTP for setup and passcodes. By default, it also sends clipboard data, file names and file contents over HTTP. You can require HTTPS for those transfers via the saved Tailscale address. Choose HTTPS setup to protect setup too, or **Use Tailscale Only** to keep media on Tailscale. Keep passcodes and pairing links private.
 
 The viewer supports keyboard capture, text and link sharing, audio, multiple monitors and one virtual display. Optional window movement, window restoration and Grab Audio require a second copy of the client with appropriate permissions on the remote Mac.
 
@@ -21,8 +21,13 @@ The viewer supports keyboard capture, text and link sharing, audio, multiple mon
 - [Product tour](https://tailremoteclient.com/watch/product-tour/): Watch the full tour with chapters, captions and transcript.
 - [Tutorials](https://tailremoteclient.com/#tutorials): Search 25 narrated lessons with written instructions.
 - [Trusted LAN pairing](https://tailremoteclient.com/#pair): Connect using a matching Direct Network link or passcode.
+- [Session checks](https://tailremoteclient.com/#session-checks): Review active viewers before takeover. Reverse control and virtual desktop creation on a Mac without a display require separate approval.
 - [Keyboard capture](https://tailremoteclient.com/#input): Send shortcuts and Spaces gestures to the remote Mac.
-- [Streaming profiles](https://tailremoteclient.com/#streaming): Version 1.7.0 can target up to 120 FPS on compatible systems. The actual frame rate depends on the display, host, content, network and viewer.
+- [Streaming profiles](https://tailremoteclient.com/#streaming): Automatic can target up to 120 FPS on compatible systems. The actual frame rate depends on the display, host, content, network and viewer.
+- [Display preferences](https://tailremoteclient.com/#display-preferences): Save settings per display. Low Data targets 30 FPS at up to 3 Mbps and requests up to 1080p in Single view on compatible hosts.
+- [Actual pixels](https://tailremoteclient.com/#actual-pixels): Pan with Option-scroll and return to Fit with Control-Option-Command-0.
+- [Connection benchmark](https://tailremoteclient.com/#benchmark): Compare 30-second runs and preview local diagnostics.
+- [HTTPS transfers](https://tailremoteclient.com/#secure-transfers): In 1.7.1, require verified HTTPS for clipboard and file requests with trusted LAN video. Reconnect after enabling this setting. Transfers stop if verification fails.
 - [File transfers](https://tailremoteclient.com/#file-transfers): Files and images are off by default. Enable them in Privacy, reconnect and confirm each transfer.
 - [Physical resolution](https://tailremoteclient.com/#physical-resolution): Changing a physical display can move windows and affects everyone using the remote Mac.
 - [Virtual refresh rate](https://tailremoteclient.com/#refresh-rate): Request monitor matching, 60 Hz or 120 Hz when creating or resizing a virtual display.
