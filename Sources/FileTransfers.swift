@@ -1,4 +1,25 @@
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
+
+enum ClipboardImage {
+    static func write(_ image: Data, to url: URL) throws {
+        let failure = ViewerError("Cannot prepare this clipboard image.")
+        guard let input = CGImageSourceCreateWithData(image as CFData, nil),
+              let meta = CGImageSourceCopyPropertiesAtIndex(input, 0, nil) as? [CFString: Any],
+              let width = meta[kCGImagePropertyPixelWidth] as? Int,
+              let height = meta[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0, width <= 64_000_000 / height else { throw failure }
+        if CGImageSourceGetType(input) as String? == UTType.png.identifier {
+            try image.write(to: url)
+        } else {
+            guard let out = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil),
+                  let frame = CGImageSourceCreateImageAtIndex(input, 0, nil) else { throw failure }
+            CGImageDestinationAddImage(out, frame, nil)
+            guard CGImageDestinationFinalize(out) else { throw failure }
+        }
+    }
+}
 
 struct RemoteFile: Equatable {
     let name, token: String
@@ -92,15 +113,22 @@ struct DropPoint: Encodable {
     }
 }
 
-struct TransferDestination: Decodable {
+struct TransferDestination: Decodable, Equatable {
+    enum CodingKeys: String, CodingKey { case kind, path, appName = "label" }
     let kind: String
     var path: String?
+    var appName: String?
+    var validApp: Bool {
+        guard kind == "app", let appName else { return false }
+        return RemoteFile.safe(appName)
+    }
     static let downloads = Self(kind: "downloads")
     static let clipboard = Self(kind: "clipboard")
     var label: String {
         switch kind {
         case "folder": return path ?? "Downloads"
         case "desktop": return "Desktop"
+        case "app": return appName ?? "Application"
         case "clipboard": return "the remote clipboard"
         default: return "Downloads"
         }
@@ -134,11 +162,23 @@ final class TransferProgress: NSObject, URLSessionDownloadDelegate {
 @MainActor final class FileTransfers {
     private let api: Signaling
     private let computer: String
+    private let verify: @MainActor () async throws -> Void
+    private let sessionID: @MainActor () -> String?
+    private var lostFocus = false
+    @objc private func applicationResigned() { lostFocus = true }
+    private var currentLine: NSTextField?
+    private var statusLine: NSTextField?
+    private var started: TimeInterval = 0
+    private var completed = 0
+    private var recent = [String]()
     private var job: Task<Void, Never>?
     private weak var sheet: NSWindow?
     private weak var progress: NSProgressIndicator?
     var busy: Bool { job != nil }
-    init(api: Signaling, computer: String) {
+    init(api: Signaling, computer: String, verify: @escaping @MainActor () async throws -> Void,
+         sessionID: @escaping @MainActor () -> String?) {
+        self.sessionID = sessionID
+        self.verify = verify
         self.api = api
         self.computer = computer
     }
@@ -154,10 +194,15 @@ final class TransferProgress: NSObject, URLSessionDownloadDelegate {
             return
         }
         desktop.releaseInput()
+        completed = 0
+        recent = []
         job = Task { [weak desktop] in
             defer {
                 if let sheet { sheet.sheetParent?.endSheet(sheet) }
                 sheet = nil
+                currentLine = nil
+                statusLine = nil
+                recent = []
                 job = nil
             }
             do {
@@ -166,7 +211,7 @@ final class TransferProgress: NSObject, URLSessionDownloadDelegate {
             } catch is CancellationError {
             } catch {
                 if !Task.isCancelled {
-                    desktop?.showNotice((error as? ViewerError)?.message ?? "Transfer stopped. Check permissions and file names.")
+                    desktop?.showNotice("Completed \(completed). " + ((error as? ViewerError)?.message ?? "Transfer stopped. Check permissions and file names."))
                 }
             }
         }
@@ -177,7 +222,7 @@ final class TransferProgress: NSObject, URLSessionDownloadDelegate {
         guard window.isVisible, window.attachedSheet == nil else { throw CancellationError() }
         let alert = NSAlert()
         alert.messageText = title
-        alert.informativeText = details + (api.isLAN ? "\n\nLAN transfers use unencrypted HTTP." : "\n\nThis transfer uses Tailscale HTTPS.")
+        alert.informativeText = details + (api.isLAN ? "\n\nLAN transfers use unencrypted HTTP. Cancel and choose HTTPS in Privacy to require encryption." : "\n\nThis transfer uses Tailscale HTTPS.")
         alert.addButton(withTitle: button).keyEquivalent = ""
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         alert.window.defaultButtonCell = nil
@@ -196,7 +241,26 @@ final class TransferProgress: NSObject, URLSessionDownloadDelegate {
         let indicator = NSProgressIndicator(frame: NSRect(x: 0, y: 0, width: 280, height: 16))
         indicator.isIndeterminate = false
         indicator.maxValue = Double(max(1, total))
-        alert.accessoryView = indicator
+        let current = NSTextField(labelWithString: "Preparing transfer…")
+        let summary = NSTextField(labelWithString: "Calculating speed…")
+        let finished = NSTextField(wrappingLabelWithString: "")
+        for label in [current, summary, finished] {
+            label.lineBreakMode = .byTruncatingMiddle
+            label.widthAnchor.constraint(equalToConstant: 280).isActive = true
+        }
+        finished.maximumNumberOfLines = 3
+        finished.textColor = .secondaryLabelColor
+        let stack = NSStackView(views: [current, indicator, summary, finished])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        indicator.widthAnchor.constraint(equalToConstant: 280).isActive = true
+        stack.frame = NSRect(x: 0, y: 0, width: 280, height: 115)
+        alert.accessoryView = stack
+        currentLine = current
+        statusLine = summary
+        recentLine = finished
+        if completed == 0 { started = ProcessInfo.processInfo.systemUptime }
         alert.addButton(withTitle: "Cancel")
         sheet = alert.window
         progress = indicator
@@ -205,11 +269,35 @@ final class TransferProgress: NSObject, URLSessionDownloadDelegate {
         }
     }
 
+    private weak var recentLine: NSTextField?
+    private func completedItem(_ name: String, bytes: Int64) {
+        completed += 1
+        recent = Array((recent + ["✓ " + name]).suffix(3))
+        recentLine?.stringValue = recent.joined(separator: "\n")
+        progress?.doubleValue = Double(bytes)
+    }
+
+    private func retryItem(_ name: String, in window: NSWindow, total: Int64, offset: Int64) async throws {
+        if let sheet { sheet.sheetParent?.endSheet(sheet, returnCode: .cancel) }
+        sheet = nil
+        try Task.checkCancellation()
+        try await confirm("Retry this item?", details: "\(name)\n\(completed) items completed. Only this item will retry before the queue continues.",
+                          button: "Retry", in: window)
+        try await verify()
+        try startProgress(in: window, total: total)
+        progress?.doubleValue = Double(offset)
+    }
+
     private func meter(_ size: Int64, offset: Int64) -> TransferProgress {
         let bar = progress
-        return TransferProgress(limit: size) { [weak bar] bytes in
+        let label = statusLine, start = started
+        return TransferProgress(limit: size) { [weak bar, weak label] bytes in
             Task { @MainActor in
-                if let bar { bar.doubleValue = max(bar.doubleValue, Double(offset + bytes)) }
+                guard let bar, Double(offset + bytes) >= bar.doubleValue else { return }
+                bar.doubleValue = Double(offset + bytes)
+                let elapsed = max(0.1, ProcessInfo.processInfo.systemUptime - start)
+                let amount = ByteCountFormatter.string(fromByteCount: offset + bytes, countStyle: .file)
+                label?.stringValue = amount + String(format: " · %.1f MB/s", Double(offset + bytes) / elapsed / 1e6)
             }
         }
     }
@@ -225,30 +313,80 @@ final class TransferProgress: NSObject, URLSessionDownloadDelegate {
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
                 staging = dir
                 let url = dir.appendingPathComponent("Clipboard.png")
-                try image.write(to: url)
+                try await Task.detached(priority: .userInitiated) { try ClipboardImage.write(image, to: url) }.value
+                try Task.checkCancellation()
                 sources = [url]
             }
             let selected = sources
             let scan = Task.detached(priority: .userInitiated) { try SendItem.collect(selected) }
             let items = try await withTaskCancellationHandler { try await scan.value } onCancel: { scan.cancel() }
+            try await verify()
             let place: TransferDestination
             if let drop { place = await api.dropTarget(drop) } else { place = .clipboard }
             let total = items.reduce(Int64(0)) { $0 + $1.size }
             let names = selected.prefix(4).map(\.lastPathComponent).joined(separator: ", ") + (selected.count > 4 ? "…" : "")
             let amount = ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+            let whereTo = place.validApp ? place.label + " · " + desktop.displayLabel(drop?.display ?? "") +
+                "\nThe host can drop or paste these files into this app." : place.label
             try await confirm("Send to \(computer)?",
-                              details: "\(names)\n\(items.count) items · \(amount)\nDestination: \(place.label)\nHidden items are excluded.",
+                              details: "\(names)\n\(items.count) items · \(amount)\nDestination: \(whereTo)\nHidden items are excluded.",
                               button: "Send", in: window)
+            lostFocus = false
+            let center = NotificationCenter.default
+            center.addObserver(self, selector: #selector(applicationResigned),
+                               name: NSApplication.didResignActiveNotification, object: NSApp)
+            defer { center.removeObserver(self, name: NSApplication.didResignActiveNotification, object: NSApp) }
+            let expected = sessionID()
+            try await verify()
             try startProgress(in: window, total: total)
             var paths = [String]()
             var offset: Int64 = 0
             for item in items {
                 try Task.checkCancellation()
-                let path = try await api.upload(item, to: place, progress: meter(item.size, offset: offset))
+                let actual = place.validApp ? TransferDestination.clipboard : place
+                let path: String
+                while true {
+                    currentLine?.stringValue = "\(completed + 1) of \(items.count) · \(item.relative)"
+                    do {
+                        path = try await api.upload(item, to: actual, progress: meter(item.size, offset: offset))
+                        break
+                    } catch is Signaling.RejectedUpload {
+                        try await retryItem(item.relative, in: window, total: total, offset: offset)
+                    }
+                }
                 offset += item.size
+                completedItem(item.relative, bytes: offset)
                 if !item.relative.contains("/") { paths.append(path) }
             }
+            if place.validApp, let drop {
+                try await verify()
+                // The host falls back to its main display for an unknown ID.
+                // Verify the live session and screen before probing again.
+                let status = try await api.status(timeout: 3)
+                guard let expected, sessionID() == expected,
+                      status.sessions?.contains(where: { $0.id == expected }) == true else {
+                    throw ViewerError("Cannot verify the session. Files staged without pasting.")
+                }
+                let present = status.displays.contains { $0.id == drop.display }
+                let fresh = present ? await api.dropTarget(drop) : .downloads
+                try Task.checkCancellation()
+                guard !lostFocus, fresh == place, desktop.window === window, window.isVisible, NSApp.isActive,
+                      desktop.canDrop(on: drop.display), sheet?.isKeyWindow == true || window.isKeyWindow else {
+                    try await api.setFiles(paths)
+                    return "Destination changed. Paste manually with ⌘V."
+                }
+                do {
+                    switch try await api.dropFiles(paths, at: drop) {
+                    case .done: return "Delivered to \(place.label)."
+                    case .pending: return "Drop pending. Check \(place.label) before trying again."
+                    case .manual: return "Check \(place.label). Paste manually if needed."
+                    }
+                } catch {
+                    throw ViewerError("Drop unconfirmed. Check the remote app before retrying.")
+                }
+            }
             if drop == nil {
+                try await verify()
                 try Task.checkCancellation()
                 try await api.setFiles(paths)
                 staged?()
@@ -260,6 +398,7 @@ final class TransferProgress: NSObject, URLSessionDownloadDelegate {
 
     func receive(_ files: [RemoteFile], on desktop: DesktopView) {
         run(desktop) { [self] window in
+            try await verify()
             let total = files.reduce(Int64(0)) { $0 + $1.size }
             let names = files.map(\.name).joined(separator: "\n")
             try await confirm("Download from \(computer)?", details: names + "\n" +
@@ -276,11 +415,29 @@ final class TransferProgress: NSObject, URLSessionDownloadDelegate {
             guard Set(files.map { $0.name.lowercased() }).count == files.count,
                   files.allSatisfy({ !FileManager.default.fileExists(atPath: folder.appendingPathComponent($0.name).path) })
             else { throw ViewerError("A file has the same name. Choose another folder or copy one at a time.") }
+            try await verify()
+            if let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+                .volumeAvailableCapacityForImportantUsage,
+               free < total || free - total < (files.map(\.size).max() ?? 0) {
+                throw ViewerError("Insufficient free space for the download and temporary copy.")
+            }
             try startProgress(in: window, total: total)
             var offset: Int64 = 0
             for file in files {
-                try await api.download(file, into: folder, progress: meter(file.size, offset: offset))
+                var done = false
+                while !done {
+                    currentLine?.stringValue = "\(completed + 1) of \(files.count) · \(file.name)"
+                    do {
+                        try await api.download(file, into: folder, progress: meter(file.size, offset: offset))
+                        done = true
+                    } catch {
+                        try Task.checkCancellation()
+                        guard !FileManager.default.fileExists(atPath: folder.appendingPathComponent(file.name).path) else { throw error }
+                        try await retryItem(file.name, in: window, total: total, offset: offset)
+                    }
+                }
                 offset += file.size
+                completedItem(file.name, bytes: offset)
             }
             return "Saved to \(folder.lastPathComponent)."
         }

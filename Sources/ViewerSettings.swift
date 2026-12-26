@@ -68,9 +68,14 @@ private struct ClipboardOptions: View {
         Toggle("Copy remote clipboard to this Mac", isOn: $options.clipboardFromRemote)
         Toggle("Include formatting when pasting text", isOn: $options.richPaste)
             .disabled(!options.clipboardToRemote)
+        Toggle("Require HTTPS for clipboard and file requests", isOn: $options.secureTransfers)
+        if options.secureTransfers {
+            Text("Keep direct video. Transfers stop if Tailscale cannot verify this session. LAN pairing and setup still use HTTP.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
         Toggle("Allow file and image transfers with confirmation", isOn: $options.fileTransfers)
         if options.fileTransfers {
-            Text("Drop files and folders onto the viewer. Use ⌘C in remote Finder to download files. For images or files, press ⌘V to send and again to paste. LAN transfers use unencrypted HTTP.")
+            Text("Drop files and folders onto the viewer. Use ⌘C in remote Finder to download files. For images or files, press ⌘V to send and again to paste. Without HTTPS, LAN transfers use unencrypted HTTP. Remote Finder exports up to 16 nonempty files per copy.")
                 .foregroundStyle(.secondary)
         }
         Text("Disable both directions to keep clipboards separate. Remote copy and paste shortcuts still work.")
@@ -415,6 +420,7 @@ struct ComputerSettings: View {
                     Button("Use Defaults") {
                         guard !changed else { conflict = true; return }
                         UserDefaults.standard.removeObject(forKey: ViewerOptions.key(destination))
+                        UserDefaults.standard.removeObject(forKey: MonitorOptions.key(destination))
                         dismiss()
                     }.disabled(stale)
                     Spacer()

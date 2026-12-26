@@ -88,18 +88,65 @@ actor DiscoveryChecks {
         return service
     }
 
-    func directory() async -> NetworkPeers {
-        let result = await value("directory") { .directory(await NetworkPeers.read()) }
+    func directory(force: Bool = false) async -> NetworkPeers {
+        if force { results.removeValue(forKey: "directory")?.1.cancel() }
+        let result = await value("directory") { .directory(await NetworkPeers.read(force: force)) }
         guard case .directory(let peers) = result else { return NetworkPeers() }
         return peers
     }
 }
 
-struct TailPeer: Decodable {
+struct TailPeer: Decodable, Equatable {
     let url: String
     let name: String
     let os: String?
     let available: Bool
+    var id, deviceType, networkPath, lastSeen: String?
+    var viewing, canWake: Bool?
+    var latencyMs: Int?
+
+    var wakeID: String? {
+        guard !available, canWake == true, let id,
+              id.range(of: #"^[A-Za-z0-9][A-Za-z0-9_-]{1,127}$"#, options: .regularExpression) != nil else { return nil }
+        return id
+    }
+
+    var summary: String {
+        var fields = [String]()
+        if let type = deviceType, ["desktop","laptop","phone","tablet"].contains(type) { fields.append(type.capitalized) }
+        if available {
+            if let latencyMs, (0...60000).contains(latencyMs) { fields.append("Discovery \(latencyMs) ms") }
+            if let path = EncoderStats(networkPath: networkPath).route { fields.append(path) }
+            if viewing == true { fields.append("Viewing from this Mac") }
+        } else {
+            if let lastSeen {
+                let normalized = lastSeen.replacingOccurrences(of: #"\.[0-9]+"#, with: "", options: .regularExpression)
+                if let date = ISO8601DateFormatter().date(from: normalized), date.timeIntervalSince1970 > 0 {
+                    fields.append("Last seen " + date.formatted(date: .abbreviated, time: .shortened))
+                }
+            }
+            if wakeID != nil { fields.append("Wake available") }
+        }
+        return fields.joined(separator: " · ")
+    }
+}
+
+extension TailPeer {
+    private enum Key: String, CodingKey { case url, name, os, available, id, deviceType, networkPath, lastSeen, viewing, canWake, latencyMs }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        url = try c.decode(String.self, forKey: .url)
+        name = try c.decode(String.self, forKey: .name)
+        available = try c.decode(Bool.self, forKey: .available)
+        os = try? c.decode(String.self, forKey: .os)
+        id = try? c.decode(String.self, forKey: .id)
+        deviceType = try? c.decode(String.self, forKey: .deviceType)
+        networkPath = try? c.decode(String.self, forKey: .networkPath)
+        lastSeen = try? c.decode(String.self, forKey: .lastSeen)
+        viewing = try? c.decode(Bool.self, forKey: .viewing)
+        canWake = try? c.decode(Bool.self, forKey: .canWake)
+        latencyMs = try? c.decode(Int.self, forKey: .latencyMs)
+    }
 }
 
 struct FoundComputer: Identifiable, Equatable {
@@ -120,23 +167,44 @@ struct NetworkPeers {
     var own: Endpoint?
     var devices = [FoundComputer]()
     var hasDirectory = false
+    var details = [String: TailPeer]()
 
-    static func read() async -> Self {
+    func metadata(_ endpoint: Endpoint?) -> TailPeer? {
+        endpoint.flatMap { details[$0.url.absoluteString] }
+    }
+
+    static func wake(_ endpoint: Endpoint, expected: String) async throws -> String {
+        let directory = await read(force: true)
+        guard !Task.isCancelled, let id = directory.metadata(endpoint)?.wakeID, id == expected else {
+            throw ViewerError("The computer changed or is no longer eligible for wake.")
+        }
+        // The local host chooses the adapter or a relay. Never use a fuzzy device name.
+        guard let output = LocalCommand.output("/Applications/TailRemote.app/Contents/MacOS/TailRemote",
+                                               ["wake", id], timeout: 15),
+              output.hasPrefix("Wake packet sent via "), let end = output.range(of: " (", options: .backwards) else {
+            throw ViewerError("Wake delivery unconfirmed. Check the saved computer before retrying.")
+        }
+        return String(output[..<end.lowerBound].prefix(120)) + ". Waiting for the computer to respond."
+    }
+
+    static func read(force: Bool = false) async -> Self {
         // TailRemote already maintains a directory of hosts running its service.
         // Never query or contact every node in the Tailscale network.
         guard let url = LocalCommand.output("/Applications/TailRemote.app/Contents/MacOS/TailRemote", ["url"]),
               let own = try? Endpoint(url) else { return Self() }
         let api = await Signaling(endpoint: own)
-        guard let peers = try? await api.peers() else { return Self(own: own) }
+        guard let peers = try? await api.peers(force: force) else { return Self(own: own) }
         return directory(own: own, peers: peers)
     }
 
     static func directory(own: Endpoint, peers: [TailPeer]) -> Self {
+        let byURL = Dictionary(grouping: peers, by: { (try? Endpoint($0.url))?.url.absoluteString ?? "" })
+        let metadata = byURL.compactMapValues { $0.count == 1 ? $0.first : nil }
         return Self(own: own, devices: peers.compactMap { peer in
             guard peer.available, let endpoint = try? Endpoint(peer.url) else { return nil }
             return FoundComputer(name: peer.name, system: peer.os ?? "", tail: endpoint,
                                  direct: nil, nearby: false)
-        }, hasDirectory: true)
+        }, hasDirectory: true, details: metadata)
     }
 
     func merged(with local: [FoundComputer]) -> [FoundComputer] {
@@ -243,11 +311,15 @@ struct NetworkPeers {
         local.removeAll()
     }
 
-    func refresh() async {
+    func metadata(_ item: FoundComputer) -> String? {
+        peers.metadata(item.tail)?.summary
+    }
+
+    func refresh(force: Bool = false) async {
         guard !reading, let active = browser else { return }
         reading = true
         loading = true
-        let value = await DiscoveryChecks.shared.directory()
+        let value = await DiscoveryChecks.shared.directory(force: force)
         guard browser === active else { return }
         reading = false
         guard !Task.isCancelled else { return }

@@ -4,7 +4,7 @@ import WebRTC
 // One fresh peer can recover a stalled ICE check without re-sending a
 // passcode. Both attempts share the original video and controls deadline.
 struct StreamStartup {
-    enum Action: Equatable { case wait, retryLAN, timeout }
+    enum Action: Equatable { case wait, retryTransport, timeout }
     let start: ContinuousClock.Instant
     let canRetry: Bool
 
@@ -13,14 +13,45 @@ struct StreamStartup {
         let elapsed = now - start
         if elapsed >= .seconds(15) { return .timeout }
         if canRetry && checking && !video && !controls && elapsed >= .seconds(7) && elapsed < .seconds(11) {
-            return .retryLAN
+            return .retryTransport
         }
         return .wait
     }
 }
 
 @MainActor final class Session: ObservableObject {
+    enum Consent: String {
+        case takeOver = "Take over session", reverse = "Disconnect and switch", create = "Add virtual display"
+        var detail: String {
+            switch self {
+            case .takeOver: "Connecting will disconnect the current viewer and its displays."
+            case .reverse: "The remote computer controls this Mac. End that connection and control the other computer instead?"
+            case .create: "No display is available. Create a 1920 × 1080 virtual desktop? It will stay available after disconnecting."
+            }
+        }
+    }
+    private var consent: CheckedContinuation<Bool, Never>?
+    private var mayAsk = false
+    private var acceptedViewers = Set<String>()
+    private var temporaryMonitors = [String: MonitorOptions]()
+    private func ask(_ choice: Consent, token: Int) async throws {
+        guard generation == token, !Task.isCancelled, mayAsk, consent == nil else {
+            throw ViewerError("Connect manually to review the remote session.")
+        }
+        let approved = await withCheckedContinuation { continuation in
+            consent = continuation
+            phase = .confirm(choice)
+        }
+        guard approved, generation == token, !Task.isCancelled else { throw CancellationError() }
+        phase = .connecting("Checking the remote computer…")
+    }
+    func approve() {
+        guard let pending = consent else { return }
+        consent = nil
+        pending.resume(returning: true)
+    }
     enum Phase: Equatable {
+        case confirm(Consent)
         case idle, connecting(String), pairing(LANPair, String), live, failed(String)
     }
     @Published var workspaceNotice: String?
@@ -43,11 +74,71 @@ struct StreamStartup {
     private(set) var cleanup: Task<Void, Never>?
     private var generation = 0
     private var governor = StreamGovernor()
+    private var coveredSince: ContinuousClock.Instant?
+    private var sizing: Task<Void,Never>?
+    private var sizeCandidate: Int?
+    private var sizeSince = ContinuousClock.now
+    private var unsupportedSizing = false
+    private var requestedHDR = false
+    private var activeOptions: ViewerOptions { readout.displayOptions.applying(to: options) }
+
+    private func loadMonitor(_ display: String) {
+        guard let target else { return }
+        let saved = MonitorOptions.load(target.id)[display]
+        readout.remembered = saved != nil
+        readout.displayOptions = saved ?? temporaryMonitors[display] ?? MonitorOptions(options)
+        readout.profile = readout.displayOptions.profile
+        readout.mode = readout.displayOptions.mode
+        governor = StreamGovernor()
+        surface?.resetViewport()
+    }
+
+    private func configureMonitor(_ next: MonitorOptions, remember: Bool) {
+        guard let target, let id = readout.activeDisplay, let rtc = receiver else { return }
+        if remember || readout.remembered {
+            MonitorOptions.save(remember ? next : nil, for: target.id, display: id)
+        }
+        temporaryMonitors[id] = remember ? nil : next
+        readout.remembered = remember
+        readout.displayOptions = next
+        readout.profile = next.profile
+        readout.mode = next.mode
+        governor = StreamGovernor()
+        rtc.renderMeter.configure(mode: next.mode, jitter: (readout.value.jitterMS ?? 0) / 1000)
+        tune(rtc, sample: VideoPerformance())
+    }
+
+    private func fitStream(_ row: Host.Display?, rtc: Receiver) {
+        guard !unsupportedSizing, sizing == nil, group == nil, linked == nil,
+              let surface, let window = surface.window, surface.visibleForPlayback, !surface.busy,
+              !readout.inputBlocked, !readout.preparing, let w = row?.pixelWidth, let h = row?.pixelHeight else { return }
+        let desired = readout.displayOptions.captureEdge(pixels: CGSize(width: w, height: h),
+            viewport: surface.convertToBacking(surface.bounds).size, actual: readout.actualPixels)
+        if desired != sizeCandidate { sizeCandidate = desired; sizeSince = .now; return }
+        guard desired != videoLimit, ContinuousClock.now - sizeSince >= .seconds(1), !window.inLiveResize else { return }
+        readout.preparing = true
+        sizing = Task { [weak self, weak rtc] in
+            guard let self else { return }
+            let applied = await applyCaptureLimit(desired)
+            guard !Task.isCancelled, let rtc, receiver === rtc else { return }
+            sizing = nil
+            readout.preparing = false
+            if applied {
+                readout.sizeNote = nil
+                rtc.requestPicture()
+            } else {
+                unsupportedSizing = true
+                readout.sizeNote = "No size confirmation. Keeping the current stream."
+            }
+        }
+    }
     private var tuning: Task<Void, Never>?
     private var tuningFailures = 0
+    private var retryTuningAfter: ContinuousClock.Instant?
     private var rateFallback = false
     private var wasHidden = false
     private var intentionalEnd = false
+    private(set) var failureReport = ""
     weak var surface: DesktopView? {
         didSet { readout.desktop = surface }
     }
@@ -90,7 +181,9 @@ struct StreamStartup {
         var limit: Int?
     }
     private var displayStart: DisplayStart?
-    private var videoLimit: Int?
+    private var videoLimit: Int? {
+        didSet { readout.captureEdge = videoLimit }
+    }
     private var triedHEVC = false
     private var downgrade = false
     var resumeFullScreen = false
@@ -101,7 +194,13 @@ struct StreamStartup {
 
     func retry(tailscaleOnly: Bool? = nil) {
         guard let target else { return }
-        connect(target, tailscaleOnly: tailscaleOnly ?? secureOnly)
+        connect(target, tailscaleOnly: tailscaleOnly ?? secureOnly, encrypted: requireHTTPS)
+    }
+
+    private var requireHTTPS = false
+    func retryEncrypted() {
+        guard let target, target.tail != nil else { return }
+        connect(target, encrypted: true)
     }
 
     func pair(_ pair: LANPair, input: String) {
@@ -115,9 +214,14 @@ struct StreamStartup {
     }
 
     func connect(_ computer: FoundComputer, tailscaleOnly: Bool = false, pairLAN: Bool = false, pairing: (LANPair, String)? = nil,
-                 recovering: Bool = false, start: DisplayStart? = nil) {
+                 recovering: Bool = false, start: DisplayStart? = nil, encrypted: Bool = false) {
         let returning = recovering ? resumeFullScreen : start != nil && surface?.window is DisplayWindow
         disconnect()
+        if !recovering {
+            readout.events = []
+            failureReport = ""
+        } else { readout.event(.retry) }
+        mayAsk = !recovering
         resumeFullScreen = returning
         displayStart = start
         videoLimit = nil
@@ -142,7 +246,8 @@ struct StreamStartup {
         options = ViewerOptions.read(computer.id)
         let tailscaleOnly = tailscaleOnly || (computer.tail != nil && options.policy == .tail)
         secureOnly = tailscaleOnly
-        let skipDirect = tailscaleOnly || (computer.tail != nil && options.policy == .encrypted)
+        if !recovering && start == nil { requireHTTPS = encrypted }
+        let skipDirect = tailscaleOnly || (computer.tail != nil && (options.policy == .encrypted || requireHTTPS))
         phase = .connecting("Checking the computer…")
         let token = generation
         job = Task { [self] in
@@ -216,7 +321,8 @@ struct StreamStartup {
                         try Task.checkCancellation()
                         if let tail = computer.tail, let url = host.url, !url.isEmpty,
                            (try? Endpoint(url)) != tail { throw ViewerError("The LAN computer has a different identity.") }
-                        _ = try host.selectedDisplay()
+                        if host.screenRecording == false || host.accessibility == false { throw Signaling.Refusal.permission }
+                        if !host.displays.isEmpty { _ = try host.selectedDisplay() }
                         if pairing != nil {
                             do { try pair.save(code) }
                             catch {
@@ -224,20 +330,7 @@ struct StreamStartup {
                                 return
                             }
                         }
-                        do {
-                            try await open(lan, host: host, token: token)
-                        } catch let stall as StalledLAN {
-                            guard generation == token else { return }
-                            closeTransport()
-                            phase = .connecting("Retrying the LAN connection…")
-                            await cleanup?.value
-                            guard generation == token else { return }
-                            guard ContinuousClock.now - stall.start < .seconds(13) else {
-                                throw StartupTimeout.transport
-                            }
-                            readout.routeNote = "Retried LAN after the first WebRTC connection stalled."
-                            try await open(lan, host: host, token: token, retryStart: stall.start)
-                        }
+                        try await startTransport(lan, host: host, token: token)
                         return
                     } catch is Signaling.InvalidPasscode {
                         fallback = "The LAN passcode changed. Pair again to use LAN setup."
@@ -249,7 +342,9 @@ struct StreamStartup {
                         }
                     } catch {
                         guard generation == token else { return }
-                        if secure == nil || phase == .live || error is DuplicateSession { throw error }
+                        if secure == nil || phase == .live || !mayAsk || error is DuplicateSession ||
+                           error is Signaling.Refusal || error is SessionReviewError || error is Signaling.UnsupportedOffer ||
+                           error is DecodeStall || error is DecoderFailure { throw error }
                         if let timeout = error as? StartupTimeout {
                             fallback = "LAN pairing succeeded. " + timeout.rawValue + " Using verified Tailscale setup."
                         } else {
@@ -264,17 +359,20 @@ struct StreamStartup {
                 }
                 guard generation == token else { return }
                 guard let secure else { throw ViewerError("This computer is no longer on the local network.") }
+                if fallback != nil { readout.event(.fallback) }
                 readout.routeNote = fallback
-                if let status {
-                    try await open(secure, host: status, token: token)
+                if let status, fallback == nil {
+                    try await startTransport(secure, host: status, token: token)
                 } else {
-                    try await open(secure, host: secure.status(), token: token)
+                    try await startTransport(secure, host: secure.status(), token: token)
                 }
             } catch {
                 guard generation == token else { return }
                 let wasLive = phase == .live
                 if wasLive { playback.ownershipInterrupted() }
-                let fallBack = triedHEVC && !wasLive && !downgrade
+                let codecFailure = error is Signaling.UnsupportedOffer || error is DecodeStall ||
+                    (error as? StartupTimeout) == .video || error is DecoderFailure
+                let fallBack = codecFailure && acceptedViewers.isEmpty && triedHEVC && !wasLive && !downgrade
                 if triedHEVC && error is DecodeStall { downgrade = true }
                 if fallBack { downgrade = true }
                 let recoverable = wasLive || (recovering && (error is URLError || error is SessionLoss))
@@ -291,6 +389,9 @@ struct StreamStartup {
                     }
                     return
                 }
+                readout.event(error is StartupTimeout ? .timeout : error is Signaling.Refusal ? .denied :
+                    error is DecodingError ? .metadata : codecFailure ? .media : .connection)
+                failureReport = readout.report(lan: isLAN, audio: playback)
                 disconnect()
                 if error is DecodingError {
                     phase = .failed("Unexpected response. Check that the link points to a TailRemote host.")
@@ -301,11 +402,72 @@ struct StreamStartup {
         }
     }
 
-    private func open(_ api: Signaling, host: Host, token: Int, retryStart: ContinuousClock.Instant? = nil) async throws {
-        guard generation == token else { throw CancellationError() }
-        if recoveryCount > 0, let sessions = host.sessions, !sessions.isEmpty {
-            throw ViewerError("The remote Mac has an active viewer. Reconnect manually to take control.")
+    private struct SessionReviewError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+    private struct DecoderFailure: LocalizedError {
+        var errorDescription: String? { "The receiver could not negotiate this video format." }
+    }
+
+    private func startTransport(_ api: Signaling, host: Host, token: Int) async throws {
+        do { try await open(api, host: host, token: token) }
+        catch let stall as StalledTransport {
+            guard generation == token, !Task.isCancelled, mayAsk else { throw StartupTimeout.transport }
+            closeTransport()
+            let route = api.isLAN ? "LAN" : "Tailscale"
+            phase = .connecting("Retrying the \(route) connection…")
+            await cleanup?.value
+            guard generation == token, !Task.isCancelled else { throw CancellationError() }
+            let current = try await api.status(timeout: 3)
+            guard !current.invalidOwnership, current.sessions?.isEmpty == true,
+                  current.url == host.url, current.sameDevice == host.sameDevice else { throw Signaling.Refusal.conflict }
+            guard ContinuousClock.now - stall.start < .seconds(13) else { throw StartupTimeout.transport }
+            readout.routeNote = "Retried \(route) after the first WebRTC connection stalled."
+            readout.event(.retry)
+            try await open(api, host: current, token: token, retryStart: stall.start)
         }
+    }
+
+    private func open(_ api: Signaling, host initialHost: Host, token: Int, retryStart: ContinuousClock.Instant? = nil) async throws {
+        guard generation == token else { throw CancellationError() }
+        var host = initialHost
+        acceptedViewers.removeAll()
+        if host.sameDevice == true { throw Signaling.Refusal.conflict }
+        if host.sessionLocked == true { throw Signaling.Refusal.locked }
+        if host.invalidOwnership { throw SessionReviewError(message: "Cannot verify active viewers. Refresh and try again.") }
+        if let sessions = host.sessions, !sessions.isEmpty {
+            guard mayAsk, retryStart == nil else {
+                throw SessionReviewError(message: "The remote Mac has an active viewer. Reconnect manually to take control.")
+            }
+            try await ask(.takeOver, token: token)
+            mayAsk = false
+            let before = Set(sessions.map(\.id))
+            host = try await api.status()
+            guard let current = host.sessions, Set(current.map(\.id)).isSubset(of: before),
+                  host.sameDevice != true, host.sessionLocked != true else { throw Signaling.Refusal.conflict }
+            acceptedViewers = Set(current.map(\.id))
+        }
+        if host.canOfferDesktop {
+            guard mayAsk else { throw Signaling.Refusal.conflict }
+            try await ask(.create, token: token)
+            mayAsk = false
+            let fresh = try await api.status()
+            guard generation == token, !Task.isCancelled, fresh.canOfferDesktop, fresh.url == host.url
+            else { throw Signaling.Refusal.conflict }
+            do {
+                let mode = try ScreenMode(size: CGSize(width: 1920, height: 1080), scale: 1)
+                _ = try await api.configureVirtual(mode, create: true)
+                host = try await api.status()
+                guard host.sessions?.isEmpty == true, host.displays.contains(where: { $0.kind == .virtual })
+                else { throw Signaling.Refusal.conflict }
+                workspaceNotice = "The remote virtual desktop stays available for your next connection."
+            } catch {
+                throw SessionReviewError(message: "Could not confirm the virtual desktop. Reconnect to check the display list.")
+            }
+        }
+        try Task.checkCancellation()
+        guard generation == token else { throw CancellationError() }
         let display = try host.selectedDisplay(preferred: displayStart?.display ?? options.screens.preferred)
         if displayStart == nil, host.platform == "macos", options.screens.lastExtended != true,
            let layout = options.screens.resume(for: host.displays) {
@@ -327,6 +489,7 @@ struct StreamStartup {
         let hevc = !downgrade && options.codec != .h264 && HEVCDecoder.available && host.codecs?.contains("H265") == true
         triedHEVC = hevc
         readout.serverVersion = host.update?.current
+        readout.serverUpdate = host.update
         let row = host.displays.first { $0.id == display }
         let screen = displayStart?.layout == .windows ? options.screens.seats?[display]?.screen : nil
         let (rtc, answer, started) = try await negotiate(api, display: display, row: row, screen: screen,
@@ -447,6 +610,7 @@ struct StreamStartup {
             }
             matcher?.onSelection = { [weak self] id in
                 guard let self, self.generation == token else { return }
+                if self.readout.activeDisplay != id { self.loadMonitor(id) }
                 self.readout.activeDisplay = id
                 self.displayKind = self.readout.displays.first { $0.id == id }?.kind ?? (id == "virtual" ? .virtual : .physical)
             }
@@ -457,21 +621,23 @@ struct StreamStartup {
             }
         }
         phase = .connecting("Waiting for video and controls…")
-        try await monitor(rtc, startup: StreamStartup(start: retryStart ?? started, canRetry: api.isLAN && retryStart == nil))
+        try await monitor(rtc, startup: StreamStartup(start: retryStart ?? started, canRetry: mayAsk && retryStart == nil))
     }
 
     private func negotiate(_ api: Signaling, display: String, row: Host.Display?, screen: NSScreen?,
                            hevc: Bool, token: Int) async throws -> (Receiver, Answer, ContinuousClock.Instant) {
         let destination = screen ?? NSApp.keyWindow?.screen ?? NSScreen.main
-        let initial = options.target(local: destination?.maximumFramesPerSecond ?? 60,
+        loadMonitor(display)
+        let initial = activeOptions.target(local: destination?.maximumFramesPerSecond ?? 60,
                                      remote: row?.refreshRate, multiple: linked != nil || group != nil || displayStart.map { $0.layout != .single } == true)
         readout.streamTarget = initial
-        let policy = StreamPolicy(display: row, hevc: hevc, options: options,
+        readout.captureEdge = videoLimit
+        let policy = StreamPolicy(display: row, hevc: hevc, options: activeOptions,
                                   headroom: destination?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1)
         do {
             do {
                 return try await offer(api, display: display, policy: policy, token: token)
-            } catch is Signaling.UnsupportedOffer where initial != .legacy {
+            } catch is Signaling.UnsupportedOffer where initial != .legacy && acceptedViewers.isEmpty {
                 guard generation == token, !Task.isCancelled else { throw CancellationError() }
                 receiver?.close()
                 pending = nil
@@ -484,8 +650,8 @@ struct StreamStartup {
         } catch {
             // A rejected Main10 offer must not force a route change or an
             // H.264 downgrade. Drain only this pane before retrying SDR.
-            guard generation == token, policy.hdr, !Task.isCancelled,
-                  !(error is URLError), !(error is CancellationError) else { throw error }
+            guard generation == token, policy.hdr, acceptedViewers.isEmpty, !Task.isCancelled,
+                  error is Signaling.UnsupportedOffer || error is DecodeStall || error is DecoderFailure else { throw error }
             receiver?.close()
             receiver = nil
             pending = nil
@@ -502,23 +668,66 @@ struct StreamStartup {
     private func offer(_ api: Signaling, display: String, policy: StreamPolicy, token: Int) async throws -> (Receiver, Answer, ContinuousClock.Instant) {
         guard generation == token else { throw CancellationError() }
         // A display stream has its own input channel but shares the host pasteboard.
+        let privacy = options.secureTransfers && api.isLAN
+        let transfer = privacy ? target?.tail.map { Signaling(endpoint: $0) } : api
+        let verify: @MainActor () async throws -> Signaling = { [weak self] in
+            guard let transfer, let self, generation == token, let (_, id) = remote else {
+                throw ViewerError("Transfers require a verified connection. Check Tailscale.")
+            }
+            if privacy {
+                let status = try await transfer.liveStatus()
+                guard generation == token, streamID == id, status.sameDevice == false,
+                      status.sessions?.contains(where: { $0.id == id }) == true,
+                      let url = status.url, let endpoint = try? Endpoint(url), endpoint == target?.tail
+                else { throw ViewerError("Cannot verify this session over HTTPS. Transfer canceled.") }
+            }
+            try Task.checkCancellation()
+            return transfer
+        }
         let clipboard = linked?.owner?.receiver?.clipboard ??
-            ClipboardSync(read: api.clipboardText, write: api.setClipboardText)
+            ClipboardSync(read: { try await verify().clipboardText() },
+                          write: { try await verify().setClipboardText($0) })
         if linked == nil {
-            if options.richPaste { clipboard.writeFormatted = api.formattedPaste }
-            if options.fileTransfers { clipboard.transfers = FileTransfers(api: api, computer: target?.name ?? "remote computer") }
+            if options.richPaste { clipboard.writeFormatted = { try await verify().formattedPaste($0, html: $1) } }
+            if options.fileTransfers, let transfer {
+                clipboard.transfers = FileTransfers(api: transfer, computer: target?.name ?? "remote computer",
+                    verify: { _ = try await verify() }, sessionID: { [weak self] in self?.streamID })
+            }
+            readout.transferRoute = transfer == nil ? "Blocked · HTTPS required" :
+                transfer?.isLAN == true ? "LAN · HTTP" : "Tailscale · HTTPS"
         }
         clipboard.allowUpload = options.clipboardToRemote
         clipboard.allowDownload = options.clipboardFromRemote
         let rtc = try Receiver(clipboard: clipboard, hevc: policy.hevc, hdr: policy.hdr, restrictMedia: secureOnly, linked: linked != nil)
-        rtc.renderMeter.configure(mode: options.mode, jitter: 0)
+        requestedHDR = policy.hdr
+        rtc.renderMeter.configure(mode: activeOptions.mode, jitter: 0)
         receiver = rtc
+        rtc.onUpdate = { [weak self, weak rtc] in
+            guard let self, self.generation == token, self.receiver === rtc else { return }
+            Task { await self.readout.refreshHost?() }
+        }
         rtc.onEnd = { [weak self, weak rtc] reason in
             guard let self, let rtc, generation == token, receiver === rtc else { return }
             (linked?.owner ?? self).endedByHost(reason)
         }
         let sdp = try await rtc.offer()
         guard generation == token else { throw CancellationError() }
+        // SDP generation can outlast the status used for display selection.
+        // Never let a stale approval replace a viewer that arrived meanwhile.
+        let latest = try await api.status(timeout: 4)
+        guard generation == token, !Task.isCancelled else { throw CancellationError() }
+        guard !latest.invalidOwnership, latest.sameDevice != true,
+              latest.displays.contains(where: { $0.id == display }) else { throw Signaling.Refusal.conflict }
+        if latest.sessionLocked == true { throw Signaling.Refusal.locked }
+        if latest.screenRecording == false || latest.accessibility == false { throw Signaling.Refusal.permission }
+        if let linked {
+            guard let primary = linked.owner?.streamID,
+                  latest.sessions?.contains(where: { $0.id == primary }) == true else { throw Signaling.Refusal.conflict }
+        } else if let sessions = latest.sessions {
+            let current = Set(sessions.map(\.id))
+            guard current.isSubset(of: acceptedViewers) else { throw Signaling.Refusal.conflict }
+            acceptedViewers = current
+        } else if !acceptedViewers.isEmpty { throw Signaling.Refusal.conflict }
         var offer = policy.offer(sdp, display: display, client: clientID, limit: videoLimit)
         if let rate = readout.streamTarget {
             offer.fps = rate.fps
@@ -526,15 +735,35 @@ struct StreamStartup {
             rtc.renderMeter.setRate(rate.fps)
         }
         // Finish in-flight offers even after cancellation to close the exact session created.
-        let pending = Task { try await api.exchange(offer) }
+        let initialOffer = offer
+        let pending = Task { try await api.exchange(initialOffer) }
         self.pending = pending
         pendingAPI = api
-        let answer = try await pending.value
+        let answer: Answer
+        do { answer = try await pending.value }
+        catch Signaling.Refusal.reverse where !api.isLAN && linked == nil && mayAsk {
+            self.pending = nil
+            pendingAPI = nil
+            try await ask(.reverse, token: token)
+            let current = try await api.status()
+            guard generation == token, !Task.isCancelled, current.sameDevice == false,
+                  current.sessions?.isEmpty == true, current.sessionLocked != true,
+                  current.displays.contains(where: { $0.id == display }) else { throw Signaling.Refusal.conflict }
+            offer.switchDirection = true
+            mayAsk = false
+            let approved = offer
+            let retry = Task { try await api.exchange(approved) }
+            self.pending = retry
+            pendingAPI = api
+            answer = try await retry.value
+        }
         guard generation == token else { throw CancellationError() }
         self.pending = nil
         pendingAPI = nil
+        acceptedViewers.removeAll()
         remote = (api, answer.sessionID)
-        try await rtc.accept(answer.sdp)
+        do { try await rtc.accept(answer.sdp) }
+        catch { throw DecoderFailure() }
         let started = ContinuousClock.now
         if policy.hdr {
             // Some peers accept Main10 but never produce a decodable picture.
@@ -823,6 +1052,8 @@ struct StreamStartup {
         job = Task { [self] in
             do {
                 readout.serverVersion = owner.readout.serverVersion
+                readout.serverUpdate = owner.readout.serverUpdate
+                readout.transferRoute = owner.readout.transferRoute
                 let row = owner.readout.displays.first { $0.id == display }
                 let (rtc, _, started) = try await negotiate(api, display: display, row: row, screen: group.destination(display),
                                                    hevc: owner.triedHEVC, token: token)
@@ -837,6 +1068,7 @@ struct StreamStartup {
 
     func setLinkedMode(_ mode: PlaybackMode) {
         options.mode = mode
+        readout.displayOptions.mode = mode
         readout.mode = mode
         receiver?.renderMeter.configure(mode: mode, jitter: (readout.value.jitterMS ?? 0) / 1000)
     }
@@ -904,7 +1136,7 @@ struct StreamStartup {
         readout.manual = matcher.manual
     }
 
-    private struct StalledLAN: Error { let start: ContinuousClock.Instant }
+    private struct StalledTransport: Error { let start: ContinuousClock.Instant }
     private enum StartupTimeout: String, LocalizedError {
         case transport = "WebRTC did not connect in time."
         case channels = "Video and controls did not start in time."
@@ -946,7 +1178,7 @@ struct StreamStartup {
             } else { unavailable = nil }
             if rtc.controlsReady && !rtc.ready && now - start > .milliseconds(900) { rtc.requestPicture() }
             if rtc.ready {
-                if wasHidden && !NSApp.isHidden && surface?.window?.isMiniaturized != true {
+                if wasHidden && !NSApp.isHidden && surface?.visibleForPlayback == true {
                     nextSample = now
                 }
                 rtc.acknowledgeVideo()
@@ -990,20 +1222,32 @@ struct StreamStartup {
                 if phase != .live {
                     phase = .live
                     if let target, let (api, id) = remote {
-                        readout.mode = options.mode
-                        readout.profile = options.videoProfile
+                        if readout.activeDisplay != nil {
+                            readout.configureMonitor = { [weak self] next, save in
+                                guard let self, generation == token else { return }
+                                configureMonitor(next, remember: save)
+                            }
+                        }
                         if !rateFallback {
                             readout.setProfile = { [weak self, weak rtc] profile in
                                 guard let self, let rtc, generation == token, receiver === rtc else { return }
-                                options.videoProfile = profile
-                                readout.profile = profile
-                                governor = StreamGovernor()
-                                tune(rtc, sample: VideoPerformance())
+                                var value = readout.displayOptions
+                                value.profile = profile
+                                configureMonitor(value, remember: readout.remembered)
                             }
                         }
                         readout.changeMode = { [weak self] mode in
                             guard let self, generation == token else { return }
-                            if let linked { linked.owner?.readout.changeMode?(mode); return }
+                            if readout.remembered {
+                                var value = readout.displayOptions
+                                value.mode = mode
+                                configureMonitor(value, remember: true)
+                                return
+                            }
+                            if let linked, let owner = linked.owner, !owner.readout.remembered {
+                                owner.readout.changeMode?(mode)
+                                return
+                            }
                             ViewerOptions.savePlayback(mode, for: target.id)
                             setLinkedMode(mode)
                             group?.setMode(mode)
@@ -1026,7 +1270,10 @@ struct StreamStartup {
                             guard let receiver = self?.receiver else { return }
                             let status = try? await api.liveStatus()
                             guard let self, generation == token, self.receiver === receiver else { return }
-                            if let status { refreshDisplays(status) }
+                            if let status {
+                                refreshDisplays(status)
+                                readout.serverUpdate = status.update
+                            }
                             if readout.diagnosticsVisible {
                                 let details = try? await api.encoderStats(id)
                                 guard generation == token, self.receiver === receiver, !Task.isCancelled else { return }
@@ -1086,6 +1333,7 @@ struct StreamStartup {
                     let visible = surface?.visibleForPlayback == true && !readout.switching
                     switch presentation.check(sample, since: previous, visible: visible) {
                     case .flush:
+                        readout.event(.rendererReset)
                         rtc.requestPicture()
                         readout.rendererBlocked = true
                         surface?.suspendInput()
@@ -1118,6 +1366,7 @@ struct StreamStartup {
                     if now - lastFrame > .seconds(3), receiving || unavailable != nil || readout.stalled || silentLoss {
                         rtc.requestPicture()
                         if !readout.stalled {
+                            readout.event(.stalled)
                             readout.stalled = true
                             surface?.suspendInput()
                             surface?.showNotice("Waiting for video · Keyboard capture released")
@@ -1127,7 +1376,7 @@ struct StreamStartup {
                         if now - lastFrame > .seconds(12) { throw SessionLoss() }
                     }
                     if readout.syncedAudio != rtc.synchronizedAudio { readout.syncedAudio = rtc.synchronizedAudio }
-                    rtc.renderMeter.configure(mode: options.mode, jitter: sample?.jitter ?? 0)
+                    rtc.renderMeter.configure(mode: activeOptions.mode, jitter: sample?.jitter ?? 0)
                     var performance = sample?.performance(since: previous) ?? VideoPerformance()
                     performance.idle = health.idle && !receiving && !readout.stalled
                     performance.resumed = readout.value.idle && !performance.idle
@@ -1135,6 +1384,7 @@ struct StreamStartup {
                         readout.totalMbps = group.bandwidth(primary: performance.mbps)
                         group.evaluateQuality()
                     }
+                    if performance.pathChanged { readout.event(.pathChange) }
                     readout.record(performance)
                     tune(rtc, sample: performance)
                     previous = sample
@@ -1146,7 +1396,7 @@ struct StreamStartup {
                 let checking = state == .connecting && rtc.peer.iceConnectionState == .checking
                 switch startup.action(at: now, checking: checking, video: video, controls: controls) {
                 case .wait: break
-                case .retryLAN: throw StalledLAN(start: startup.start)
+                case .retryTransport: throw StalledTransport(start: startup.start)
                 case .timeout:
                     if video { throw StartupTimeout.controls }
                     if controls { throw StartupTimeout.video }
@@ -1159,17 +1409,33 @@ struct StreamStartup {
 
     private func tune(_ rtc: Receiver, sample: VideoPerformance) {
         guard let (api, id) = remote, !readout.switching, !readout.preparing, !Task.isCancelled else { return }
-        let hidden = NSApp.isHidden || surface?.window?.isMiniaturized == true
+        let now = ContinuousClock.now
+        let covered = readout.displayOptions.reduceCovered && surface?.window != nil && surface?.visibleForPlayback == false
+        if !covered { coveredSince = nil } else if coveredSince == nil { coveredSince = now }
+        let hidden = NSApp.isHidden || surface?.window?.isMiniaturized == true ||
+            (coveredSince.map { now - $0 >= .seconds(3) } ?? false)
         if wasHidden && !hidden { rtc.requestPicture() }
         wasHidden = hidden
-        guard tuning == nil, tuningFailures < 3, !rateFallback else { return }
+        guard tuning == nil, !rateFallback,
+              retryTuningAfter.map({ ContinuousClock.now >= $0 }) ?? true else { return }
         let row = readout.displays.first { $0.id == readout.activeDisplay }
+        let options = activeOptions
+        let hdrPossible = options.allowHDR && options.codec != .h264 && row?.hdr == true &&
+            (surface?.window?.screen?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1) > 1
+        let note = hdrPossible != requestedHDR ? "HDR capabilities changed. Reconnect to renegotiate color." : nil
+        if readout.colorNote != note { readout.colorNote = note }
+        if !hidden { fitStream(row, rtc: rtc) }
+        guard sizing == nil else { return }
         let base = options.target(local: surface?.window?.screen?.maximumFramesPerSecond ?? 60,
                                   remote: row?.refreshRate, multiple: linked != nil || group != nil)
         let wanted = governor.next(base: base, sample: sample, visible: !hidden,
                                    background: options.backgroundVideo, automatic: options.videoProfile == .automatic,
-                                   presenting: surface?.visibleForPlayback == true && !readout.inputBlocked)
-        guard wanted != readout.streamTarget else { return }
+                                   presenting: surface?.visibleForPlayback == true && !readout.inputBlocked,
+                                   appliedFPS: readout.streamTarget?.fps)
+        guard wanted != readout.streamTarget else {
+            if readout.retryRate != nil { readout.retryRate = nil; readout.rateNote = nil }
+            return
+        }
         tuning = Task { [weak self, weak rtc] in
             do {
                 try await api.updateStream(wanted, session: id)
@@ -1179,13 +1445,25 @@ struct StreamStartup {
                 rtc.renderMeter.setRate(wanted.fps)
                 if !hidden { rtc.requestPicture() }
                 tuningFailures = 0
+                retryTuningAfter = nil
+                readout.retryRate = nil
                 tuning = nil
             } catch {
                 guard let self, let rtc, receiver === rtc, !Task.isCancelled else { return }
-                tuningFailures += 1
-                if tuningFailures >= 3 {
+                if error as? Signaling.Refusal == .rateUnsupported {
                     readout.rateNote = "Live rate changes unavailable. Keeping the current stream."
+                    rateFallback = true
                     readout.setProfile = nil
+                    readout.retryRate = nil
+                } else {
+                    tuningFailures = min(5, tuningFailures + 1)
+                    retryTuningAfter = .now + .seconds(1 << tuningFailures)
+                    readout.rateNote = "Rate change delayed. Retrying automatically."
+                    readout.retryRate = { [weak self, weak rtc] in
+                        guard let self, let rtc, receiver === rtc else { return }
+                        retryTuningAfter = nil
+                        tune(rtc, sample: VideoPerformance())
+                    }
                 }
                 tuning = nil
             }
@@ -1195,6 +1473,8 @@ struct StreamStartup {
     private func endedByHost(_ reason: String) {
         guard !intentionalEnd else { return }
         intentionalEnd = true
+        readout.event(.conflict)
+        failureReport = readout.report(lan: isLAN, audio: playback)
         disconnect()
         phase = .failed(reason + " Reconnect manually to resume.")
     }
@@ -1218,20 +1498,29 @@ struct StreamStartup {
     func disconnect() {
         resumeFullScreen = false
         generation += 1
+        consent?.resume(returning: false)
+        consent = nil
         recoveryTask?.cancel()
         recoveryTask = nil
         job?.cancel()
         job = nil
         closeTransport()
         reservations.removeAll()
+        temporaryMonitors.removeAll()
         phase = .idle
     }
 
     private func closeTransport() {
+        sizing?.cancel()
+        sizing = nil
+        unsupportedSizing = false
+        coveredSince = nil
+        sizeCandidate = nil
         tuning?.cancel()
         tuning = nil
         governor = StreamGovernor()
         tuningFailures = 0
+        retryTuningAfter = nil
         wasHidden = false
         rateFallback = false
         if linked == nil { receiver?.clipboard?.transfers?.cancel() }

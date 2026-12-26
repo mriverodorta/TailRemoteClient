@@ -39,7 +39,7 @@ swiftc "${common[@]}" Sources/Protocol.swift Tests/Checks.swift -o "$work/checks
 swiftc "${common[@]}" Sources/{Protocol,LocalNetwork,LANPasscodes}.swift Tests/PasscodeTests.swift -o "$work/passcodes"
 "$work/passcodes" save "$work/pairings"
 "$work/passcodes" verify "$work/pairings"
-swiftc "${common[@]}" "${rtc[@]}" -whole-module-optimization -D VIEWER_TESTS ${flags[@]+"${flags[@]}"} Sources/*.swift Tests/{DiscoveryTests,DisplayTests,Improvements,Loopback}.swift -o "$work/loop"
+swiftc "${common[@]}" "${rtc[@]}" -whole-module-optimization -D VIEWER_TESTS ${flags[@]+"${flags[@]}"} Sources/*.swift Tests/{DiscoveryTests,DisplayTests,Improvements,TransferHTTP,Loopback}.swift -o "$work/loop"
 "$work/loop" "$@" 2>"$work/rtc.log" || { grep 'Test failed' "$work/rtc.log" || true; exit 1; }
 if $test_only; then
     swiftc "${common[@]}" -swift-version 6 -warnings-as-errors -F "$fw" -whole-module-optimization -emit-sil Sources/*.swift -o /dev/null

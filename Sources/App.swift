@@ -134,6 +134,7 @@ struct ViewerWindow: View {
     @ViewState private var removing = false
     @ViewState private var hasPairings = false
     @ViewState private var lanStatus = ""
+    @ViewState private var peerInfo: TailPeer?
     @ViewState private var forgetting = false
     @ViewState private var forgetError = false
     @FocusState private var focused: Bool
@@ -169,6 +170,16 @@ struct ViewerWindow: View {
                         savedComputer(current)
                     } else { home }
                 }
+            case .confirm(let choice):
+                VStack(spacing: 16) {
+                    Image(systemName: "display.2").font(.system(size: 40)).foregroundStyle(.orange)
+                    Text(session.target?.name ?? "Remote computer").font(.title2.bold())
+                    Text(choice.detail).multilineTextAlignment(.center).frame(maxWidth: 370)
+                    HStack {
+                        Button("Cancel") { session.disconnect() }.keyboardShortcut(.cancelAction)
+                        Button(choice.rawValue) { session.approve() }.buttonStyle(.borderedProminent)
+                    }.controlSize(.large)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             case .connecting(let status):
                 VStack(spacing: 20) {
                     ProgressView()
@@ -182,6 +193,11 @@ struct ViewerWindow: View {
                     Image(systemName: "display.trianglebadge.exclamationmark")
                         .font(.system(size: 44)).foregroundStyle(.orange)
                     Text("Couldn’t connect").font(.title2.bold())
+                    DisclosureGroup("Preview Diagnostics") {
+                        ReportPreview(text: session.failureReport.isEmpty ?
+                            "TailRemote Client " + SessionReport.clientBuild + " · Connection unavailable" :
+                            session.failureReport)
+                    }.frame(maxWidth: 480)
                     Text(message).multilineTextAlignment(.center).frame(maxWidth: 390)
                     HStack {
                         Button("Back") { session.disconnect() }.keyboardShortcut(.cancelAction)
@@ -368,6 +384,9 @@ struct ViewerWindow: View {
             Label(computer.tail == nil ? "Local network only" : ViewerOptions.read(computer.pairingDestination).policy.rawValue,
                   systemImage: computer.tail == nil ? "network" : "arrow.triangle.swap")
                 .font(.callout).foregroundStyle(.secondary)
+            if let info = peerInfo, !info.summary.isEmpty {
+                Text(info.summary).font(.caption).foregroundStyle(.secondary)
+            }
             Button { connect() } label: {
                 Label("Connect", systemImage: "arrow.right.circle.fill")
                     .fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 27)
@@ -377,7 +396,18 @@ struct ViewerWindow: View {
                 Button { configuring = computer } label: { Label("Settings", systemImage: "slider.horizontal.3") }
                 Menu {
                     if computer.tail != nil {
+                        Button("Encrypt files and clipboard · Allow direct media") {
+                            session.connect(computer.destination(), encrypted: true)
+                        }
                         Button("Use Tailscale Only") { connect(tailscaleOnly: true) }
+                        if let endpoint = computer.tail, let id = peerInfo?.wakeID {
+                            Button("Wake via TailRemote") {
+                                Task {
+                                    do { wakeMessage = try await NetworkPeers.wake(endpoint, expected: id) }
+                                    catch { wakeMessage = error.localizedDescription }
+                                }
+                            }
+                        }
                     }
                     if let key = computer.pairingDestination, ViewerOptions.read(key).policy == .automatic || computer.tail == nil {
                         Button("Pair with LAN…") { connect(tailscaleOnly: false, pairLAN: true) }
@@ -408,12 +438,18 @@ struct ViewerWindow: View {
         .background(Color(nsColor: .controlBackgroundColor))
         .task(id: computer) {
             lanStatus = ""
+            peerInfo = nil
             while !Task.isCancelled {
                 let state = await computer.availability()
                 guard !Task.isCancelled else { return }
                 let text = await computer.lanDetail(state)
                 guard !Task.isCancelled else { return }
                 lanStatus = text
+                if let endpoint = computer.tail {
+                    let info = await DiscoveryChecks.shared.directory().metadata(endpoint)
+                    guard !Task.isCancelled else { return }
+                    peerInfo = info
+                }
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
             }
         }

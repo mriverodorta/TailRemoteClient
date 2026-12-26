@@ -44,9 +44,21 @@ struct Host: Decodable {
     // Capabilities are optional, including on hosts with a newer version string.
     struct Update: Decodable {
         let current: String?
+        var available, state, notes: String?
+        var progress: Double?
         init(from decoder: Decoder) throws {
             // A differently shaped update feed must never block a connection.
             struct Info: Decodable { let current: String }
+            struct Details: Decodable {
+                var available, state, notes: String?
+                var progress: Double?
+            }
+            if let detail = try? Details(from: decoder) {
+                available = detail.available.map { String($0.prefix(64)) }
+                state = detail.state
+                notes = detail.notes.map { String($0.prefix(1600)) }
+                progress = detail.progress.map { min(1, max(0, $0)) }
+            }
             current = try? Info(from: decoder).current
         }
     }
@@ -96,8 +108,18 @@ struct Host: Decodable {
     }
     let platform: String?
     var sessions: [Connection]?
+    var invalidOwnership = false
+    var virtualDisplays: Bool?
+    var sessionLocked: Bool?
     let sameDevice, screenRecording, accessibility: Bool?
     let displays: [Display]
+
+    // Some Mac hosts omit a feature flag. Require positive permission and ownership evidence.
+    var canOfferDesktop: Bool {
+        platform == "macos" && displays.isEmpty && virtualDisplays != false && !invalidOwnership &&
+            sameDevice == false && screenRecording == true && accessibility == true &&
+            sessions?.isEmpty == true && sessionLocked != true
+    }
 
     var streamingVirtualDisplay: Bool {
         guard sameDevice == true, let sessions, sessions.count == 1,
@@ -118,6 +140,50 @@ struct Host: Decodable {
             throw ViewerError("The remote computer has no available display.")
         }
         return display.id
+    }
+}
+
+extension Host {
+    private enum Key: String, CodingKey {
+        case platform, sessions, sameDevice, screenRecording, accessibility, displays, wakeablePeers, update,
+             codecs, lan, direct, url, virtualDisplays, sessionLocked, connections
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        // Authorization and identity must remain strict. An unknown owner never grants control.
+        sameDevice = try c.decodeIfPresent(Bool.self, forKey: .sameDevice)
+        accessibility = try c.decodeIfPresent(Bool.self, forKey: .accessibility)
+        screenRecording = try c.decodeIfPresent(Bool.self, forKey: .screenRecording)
+        url = try c.decodeIfPresent(String.self, forKey: .url)
+        platform = try c.decodeIfPresent(String.self, forKey: .platform)
+        displays = try c.decode([Display].self, forKey: .displays)
+        guard Set(displays.map(\.id)).count == displays.count, displays.allSatisfy({ !$0.id.isEmpty })
+        else { throw ViewerError("Ambiguous display list. Refresh the host.") }
+        codecs = try? c.decode([String].self, forKey: .codecs)
+        lan = try? c.decode([LAN].self, forKey: .lan)
+        direct = try? c.decode(Direct.self, forKey: .direct)
+        update = try? c.decode(Update.self, forKey: .update)
+        wakeablePeers = try? c.decode(WakeList.self, forKey: .wakeablePeers)
+        virtualDisplays = try c.decodeIfPresent(Bool.self, forKey: .virtualDisplays)
+        sessionLocked = try c.decodeIfPresent(Bool.self, forKey: .sessionLocked)
+        sessions = try? c.decode([Connection].self, forKey: .sessions)
+        let ids = sessions?.map(\.id) ?? []
+        let total = try? c.decode(Int.self, forKey: .connections)
+        invalidOwnership = (c.contains(.sessions) && sessions == nil) ||
+            (c.contains(.connections) && total != ids.count) || ids.contains("") || Set(ids).count != ids.count
+        if invalidOwnership { sessions = nil }
+    }
+}
+
+extension Host.Connection {
+    private enum Key: String, CodingKey { case id, width, height, fps, framesEncoded }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        id = try c.decode(String.self, forKey: .id)
+        width = try? c.decode(Int.self, forKey: .width)
+        height = try? c.decode(Int.self, forKey: .height)
+        fps = try? c.decode(Double.self, forKey: .fps)
+        framesEncoded = try? c.decode(Int.self, forKey: .framesEncoded)
     }
 }
 
@@ -189,6 +255,7 @@ struct Offer: Encodable {
     var codec = "H264"
     var preferredCodec: String?
     var hdr: Bool?
+    var switchDirection: Bool?
     var hevcLevel: Int?
     var maxWidth: Int?
     var maxHeight: Int?
@@ -200,6 +267,16 @@ struct Point: Equatable {
 }
 
 enum Geometry {
+    static func actual(_ pixels: CGSize, in area: CGRect, scale: CGFloat, offset: inout CGPoint) -> CGRect {
+        guard scale > 0 else { return .zero }
+        let w = pixels.width / scale, h = pixels.height / scale
+        let dx = max(0, (w - area.width) / 2), dy = max(0, (h - area.height) / 2)
+        offset.x = min(dx, max(-dx, offset.x))
+        offset.y = min(dy, max(-dy, offset.y))
+        func align(_ x: CGFloat) -> CGFloat { (x * scale).rounded() / scale }
+        return CGRect(x: align(area.midX - w / 2 + offset.x), y: align(area.midY - h / 2 + offset.y), width: w, height: h)
+    }
+
     static func fit(_ size: CGSize, in bounds: CGRect) -> CGRect {
         guard size.width > 0, size.height > 0 else { return .zero }
         let scale = min(bounds.width / size.width, bounds.height / size.height)

@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## [1.7.1](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.7.1) · Display preferences, safer connections and encrypted transfers
+
+Open **Connection details** to adjust each display or compare 30-second benchmarks. To require encrypted file and clipboard requests with LAN video, open **Settings → Privacy** and reconnect.
+
+### Connection safety and performance
+
+- Check for existing viewers before connecting. Ask separately before taking over a session, reversing control or adding a desktop on a Mac without a display. Recheck ownership before negotiation.
+- Keep usable displays when optional host details are unreadable. Keep input paused until a scaled physical or virtual picture matches the selected display.
+- Adapt to sustained loss below 10 FPS during active video. Reset the latency baseline after a route change and use the current frame budget for decoder pressure. Retry temporary rate failures separately from video format failures.
+- Retry a stalled WebRTC connection once before video or controls arrive. Keep Tailscale-only sessions on Tailscale.
+- Use the latest pointer position during congestion, combine compatible trackpad scroll events and skip compressed HEVC payload runs when locating frame boundaries.
+
+### Display and network controls
+
+- Choose Low Data for 30 FPS, a 3 Mbps cap and up to 1080p on compatible hosts. Fit the Single stream to the local window or preserve text detail. Remember profile, playback mode, HDR and background behavior per display.
+- Enable Actual pixels and pan with Option-scroll. Press Control-Option-Command-0 to reset to Fit. Pin the full-screen toolbar or show compact readings over video.
+- Optionally lower the bandwidth of a covered viewer independently. Request a fresh picture when it returns.
+- See peer details, refresh discovery on demand and request wake for eligible saved computers. See available server updates without installing them.
+- Preview a local diagnostic report before copying. Run a 30-second benchmark and compare with the previous result in memory.
+
+### Transfers
+
+- Require verified HTTPS for file and clipboard requests while keeping trusted LAN video. LAN setup still uses HTTP unless you choose HTTPS setup or Tailscale only.
+- Confirm application drops on supported Macs. Recheck the destination before delivery and report pending drops without replaying them.
+- See item progress, throughput and completed items. Check download space, retry confirmed failures and keep existing files. Prepare clipboard images and copy downloads off the main thread.
+
 ## [1.7.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.7.0) · Adaptive streaming, display controls and file transfers
 
 ### Video and connection reliability

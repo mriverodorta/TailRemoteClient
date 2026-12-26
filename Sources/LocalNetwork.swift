@@ -88,7 +88,7 @@ enum MediaPath {
 }
 
 enum LocalCommand {
-    static func output(_ executable: String, _ arguments: [String]) -> String? {
+    static func output(_ executable: String, _ arguments: [String], timeout: Int = 5) -> String? {
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
@@ -96,7 +96,7 @@ enum LocalCommand {
         process.standardError = FileHandle.nullDevice
         do { try process.run() } catch { return nil }
         let reader = pipe.fileHandleForReading
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(timeout)
         var result = Data()
         var slot = pollfd(fd: reader.fileDescriptor, events: Int16(POLLIN), revents: 0)
         // Poll in short intervals so cancellation, oversized output and a

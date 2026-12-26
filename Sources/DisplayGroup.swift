@@ -488,7 +488,7 @@ struct DisplayCanvas {
     }
 
     func setMode(_ mode: PlaybackMode) {
-        for pane in panes { pane.session.setLinkedMode(mode) }
+        for pane in panes where !pane.session.readout.remembered { pane.session.setLinkedMode(mode) }
     }
 
     func checkTopology(_ rows: [Host.Display]) {

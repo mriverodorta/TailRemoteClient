@@ -41,7 +41,7 @@ struct DisplayBarrier {
     // scale factor instead of scaling the new long edge to the offer limit.
     // Verify the actual raster against this stream and the acknowledged mode.
     mutating func needsVerification(count: Int, size: CGSize, now: ContinuousClock.Instant) -> Bool {
-        guard limit != nil, display?.isVirtual == true, count > self.count, !matches(size),
+        guard display != nil, count > self.count, !matches(size),
               now - started >= .milliseconds(300), now - started < .seconds(10),
               lastProbe.map({ now - $0 >= .seconds(1) }) ?? true else { return false }
         lastProbe = now
@@ -49,7 +49,10 @@ struct DisplayBarrier {
     }
 
     mutating func verify(_ status: Host, session: String) {
-        guard let display, status.displays.contains(where: { display.sameMode(as: $0) }),
+        guard let display, let row = status.displays.first(where: { $0.id == display.id }),
+              row.kind == display.kind, row.pixelWidth == display.pixelWidth, row.pixelHeight == display.pixelHeight,
+              row.width == display.width, row.height == display.height,
+              status.sessions?.filter({ $0.id == session }).count == 1,
               let w = display.pixelWidth, let h = display.pixelHeight, min(w, h) > 0,
               let stream = status.sessions?.first(where: { $0.id == session }),
               let x = stream.width, let y = stream.height, x > 0, y > 0, x <= w, y <= h else { return }

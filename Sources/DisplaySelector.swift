@@ -144,6 +144,10 @@ enum DisplayMap {
 extension VideoReadout {
     // Reserve only shortcuts with an available destination. Zero restores Automatic.
     func displayShortcut(_ code: UInt16, flags: NSEvent.ModifierFlags, repeated: Bool) -> Bool {
+        if code == 29, actualPixels, flags.intersection([.control,.command,.option,.shift]) == [.control,.command,.option] {
+            if !repeated { actualPixels = false }
+            return true
+        }
         guard let chooseDisplay, !displays.isEmpty,
               flags.intersection([.control,.command,.option,.shift]) == [.control,.command],
               let index = [29,18,19,20,21,23,22,26,28,25].firstIndex(of: Int(code)),

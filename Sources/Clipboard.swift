@@ -6,8 +6,8 @@ import WebRTC
 @MainActor final class ClipboardSync {
     static let limit = 2 * 1024 * 1024
     private let board: NSPasteboard
-    private let read: () async throws -> String
-    private let write: (String) async throws -> Void
+    private let read: @MainActor () async throws -> String
+    private let write: @MainActor (String) async throws -> Void
     private var remoteChange: Int?
     private struct CopyIntent {
         let count: Int
@@ -24,8 +24,8 @@ import WebRTC
     var allowDownload = true { didSet { if !allowDownload { cancelCopy() } } }
     var onError: ((String) -> Void)?
 
-    init(board: NSPasteboard = .general, read: @escaping () async throws -> String,
-         write: @escaping (String) async throws -> Void) {
+    init(board: NSPasteboard = .general, read: @escaping @MainActor () async throws -> String,
+         write: @escaping @MainActor (String) async throws -> Void) {
         self.board = board
         self.read = read
         self.write = write
@@ -72,10 +72,7 @@ import WebRTC
             sources = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
             guard !sources.isEmpty else { return false }
         } else if !types.contains(.string), !types.contains(.URL), types.contains(.png) || types.contains(.tiff) {
-            if let png = board.data(forType: .png) { image = png }
-            else if let tiff = board.data(forType: .tiff) {
-                image = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
-            }
+            image = board.data(forType: .png) ?? board.data(forType: .tiff)
             guard image != nil else { return false }
         } else { return false }
         guard board.changeCount == change else { return false }
@@ -176,6 +173,8 @@ import WebRTC
     weak var sync: ClipboardSync?
     var onEnd: ((String) -> Void)?
     var onCursor: (() -> Void)?
+    var onUpdate: (() -> Void)?
+    private var nextUpdate = ContinuousClock.now
     var cursor = "default" {
         didSet { if oldValue != cursor { onCursor?() } }
     }
@@ -186,6 +185,12 @@ import WebRTC
             case "direction-switched": onEnd?("The direction of control changed.")
             case "session-locked": onEnd?("The remote computer locked the session.")
             default: break
+            }
+        } else if data.first == 0x16 {
+            // Use the event only as a hint. Fetch the authoritative, bounded status.
+            if data.count >= 9, .now >= nextUpdate {
+                nextUpdate = .now + .seconds(2)
+                onUpdate?()
             }
         } else if data.first == 0x11, data.count > 2, Int(data[data.startIndex + 1]) == data.count - 2 {
             cursor = String(data: data.dropFirst(2), encoding: .utf8) ?? "default"

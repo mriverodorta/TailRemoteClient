@@ -93,6 +93,8 @@ struct VideoSample {
             milliseconds = (decodeSeconds - earlier) * 1000 / Double(count)
         }
         var result = VideoPerformance(decodeMS: milliseconds, fps: fps)
+        result.pathChanged = path != nil && previous.path != nil && path != previous.path
+        if let packets, let prior = previous.packets { result.traffic = packets > prior }
         if let roundTripSeconds, roundTripSeconds.isFinite, roundTripSeconds >= 0 {
             result.rttMS = roundTripSeconds * 1000
         }
@@ -131,7 +133,7 @@ struct VideoSample {
 }
 
 struct VideoPerformance: Equatable {
-    var idle = false, resumed = false
+    var idle = false, resumed = false, traffic = false, pathChanged = false
     var sampledAt: TimeInterval = 0
     var decodeMS: Double?
     var fps: Double?

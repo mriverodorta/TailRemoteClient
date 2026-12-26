@@ -52,6 +52,25 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
     }
 }
 
+struct WheelSample {
+    let point: Point
+    var dx, dy: Float
+    let modifiers: UInt8
+    let pixel: Bool
+    let phase, momentum: UInt
+
+    var packet: Data { Wire.wheel(point, dx: dx, dy: dy, mods: modifiers, pixel: pixel) }
+    mutating func merge(_ next: Self) -> Bool {
+        guard pixel, next.pixel, modifiers == next.modifiers, point == next.point,
+              phase == next.phase, momentum == next.momentum,
+              dx * next.dx >= 0, dy * next.dy >= 0,
+              abs(dx + next.dx) <= 120, abs(dy + next.dy) <= 120 else { return false }
+        dx += next.dx
+        dy += next.dy
+        return true
+    }
+}
+
 @MainActor final class Receiver {
     private static let initializeWebRTC: Void = {
         RTCInitializeSSL()
@@ -107,6 +126,10 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
             }
         }
         return !audio.isDisjoint(with: video)
+    }
+    var onUpdate: (() -> Void)? {
+        get { clipboardChannel.onUpdate }
+        set { clipboardChannel.onUpdate = newValue }
     }
     var onCursor: (() -> Void)? {
         get { clipboardChannel.onCursor }
@@ -331,7 +354,69 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
         return totals
     }
 
+    private var motionRetry: Task<Void,Never>?
+    private var latestMotion: Data?
+    private var wheelFlush: Task<Void,Never>?
+    private var wheel: WheelSample?
+    private var lastWheel: ContinuousClock.Instant?
+
+    func scroll(_ sample: WheelSample, continuous: Bool) {
+        discardMotion()
+        if continuous, wheel?.merge(sample) == true { return }
+        flushWheel()
+        let now = ContinuousClock.now
+        if continuous, let lastWheel, now - lastWheel < .milliseconds(4) {
+            wheel = sample
+            wheelFlush = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(4))
+                if !Task.isCancelled { self?.flushWheel() }
+            }
+        } else {
+            _ = transmit(sample.packet, motion: false)
+            lastWheel = continuous ? now : nil
+        }
+    }
+
+    private func flushWheel() {
+        guard let wheel else { return }
+        wheelFlush?.cancel()
+        wheelFlush = nil
+        self.wheel = nil
+        lastWheel = .now
+        _ = transmit(wheel.packet, motion: false)
+    }
+    private func discardMotion() {
+        motionRetry?.cancel()
+        motionRetry = nil
+        latestMotion = nil
+    }
+    func finishInput() {
+        discardMotion()
+        flushWheel()
+        lastWheel = nil
+    }
+
     @discardableResult func send(_ data: Data, motion: Bool = false) -> Bool {
+        if !motion { finishInput() }
+        else { flushWheel() }
+        guard !closed, input.readyState == .open else { return false }
+        if motion, motionRetry != nil { latestMotion = data; return true }
+        if transmit(data, motion: motion) { return true }
+        guard motion else { return false }
+        // The free pointer can skip intermediate positions. Never replay it after a button or key.
+        latestMotion = data
+        motionRetry = Task { [weak self] in
+            for _ in 0..<12 {
+                try? await Task.sleep(for: .milliseconds(8))
+                guard !Task.isCancelled, let self, let data = self.latestMotion else { return }
+                if self.transmit(data, motion: true) { break }
+            }
+            self?.discardMotion()
+        }
+        return true
+    }
+
+    private func transmit(_ data: Data, motion: Bool) -> Bool {
         guard !closed, input.readyState == .open else { return false }
         let channel = motion && mouse?.readyState == .open ? (mouse ?? input) : input
         if motion && channel.bufferedAmount > 4096 { return false }
@@ -340,11 +425,13 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
 
     func close() {
         guard !closed else { return }
+        finishInput()
         playAudio(false)
         receivingAudio = false
         closed = true
         input.delegate = nil
         clipboardChannel.onEnd = nil
+        clipboardChannel.onUpdate = nil
         clipboardChannel.sync = nil
         if !linked { clipboard?.cancelCopy(); clipboard?.transfers?.cancel() }
         track.remove(meter)

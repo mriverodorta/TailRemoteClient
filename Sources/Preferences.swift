@@ -33,6 +33,7 @@ struct ViewerOptions: Codable, Equatable {
     var virtualHz = 0
     var backgroundVideo = true
     var fileTransfers = false
+    var secureTransfers = false
     var richPaste = false
     var extraButtons = true
     var allowHDR = true
@@ -59,6 +60,7 @@ struct ViewerOptions: Codable, Equatable {
         var virtualHz: Int?
         var backgroundVideo: Bool?
         var fileTransfers: Bool?
+        var secureTransfers: Bool?
         var richPaste: Bool?
         var extraButtons: Bool?
         var allowHDR: Bool?
@@ -80,6 +82,7 @@ struct ViewerOptions: Codable, Equatable {
             if virtualHz != nil { result.append("Virtual refresh rate") }
             if backgroundVideo != nil { result.append("Background video") }
             if fileTransfers != nil { result.append("File transfers") }
+            if secureTransfers != nil { result.append("Require HTTPS transfers") }
             if richPaste != nil { result.append("Formatted paste") }
             if extraButtons != nil { result.append("Mouse side buttons") }
             if allowHDR != nil { result.append("HDR") }
@@ -147,6 +150,7 @@ struct ViewerOptions: Codable, Equatable {
             fields.virtualHz = field("virtualHz")
             fields.backgroundVideo = field("backgroundVideo")
             fields.fileTransfers = field("fileTransfers")
+            fields.secureTransfers = field("secureTransfers")
             fields.richPaste = field("richPaste")
             fields.extraButtons = field("extraButtons")
             fields.allowHDR = field("allowHDR")
@@ -165,6 +169,7 @@ struct ViewerOptions: Codable, Equatable {
             unsafe = (required("policy") && fields.policy == nil)
                 || (required("clipboardToRemote") && fields.clipboardToRemote == nil)
                 || (required("clipboardFromRemote") && fields.clipboardFromRemote == nil)
+                || (dictionary["secureTransfers"] != nil && fields.secureTransfers == nil)
                 || (dictionary["richPaste"] != nil && fields.richPaste == nil)
                 || (dictionary["fileTransfers"] != nil && fields.fileTransfers == nil)
         }
@@ -193,6 +198,7 @@ struct ViewerOptions: Codable, Equatable {
             if let field = local.virtualHz { value.virtualHz = field }
             if let field = local.backgroundVideo { value.backgroundVideo = field }
             if let field = local.fileTransfers { value.fileTransfers = field }
+            if let field = local.secureTransfers { value.secureTransfers = field }
             if let field = local.richPaste { value.richPaste = field }
             if let field = local.extraButtons { value.extraButtons = field }
             if let field = local.allowHDR { value.allowHDR = field }
@@ -209,6 +215,7 @@ struct ViewerOptions: Codable, Equatable {
             value.clipboardToRemote = false
             value.clipboardFromRemote = false
             value.fileTransfers = false
+            value.secureTransfers = false
             value.richPaste = false
             value.resumeCapture = false
         }
@@ -226,6 +233,7 @@ struct ViewerOptions: Codable, Equatable {
         raw["clipboardToRemote"] = false
         raw["clipboardFromRemote"] = false
         raw["fileTransfers"] = false
+        raw["secureTransfers"] = false
         raw["richPaste"] = false
         raw["resumeCapture"] = false
         if let data = try? JSONSerialization.data(withJSONObject: raw) { store.set(data, forKey: name) }
@@ -253,6 +261,7 @@ struct ViewerOptions: Codable, Equatable {
         update("virtualHz", \.virtualHz)
         update("backgroundVideo", \.backgroundVideo)
         update("fileTransfers", \.fileTransfers)
+        update("secureTransfers", \.secureTransfers)
         update("richPaste", \.richPaste)
         update("extraButtons", \.extraButtons)
         update("allowHDR", \.allowHDR)

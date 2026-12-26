@@ -35,6 +35,7 @@ struct HEVCAccessUnit {
                 } else if type < 32 {
                     guard slices < 4096 else { return false }
                     slices += 1
+                    if slices == 1 { picture.reserveCapacity(bytes.count) }
                     if (16...23).contains(type) { randomAccess = true }
                     var length = UInt32(end - from).bigEndian
                     withUnsafeBytes(of: &length) { picture.append(contentsOf: $0) }
@@ -42,13 +43,19 @@ struct HEVCAccessUnit {
                 }
                 return true
             }
-            for i in src.indices {
-                if src[i] == 0 { zeros += 1; continue }
+            var i = 0
+            while i < src.count {
+                if src[i] == 0 { zeros += 1; i += 1; continue }
                 if src[i] == 1 && zeros >= 2 {
                     if let start, !append(start, i - zeros) { return false }
                     start = i + 1
                 } else if start == nil { return false }
                 zeros = 0
+                i += 1
+                // Skip payload runs. Only zero bytes can start another Annex B prefix.
+                if i < src.count, let next = memchr(base + i, 0, src.count - i) {
+                    i = UnsafeRawPointer(base).distance(to: UnsafeRawPointer(next))
+                } else { break }
             }
             guard let start else { return false }
             return append(start, src.count - zeros)

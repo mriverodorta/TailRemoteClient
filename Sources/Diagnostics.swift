@@ -13,6 +13,7 @@ enum VirtualDisplayAction {
     @Published var children = [VideoReadout]()
     @Published var totalMbps: Double?
     @Published var raster = CGSize.zero
+    @Published var transferRoute: String?
     @Published var routeNote: String?
     var toolbarBandwidth: String {
         guard layout == .combined && !isAdditional else { return value.bandwidthLabel }
@@ -21,12 +22,27 @@ enum VirtualDisplayAction {
     @Published var history = [VideoPerformance]()
     @Published var mode = PlaybackMode.balanced
     @Published var serverVersion: String?
+    @Published var serverUpdate: Host.Update?
+    var events: [SessionReport.Event] = []
     @Published var color: StreamColor?
     @Published var syncedAudio = false
     @Published var profile = VideoProfile.automatic
+    @Published var actualPixels = false {
+        didSet { desktop?.resetViewport() }
+    }
+    @Published var pinToolbar = false {
+        didSet { (desktop?.superview as? OverlaySurface)?.setPinned(pinToolbar) }
+    }
+    @Published var showHUD = false { didSet { desktop?.updateHUD() } }
+    @Published var displayOptions = MonitorOptions()
+    @Published var remembered = false
+    @Published var sizeNote: String?
+    @Published var colorNote: String?
+    var configureMonitor: ((MonitorOptions, Bool) -> Void)?
     var setProfile: ((VideoProfile) -> Void)?
     @Published var streamTarget: StreamTarget?
     @Published var encoderStats: EncoderStats?
+    @Published var retryRate: (() -> Void)?
     @Published var rateNote: String?
     @Published var serverFPS: Double?
     @Published var stalled = false
@@ -64,27 +80,56 @@ enum VirtualDisplayAction {
     var refreshHost: (() async -> Void)?
     var diagnosticsVisible = false
 
+    @Published var benchmarkStart: TimeInterval?
+    @Published var benchmarkResult: String?
+    @Published var captureEdge: Int?
+    // Only anonymized measurements survive a reconnect. Nothing goes to disk.
+    private static var priorBenchmark: String?
+
     func record(_ sample: VideoPerformance, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         var next = sample
         next.sampledAt = now
         value = next
+        if showHUD { desktop?.updateHUD() }
         if history.count >= 60 { history.removeFirst() }
         history.append(next)
+        if let start = benchmarkStart, now - start >= 30 {
+            let route = SessionToolbar.Route(rawValue: next.mediaRoute ?? "")?.description ?? "Unknown"
+            let result = "\(route) · \(profile.rawValue) · \(Int(raster.width)) × \(Int(raster.height))\n" +
+                SessionReport.summary(history.filter { $0.sampledAt >= start })
+            benchmarkResult = "Benchmark\n" + result + (Self.priorBenchmark.map { "\nPrior benchmark\n" + $0 } ?? "")
+            Self.priorBenchmark = result
+            benchmarkStart = nil
+        }
     }
 
     func reset() {
+        benchmarkStart = nil
+        benchmarkResult = nil
+        captureEdge = nil
+        actualPixels = false
+        pinToolbar = false
+        showHUD = false
         value = VideoPerformance()
         children = []
         totalMbps = nil
         raster = .zero
         routeNote = nil
+        transferRoute = nil
         history.removeAll()
+        serverUpdate = nil
         serverVersion = nil
         color = nil
         syncedAudio = false
         serverFPS = nil
         profile = .automatic
+        configureMonitor = nil
+        remembered = false
+        displayOptions = MonitorOptions()
+        sizeNote = nil
+        colorNote = nil
         setProfile = nil
+        retryRate = nil
         streamTarget = nil
         rateNote = nil
         encoderStats = nil
@@ -155,6 +200,7 @@ private struct StreamDetails: View {
     @ObservedObject var playback: Playback
     let setup: String
     @DiagnosticState private var chart = 0
+    @DiagnosticState private var snapshot: String?
 
     private var data: VideoPerformance { readout.value }
     private var history: [(time: Double, value: Double)] {
@@ -184,21 +230,36 @@ private struct StreamDetails: View {
                                                     startPoint: .top, endPoint: .bottom))
             }
             .chartXAxis(.hidden).chartXScale(domain: min(-59.0, history.first?.time ?? 0)...0.0).frame(height: 86)
+            DisclosureGroup("Viewing options") {
+                VStack(alignment: .leading) {
+                    Toggle("Actual pixels · Option-scroll to pan", isOn: $readout.actualPixels)
+                        .disabled(readout.layout == .combined)
+                    if readout.actualPixels { Button("Reset to Fit · ⌃⌥⌘0") { readout.actualPixels = false } }
+                    Toggle("Pin full-screen toolbar", isOn: $readout.pinToolbar)
+                    Toggle("Show compact statistics", isOn: $readout.showHUD)
+                }
+            }
+            if readout.configureMonitor != nil { MonitorControls(model: readout) }
             if readout.setProfile != nil {
                 Picker("This stream", selection: Binding(get: { readout.profile }, set: { readout.setProfile?($0) })) {
                     ForEach(VideoProfile.allCases, id: \.self) { Text($0.rawValue) }
-                }.help("For this session only. Edit custom caps and future defaults in Settings.")
+                }.help("Choose Remember on this display to keep the stream settings.")
             }
             VStack(spacing: 6) {
                 row("TailRemote Server", readout.serverVersion)
+                if let info = readout.serverUpdate { ServerNotice(info: info) }
                 row("Session setup", setup)
                 row("Media route", data.mediaRoute)
+                row("Clipboard and file requests", readout.transferRoute)
                 if let path = readout.encoderStats?.route, data.mediaRoute == "Tail" { row("Tailscale path", path) }
                 if let hz = readout.displays.first(where: { $0.id == readout.activeDisplay })?.refreshRate, hz > 0 {
                     row("Remote refresh", String(format: "%.0f Hz", hz))
                 }
                 if let target = readout.streamTarget { row("Requested", target.label) }
+                if let note = readout.sizeNote { Text(note).font(.caption) }
+                if let note = readout.colorNote { Text(note).font(.caption) }
                 if let note = readout.rateNote { Text(note).font(.caption).foregroundStyle(.secondary) }
+                if let retry = readout.retryRate { Button("Retry rate change", action: retry) }
                 if let stats = readout.encoderStats {
                     if let name = stats.encoderImplementation { row("Encoder", name) }
                     if let ms = stats.avgEncodeMs { row("Encoding", String(format: "%.2f ms", ms)) }
@@ -229,6 +290,9 @@ private struct StreamDetails: View {
                 row("Packet loss", data.loss.map { String(format: "%.2f%%", $0) })
                 row("Stream / renderer drops", "\(data.dropped.map(String.init) ?? "—") / \(data.rendererDrops.map(String.init) ?? "—")")
                 row("WebRTC freezes", data.freezes.map(String.init))
+                let prior = readout.history.dropLast().last
+                row("Last interval · drops", SessionReport.change(data.dropped, prior?.dropped) + " / " +
+                    SessionReport.change(data.rendererDrops, prior?.rendererDrops))
                 row("This stream", data.bandwidthLabel)
                 row("Audio", playback.status.isEmpty ? "Off" : playback.status)
             }.font(.callout)
@@ -242,6 +306,29 @@ private struct StreamDetails: View {
             }
             Picker("Playback", selection: Binding(get: { readout.mode }, set: { readout.changeMode?($0) })) {
                 ForEach(PlaybackMode.allCases, id: \.self) { Text($0.rawValue) }
+            }
+            DisclosureGroup("Diagnostics and benchmark") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Use the same motion for 30 seconds on each connection. RTT measures network round trips only.")
+                        .font(.caption).fixedSize(horizontal: false, vertical: true)
+                    if let start = readout.benchmarkStart {
+                        ProgressView(value: min(30, max(0, data.sampledAt - start)), total: 30)
+                        Button("Cancel benchmark") { readout.benchmarkStart = nil }
+                    } else {
+                        Button("Start 30-second benchmark") {
+                            snapshot = nil
+                            readout.benchmarkResult = nil
+                            readout.benchmarkStart = ProcessInfo.processInfo.systemUptime
+                        }
+                    }
+                    Button("Preview Diagnostics") {
+                        snapshot = readout.report(lan: setup == "LAN", audio: playback)
+                    }
+                    if let report = snapshot ?? readout.benchmarkResult { ReportPreview(text: report) }
+                    if snapshot != nil, readout.benchmarkResult != nil {
+                        Button("Show benchmark") { snapshot = nil }
+                    }
+                }.onChange(of: ObjectIdentifier(readout)) { snapshot = nil }
             }
             Text(readout.mode.detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }

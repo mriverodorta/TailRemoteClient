@@ -82,6 +82,14 @@ final class Signaling: DisplayAPI {
         http = Self.https
     }
 
+    #if VIEWER_TESTS
+    init(loopback port: UInt16) {
+        pair = nil
+        base = URL(string: "http://127.0.0.1:\(port)")!
+        http = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+    }
+    #endif
+
     init(lan: LANPair) {
         pair = lan
         base = lan.address.url
@@ -95,6 +103,28 @@ final class Signaling: DisplayAPI {
 
     deinit { if isLAN { http.invalidateAndCancel() } }
 
+    enum Refusal: LocalizedError {
+        case reverse, locked, conflict, denied, rateUnsupported, permission
+        var errorDescription: String? {
+            switch self {
+            case .reverse: "The other computer is controlling this Mac."
+            case .locked: "The remote session is locked. Unlock the host and reconnect."
+            case .conflict: "The host cannot accept this session right now."
+            case .denied: "Access denied. Check Tailscale access to this computer."
+            case .permission: "Check screen recording and input permissions on the remote computer."
+            case .rateUnsupported: "This server does not support live rate changes."
+            }
+        }
+        static func parse(_ data: Data) -> Self? {
+            struct Reply: Decodable { let code: String }
+            switch (try? JSONDecoder().decode(Reply.self, from: data))?.code {
+            case "reverse-control": return .reverse
+            case "session-locked": return .locked
+            case "permission-denied", "screen-recording-denied": return .permission
+            default: return nil
+            }
+        }
+    }
     struct InvalidPasscode: Error {}
     private struct UnsupportedOption: Error {}
     struct UnsupportedOffer: LocalizedError {
@@ -106,8 +136,9 @@ final class Signaling: DisplayAPI {
         _ = try await request("api/auth", method: "POST", body: payload, timeout: 3)
     }
 
-    func peers() async throws -> [TailPeer] {
-        try JSONDecoder().decode([TailPeer].self, from: await request("api/peers", timeout: 4))
+    func peers(force: Bool = false) async throws -> [TailPeer] {
+        try JSONDecoder().decode([TailPeer].self, from: await request("api/peers", timeout: force ? 10 : 4,
+                                                                    refresh: force))
     }
 
     func validNetwork() async -> Bool {
@@ -116,11 +147,12 @@ final class Signaling: DisplayAPI {
     }
 
     private func request(_ path: String, method: String = "GET", body: Data? = nil,
-                         timeout: TimeInterval = 12) async throws -> Data {
+                         timeout: TimeInterval = 12, refresh: Bool = false) async throws -> Data {
         if !(await validNetwork()) {
             throw ViewerError("The local network changed. Reconnect to the computer.")
         }
         var request = URLRequest(url: base.appendingPathComponent(path), timeoutInterval: timeout)
+        if refresh && path == "api/peers" { request.url?.append(queryItems: [.init(name: "refresh", value: "1")]) }
         request.httpMethod = method
         request.httpBody = body
         request.setValue(base.absoluteString, forHTTPHeaderField: "Origin")
@@ -128,6 +160,10 @@ final class Signaling: DisplayAPI {
         let (data, response) = try await http.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
+            if path == "api/offer", let refusal = Refusal.parse(data) { throw refusal }
+            if path.hasSuffix("/stream"), [400,404,405,422,501].contains(status) {
+                throw Refusal.rateUnsupported
+            }
             switch status {
             case 400 where path == "api/offer", 422 where path == "api/offer": throw UnsupportedOffer()
             case 400 where path == "api/displays" || path == "api/displays/virtual/mode" || path == "api/clipboard",
@@ -135,10 +171,10 @@ final class Signaling: DisplayAPI {
                 throw UnsupportedOption()
             case 401 where path == "api/auth": throw InvalidPasscode()
             case 401 where isLAN, 403 where isLAN: throw ViewerError("TailRemote denied LAN access. Check Direct Network on the host.")
-            case 401, 403: throw ViewerError("Access denied. Check Tailscale access to this computer.")
+            case 401, 403: throw Refusal.denied
             case 409 where path.hasPrefix("api/displays"):
                 throw ViewerError("The remote display is busy. Try again in a moment.")
-            case 409: throw ViewerError("The host cannot accept this session. Check for a connection in the opposite direction.")
+            case 409: throw Refusal.conflict
             default: throw ViewerError("The host returned HTTP \(status). Check the TailRemote address and host version.")
             }
         }
@@ -268,9 +304,25 @@ extension Signaling {
     func dropTarget(_ point: DropPoint) async -> TransferDestination {
         guard let data = try? await request("api/drop-target", method: "POST", body: JSONEncoder().encode(point), timeout: 2),
               let place = try? JSONDecoder().decode(TransferDestination.self, from: data),
-              place.kind == "desktop" || (place.kind == "folder" && place.path?.hasPrefix("/") == true)
+              place.validApp || place.kind == "desktop" || (place.kind == "folder" && place.path?.hasPrefix("/") == true)
         else { return .downloads }
         return place
+    }
+
+    enum DropResult: Equatable { case done, pending, manual }
+    func dropFiles(_ paths: [String], at point: DropPoint) async throws -> DropResult {
+        struct Delivery: Encodable {
+            var files: [String]
+            var paste = true
+            var x, y: Double
+            var display: String
+        }
+        struct Reply: Decodable { var pasted, dropped, pending: Bool? }
+        let delivery = Delivery(files: paths, x: point.x, y: point.y, display: point.display)
+        let data = try await request("api/clipboard", method: "POST", body: JSONEncoder().encode(delivery))
+        let reply = try JSONDecoder().decode(Reply.self, from: data)
+        if reply.pending == true { return .pending }
+        return (reply.pasted == true || reply.dropped == true) ? .done : .manual
     }
 
     func setFiles(_ paths: [String]) async throws {
@@ -285,6 +337,7 @@ extension Signaling {
         return req
     }
 
+    struct RejectedUpload: Error {}
     func upload(_ item: SendItem, to place: TransferDestination, progress: TransferProgress) async throws -> String {
         struct Result: Decodable { let path: String; let size: Int64 }
         var req = try await transferRequest("upload")
@@ -302,6 +355,9 @@ extension Signaling {
         if let path = place.path { header(path, "X-Destination-Path") }
         let result = item.directory ? try await http.upload(for: req, from: Data(), delegate: progress)
                                     : try await http.upload(for: req, fromFile: item.url, delegate: progress)
+        if let status = (result.1 as? HTTPURLResponse)?.statusCode, [400,403,413,422,429].contains(status) {
+            throw RejectedUpload()
+        }
         guard (result.1 as? HTTPURLResponse)?.statusCode == 200,
               let reply = try? JSONDecoder().decode(Result.self, from: result.0), reply.size == item.size,
               !reply.path.isEmpty else { throw ViewerError("The host could not save the item. Check transfer support and permissions.") }
@@ -325,6 +381,8 @@ extension Signaling {
             throw ViewerError("Could not mark the file as a download.")
         }
         // Copy without replacing existing files, including links.
-        try FileManager.default.copyItem(at: temporary, to: destination)
+        try await Task.detached(priority: .utility) {
+            try FileManager.default.copyItem(at: temporary, to: destination)
+        }.value
     }
 }

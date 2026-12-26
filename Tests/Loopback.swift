@@ -39,14 +39,17 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
     let large = String(repeating: "ü", count: 40000)
     var uploads = [String]()
     var fail = false
-    lazy var sync = ClipboardSync(board: board, read: { [unowned self] in
-        try await Task.sleep(for: .milliseconds(30))
-        return self.large
-    }, write: { [unowned self] text in
-        try await Task.sleep(for: .milliseconds(40))
-        if self.fail { throw ViewerError("Simulated upload failure") }
-        self.uploads.append(text)
-    })
+    lazy var sync = makeSync()
+    private func makeSync() -> ClipboardSync {
+        ClipboardSync(board: board, read: { [unowned self] in
+            try await Task.sleep(for: .milliseconds(30))
+            return self.large
+        }, write: { [unowned self] text in
+            try await Task.sleep(for: .milliseconds(40))
+            if self.fail { throw ViewerError("Simulated upload failure") }
+            self.uploads.append(text)
+        })
+    }
 
     func check(viewer: Receiver, server: TestHost) async throws {
         let desktop = DesktopView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
@@ -463,6 +466,13 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         guard bar.isHidden, surface.hitTest(row) === canvas else { throw ViewerError("Remote menu obstructed") }
         surface.trackPointer(at: edge, dragging: false)
         guard surface.revealed else { throw ViewerError("Controls did not return after menu click") }
+        surface.setPinned(true)
+        surface.trackPointer(at: .zero, dragging: false)
+        surface.pointerDown(at: menu)
+        guard surface.revealed, canvas.frame == surface.bounds, video.frame == original else {
+            throw ViewerError("Pinned toolbar hid or displaced video")
+        }
+        surface.setPinned(false)
         surface.trackPointer(at: .zero, dragging: false)
         try await Task.sleep(for: .milliseconds(350))
         guard bar.isHidden, video.frame == original else { throw ViewerError("Controls did not retract") }
@@ -1008,14 +1018,14 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
                         let retry = (7...10).contains(time) && checking && !video && !controls
                         let now = clock + .seconds(time)
                         guard initial.action(at: now, checking: checking, video: video, controls: controls) ==
-                                (expired ? .timeout : retry ? .retryLAN : .wait),
+                                (expired ? .timeout : retry ? .retryTransport : .wait),
                               other.action(at: now, checking: checking, video: video, controls: controls) ==
                                 (expired ? .timeout : .wait) else { throw ViewerError("Unsafe LAN startup retry") }
                     }
                 }
             }
         }
-        print("Single LAN retry, partial readiness and shared startup deadline passed")
+        print("Single transport retry, partial readiness and shared startup deadline passed")
         let session = Session()
         let destination = FoundComputer(name: "test", system: "", tail: nil, direct: nil, nearby: false)
         session.connect(destination, tailscaleOnly: true)
@@ -1406,7 +1416,28 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
     guard !root.crossing, host.received.dropFirst(count).map({ $0.first }) == [2,3] else {
         throw ViewerError("Focus loss leaked a drag")
     }
-    print("Two real WebRTC channels, separate windows, full-screen drag, letterbox rejection and release passed")
+    // Each display owns its own accumulator. Reliable input flushes pending scrolling.
+    for (receiver, remote) in [(first, host), (second, other)] {
+        let mark = remote.received.count
+        let p = Point(x: 1, y: 2)
+        let wheel = WheelSample(point: p, dx: 0, dy: 1, modifiers: 0, pixel: true, phase: 2, momentum: 0)
+        for _ in 0..<100 { receiver.scroll(wheel, continuous: true) }
+        receiver.send(Wire.pointer(p, button: 0, down: true, mods: 0, sequence: 501))
+        receiver.send(Wire.pointer(p, button: 0, down: false, mods: 0, sequence: 502))
+        for _ in 0..<50 where remote.received.last?.first != 3 || remote.received.count < mark + 4 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let packets = Array(remote.received.dropFirst(mark))
+        guard packets.count >= 4, packets.count < 102, packets.suffix(2).map({ $0.first }) == [2,3],
+              packets.dropLast(2).allSatisfy({ $0.first == 4 && $0.count == 15 }) else {
+            throw ViewerError("Wheel batching changed button order")
+        }
+        let dy = packets.dropLast(2).reduce(Float(0)) { sum, data in
+            sum + data.withUnsafeBytes { Float(bitPattern: $0.loadUnaligned(fromByteOffset: 11, as: UInt32.self)) }
+        }
+        guard dy == 100 else { throw ViewerError("Wheel batching lost distance") }
+    }
+    print("Two real WebRTC channels, wheel bursts, separate windows, full-screen drag, letterbox rejection and release passed")
     if CommandLine.arguments.contains("--check-visibility") {
         try await checkVisibility([first, second])
     }

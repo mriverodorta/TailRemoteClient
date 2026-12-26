@@ -14,6 +14,8 @@ private actor ProbeCount {
 
 @MainActor func checkImprovements() async throws {
     try await checkNativeFeatures()
+    try await checkTransferHTTP()
+    try checkAdaptiveViewer()
     try checkSpaceSwipes()
     try checkReleaseFeed()
     let suite = "test.viewer." + UUID().uuidString
@@ -452,7 +454,7 @@ private func checkSpaceSwipes() throws {
         else { throw ViewerError("Profile or privacy override lost") }
     }
     let base = StreamTarget(fps: 120, maxBitrateMbps: 40)
-    let clear = VideoPerformance(fps: 60, displayedFPS: 60)
+    let clear = VideoPerformance(decodeMS: 3, fps: 60, jitterMS: 1, loss: 0, displayedFPS: 60)
     for sample in [VideoPerformance(fps: 60, loss: 8), VideoPerformance(fps: 60, jitterMS: 60),
                    VideoPerformance(decodeMS: 15, fps: 60), VideoPerformance(fps: 60, displayedFPS: 30),
                    VideoPerformance(fps: 60, rttMS: 200)] {
@@ -462,8 +464,8 @@ private func checkSpaceSwipes() throws {
         }
         _ = advance(VideoPerformance(fps: 60, rttMS: 5))
         for _ in 0..<4 where advance(sample) != base { throw ViewerError("Transient pressure changed stream") }
-        guard advance(sample).maxBitrateMbps < 40 else { throw ViewerError("Sustained pressure ignored") }
-        for _ in 0..<20 { _ = advance(clear) }
+        guard advance(sample) != base else { throw ViewerError("Sustained pressure ignored") }
+        for _ in 0..<30 { _ = advance(clear) }
         guard advance(clear) == base, advance(clear, visible: false) == base,
               advance(clear, visible: false) == StreamTarget(fps: 30, maxBitrateMbps: 3),
               advance(clear) == base else { throw ViewerError("Rate recovery or background restoration") }
@@ -534,4 +536,127 @@ private func checkSpaceSwipes() throws {
     board.setString("protected", forType: .init("org.nspasteboard.ConcealedType"))
     guard (try? await sync.upload(change: board.changeCount)) == nil else { throw ViewerError("Protected formatting exposed") }
     print("Transfer tokens, truncated frames, unsafe names, nested folders, links and formatted clipboard privacy passed")
+}
+
+@MainActor private func checkAdaptiveViewer() throws {
+    let decoder = JSONDecoder()
+    let fixture = #"{"platform":"macos","sessions":[{"id":"viewer","width":2608,"height":1686,"fps":"unknown"}],"connections":1,"direct":{"enabled":true},"lan":[{}],"codecs":[false],"update":{"current":"2.5.0","state":"available","available":"2.6.0","progress":0.4},"displays":[{"id":"main","isVirtual":false,"pixelWidth":3456,"pixelHeight":2234}]}"#
+    let host = try decoder.decode(Host.self, from: Data(fixture.utf8))
+    guard host.displays.count == 1, host.direct == nil, host.codecs == nil, host.lan == nil,
+          host.sessions?.first?.fps == nil, !host.invalidOwnership, host.update?.progress == 0.4,
+          host.update?.available == "2.6.0" else { throw ViewerError("Independent metadata decoding") }
+    for malformed in [#"{"sessions":[{}],"displays":[]}"#, #"{"connections":1,"displays":[]}"#,
+                      #"{"sessions":[{"id":"x"},{"id":"x"}],"displays":[]}"#] {
+        let value = try decoder.decode(Host.self, from: Data(malformed.utf8))
+        guard value.invalidOwnership, value.sessions == nil else { throw ViewerError("Unsafe ownership assumption") }
+    }
+    guard (try? decoder.decode(Host.self, from: Data(#"{"screenRecording":1,"displays":[]}"#.utf8))) == nil,
+          Signaling.Refusal.parse(Data(#"{"code":"reverse-control"}"#.utf8)) == .reverse,
+          Signaling.Refusal.parse(Data(#"{"code":"session-locked"}"#.utf8)) == .locked else {
+        throw ViewerError("Permission or refusal lost")
+    }
+    let online = try decoder.decode(TailPeer.self, from: Data(
+        #"{"name":"Fixture","url":"test","available":true,"latencyMs":12,"canWake":true,"viewing":true}"#.utf8))
+    guard online.summary.contains("Viewing from this Mac"), online.summary.contains("Discovery 12 ms"),
+          online.wakeID == nil else { throw ViewerError("Incorrect peer direction or wake eligibility") }
+    #if !PUBLIC_RELEASE
+    guard SessionReport.clientBuild.hasPrefix("Development build ") else { throw ViewerError("Missing build label") }
+    #endif
+    let headless = #"{"platform":"macos","sameDevice":false,"screenRecording":true,"accessibility":true,"sessions":[],"displays":[]}"#
+    guard try decoder.decode(Host.self, from: Data(headless.utf8)).canOfferDesktop else {
+        throw ViewerError("Headless host blocked")
+    }
+    for field in [#""sessionLocked":true"#, #""connections":1"#, #""virtualDisplays":false"#] {
+        let denied = String(headless.dropLast()) + "," + field + "}"
+        guard try !decoder.decode(Host.self, from: Data(denied.utf8)).canOfferDesktop else {
+            throw ViewerError("Unverified desktop creation")
+        }
+    }
+    let size = CGSize(width: 2608, height: 1686)
+    var barrier = DisplayBarrier(count: 5, display: host.displays.first)
+    let now = ContinuousClock.now
+    barrier.verify(host, session: "other")
+    _ = barrier.ready(count: 6, size: size, now: now)
+    guard !barrier.ready(count: 7, size: size, now: now + .seconds(1)) else { throw ViewerError("Foreign raster accepted") }
+    barrier.verify(host, session: "viewer")
+    guard !barrier.ready(count: 5, size: size, now: now),
+          !barrier.ready(count: 7, size: size, now: now + .seconds(1)),
+          barrier.ready(count: 8, size: size, now: now + .seconds(2)) else { throw ViewerError("Scaled picture blocked") }
+    var governor = StreamGovernor()
+    let base = StreamTarget(fps: 120, maxBitrateMbps: 40)
+    func run(_ count: Int, _ sample: VideoPerformance) -> StreamTarget {
+        var target = base
+        for _ in 0..<count {
+            target = governor.next(base: base, sample: sample, visible: true, background: true, automatic: true)
+        }
+        return target
+    }
+    guard run(30, .init(fps: 8, jitterMS: 70, loss: 20)) == base,
+          run(30, .init(traffic: true, fps: 8, jitterMS: 70, loss: 20)).maxBitrateMbps == 12,
+          run(30, .init(fps: 60)).maxBitrateMbps == 12,
+          run(1, .init(pathChanged: true, fps: 60, rttMS: 5)) == base,
+          run(1, .init(pathChanged: true, fps: 60, rttMS: 125)) == base,
+          run(25, .init(fps: 60, rttMS: 125, jitterMS: 2, loss: 0)) == base,
+          run(15, .init(decodeMS: 11, fps: 60, jitterMS: 1, loss: 0, displayedFPS: 60)) ==
+              StreamTarget(fps: 60, maxBitrateMbps: 40) else { throw ViewerError("Rate pressure regression") }
+    var limited = StreamGovernor()
+    for _ in 0..<25 {
+        let current = limited.next(base: base, sample: .init(decodeMS: 11, fps: 60, jitterMS: 2, loss: 0, displayedFPS: 60),
+                                   visible: true, background: true, automatic: true, appliedFPS: 60)
+        guard current == base else { throw ViewerError("Compared decoder against an unapplied target") }
+    }
+    var monitor = MonitorOptions()
+    monitor.profile = .economy
+    let suite = "viewer.profile.tests." + UUID().uuidString
+    let store = UserDefaults(suiteName: suite)!
+    defer { store.removePersistentDomain(forName: suite) }
+    MonitorOptions.save(monitor, for: "host", display: "second", store: store)
+    MonitorOptions.save(MonitorOptions(), for: "host", display: "first", store: store)
+    MonitorOptions.save(nil, for: "host", display: "first", store: store)
+    guard MonitorOptions.load("host", store: store) == ["second": monitor],
+          MonitorOptions.load("other", store: store).isEmpty,
+          monitor.captureEdge(pixels: CGSize(width: 2160, height: 3840), viewport: .zero, actual: false) == 1920 else {
+        throw ViewerError("Display overrides leaked")
+    }
+    var offset = CGPoint(x: 9000,y: -9000)
+    let rect = Geometry.actual(CGSize(width: 4000,height: 2000), in: CGRect(x: 0,y: 0,width: 1000,height: 500), scale: 2, offset: &offset)
+    guard rect == CGRect(x: 0, y: -500, width: 2000, height: 1000),
+          Geometry.point(.zero,rect) == Point(x: 0,y: 32768) else { throw ViewerError("Panned input mapping") }
+    var wheel = WheelSample(point: Point(x: 20,y: 10), dx: 0, dy: 1, modifiers: 0, pixel: true, phase: 1, momentum: 0)
+    let tick = wheel
+    for _ in 0..<99 { if !wheel.merge(tick) { throw ViewerError("Wheel burst") } }
+    var reversed = tick
+    reversed.dy = -1
+    guard wheel.dy == 100, !wheel.merge(reversed),
+          !wheel.merge(.init(point: tick.point, dx: 0, dy: 1, modifiers: 1, pixel: true, phase: 1, momentum: 0)),
+          !wheel.merge(.init(point: tick.point, dx: 0, dy: 1, modifiers: 0, pixel: true, phase: 1, momentum: 1)) else {
+        throw ViewerError("Wheel boundary")
+    }
+    let unit = HEVCAccessUnit(Data([0,0,1,2,1,4,0,0,3,1,0,0,0,1,2,1,9,0,0]))
+    guard unit?.picture == Data([0,0,0,7,2,1,4,0,0,3,1,0,0,0,3,2,1,9]),
+          HEVCAccessUnit(Data([0,0,1,2,1,0,0,1])) == nil else { throw ViewerError("NAL scan") }
+    let readout = VideoReadout()
+    readout.serverVersion = "private-fixture"
+    readout.rateNote = "private-fixture"
+    readout.value = .init(codec: "private-fixture",mediaRoute: "private-fixture")
+    readout.actualPixels = true
+    guard !readout.report(lan: false, audio: Playback()).contains("private-fixture"),
+          readout.displayShortcut(29, flags: [.control,.command,.option], repeated: false), !readout.actualPixels else {
+        throw ViewerError("Report privacy or reset shortcut")
+    }
+    readout.benchmarkStart = 1
+    for n in 1...34 {
+        readout.record(.init(fps: 60, mediaRoute: "LAN", displayedFPS: 55), now: Double(n))
+    }
+    guard readout.benchmarkStart == nil, readout.benchmarkResult?.contains("60.00 / 55.00") == true else {
+        throw ViewerError("Background benchmark failed")
+    }
+    var changes = 0
+    let channel = ClipboardChannel(nil)
+    channel.onUpdate = { changes += 1 }
+    for packet in [Data([0x16]), Data([0x16,1,0,0,0,0,0,0,0]), Data([0x16,1,0,0,0,0,0,0,0])] {
+        channel.receive(packet, binary: true)
+    }
+    guard changes == 1 else { throw ViewerError("Update event coalescing") }
+    print("Scaled switches, metadata, ownership, low FPS, path changes, decoder budgets, display settings, pixel mapping, wheel, HEVC and report privacy passed")
 }

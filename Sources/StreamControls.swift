@@ -1,7 +1,7 @@
 import AppKit
 
 enum VideoProfile: String, Codable, CaseIterable {
-    case automatic = "Automatic", saver = "Data Saver", balanced = "Balanced"
+    case automatic = "Automatic", saver = "Data Saver", economy = "Low Data", balanced = "Balanced"
     case high = "High Quality", ultra = "Ultra", custom = "Custom"
 }
 
@@ -17,6 +17,7 @@ struct StreamTarget: Equatable, Encodable {
 extension ViewerOptions {
     func target(local: Int, remote: Double?, multiple: Bool) -> StreamTarget {
         switch videoProfile {
+        case .economy: return .init(fps: 30, maxBitrateMbps: 3)
         case .saver: return .init(fps: 30, maxBitrateMbps: 5)
         case .balanced: return .init(fps: 60, maxBitrateMbps: 15)
         case .high: return .legacy
@@ -43,10 +44,13 @@ extension ViewerOptions {
 struct StreamGovernor {
     private var pressure = 0, clear = 0, level = 0
     private var baseline: Double?
+    private var decoderSteps = 0
+    private var decoderClear = 0
+    private var decoderPressure = 0
     private var hiddenSamples = 0
     private(set) var reason: String?
     mutating func next(base: StreamTarget, sample: VideoPerformance, visible: Bool,
-                       background: Bool, automatic: Bool, presenting: Bool = true) -> StreamTarget {
+                       background: Bool, automatic: Bool, presenting: Bool = true, appliedFPS: Int? = nil) -> StreamTarget {
         if !visible {
             hiddenSamples = min(2, hiddenSamples + 1)
             if background && hiddenSamples >= 2 {
@@ -54,30 +58,47 @@ struct StreamGovernor {
             }
         } else { hiddenSamples = 0 }
         if !automatic { return base }
-        if visible && !sample.idle && !sample.resumed && (sample.fps ?? 0) >= 10 {
+        if sample.pathChanged {
+            baseline = nil
+            pressure = 0
+            clear = 0
+            if reason == "Network congestion" { level = 0; reason = nil }
+        }
+        let index = StreamTarget.rates.firstIndex(of: base.fps) ?? 1
+        func fps(_ steps: Int) -> Int { StreamTarget.rates[max(0, index - steps)] }
+        let current = appliedFPS.flatMap { StreamTarget.rates.contains($0) ? $0 : nil } ??
+            fps(max(decoderSteps, level - 1))
+        if visible && !sample.idle && !sample.resumed && ((sample.fps ?? 0) >= 10 || sample.traffic) {
             if let rtt = sample.rttMS, rtt > 0 { baseline = min(baseline ?? rtt, rtt) }
-            let jitter = sample.jitterMS ?? 0
-            let congestion = (sample.loss ?? 0) >= 3 || jitter > 35 ||
+            let congestion = (sample.loss ?? 0) >= 3 || (sample.jitterMS ?? 0) > 35 ||
                 (sample.rttMS ?? 0) > max(120, (baseline ?? 50) * 3)
-            let decode = (sample.decodeMS ?? 0) > 960 / Double(base.fps)
             let rendered = sample.displayedFPS ?? 0
             let rendering = presenting && rendered > 0 && rendered < (sample.fps ?? 0) * 0.85
-            let constrained = congestion || decode || rendering
-            pressure = constrained ? pressure + 1 : 0
-            clear = !constrained && (sample.loss ?? 0) < 1 && jitter < 15 ? clear + 1 : 0
+            let decode = (sample.decodeMS ?? 0) > 960 / Double(current)
+            let healthy = (sample.loss ?? 100) < 1 && (sample.jitterMS ?? 100) < 15 && !congestion
+            decoderPressure = decode ? decoderPressure + 1 : 0
+            decoderClear = !decode && healthy && !rendering && sample.decodeMS != nil ? decoderClear + 1 : 0
+            if decoderPressure >= 5 {
+                decoderSteps = min(index, decoderSteps + 1)
+                decoderPressure = 0
+            } else if decoderClear >= 30 {
+                decoderSteps = max(0, decoderSteps - 1)
+                decoderClear = 0
+            }
+            pressure = congestion || rendering ? pressure + 1 : 0
+            clear = healthy && !rendering ? clear + 1 : 0
             if pressure >= 5 {
                 level = min(3, level + 1)
-                reason = congestion ? "Network congestion" : decode ? "Decoder load" : "Presentation load"
+                reason = congestion ? "Network congestion" : "Presentation load"
                 pressure = 0
             }
             if clear >= 20 {
                 level = max(0, level - 1)
-                if level == 0 { reason = nil }
                 clear = 0
             }
-        } else { pressure = 0; clear = 0 }
-        let index = StreamTarget.rates.firstIndex(of: base.fps) ?? 1
-        return .init(fps: StreamTarget.rates[max(0, index - max(0, level - 1))],
+        } else { pressure = 0; clear = 0; decoderPressure = 0; decoderClear = 0 }
+        if level == 0 { reason = decoderSteps > 0 ? "Decoder load" : nil }
+        return .init(fps: fps(max(decoderSteps, level - 1)),
                      maxBitrateMbps: max(1, base.maxBitrateMbps * [100,75,50,30][level] / 100))
     }
 }

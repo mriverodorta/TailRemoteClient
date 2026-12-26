@@ -159,6 +159,14 @@ private final class ToolbarRegion: NSView {
     private var modeNotice: NSView?
     private var noticeTimeout: Task<Void, Never>?
     private var topInset: CGFloat = 0
+    private var pinned = false
+    func setPinned(_ value: Bool) {
+        pinned = value
+        if value {
+            trackPointer(at: CGPoint(x: bounds.midX, y: bounds.maxY), dragging: false)
+            centerToolbar()
+        } else { hide() }
+    }
 
     init(frame: NSRect, bar: NSView) {
         self.bar = bar
@@ -236,7 +244,7 @@ private final class ToolbarRegion: NSView {
     }
 
     private func hide() {
-        guard revealed, (window as? DisplayWindow)?.stage?.session?.readout.toolbarBusy != true else { return }
+        guard !pinned, revealed, (window as? DisplayWindow)?.stage?.session?.readout.toolbarBusy != true else { return }
         revealed = false
         region.interactive = false
         slide()
@@ -276,6 +284,7 @@ private final class ToolbarRegion: NSView {
     }
 
     @objc func cancel() {
+        if pinned { centerToolbar(); return }
         guard (window as? DisplayWindow)?.stage?.session?.readout.toolbarBusy != true else { return }
         revealed = false
         region.interactive = false
@@ -478,6 +487,7 @@ private final class ToolbarRegion: NSView {
         controls.sizingOptions = [.intrinsicContentSize]
         host = controls
         let surface = OverlaySurface(frame: screen.frame, bar: controls)
+        surface.setPinned(session?.readout.pinToolbar == true)
         child.contentView = surface
         display = child
         window.addChildWindow(child, ordered: .above)

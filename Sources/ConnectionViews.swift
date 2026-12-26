@@ -136,8 +136,8 @@ struct DiscoveryView: View {
                 Button {
                     Task {
                         await DiscoveryChecks.shared.invalidate()
+                        await discovery.refresh(force: true)
                         refreshSaved()
-                        await discovery.refresh()
                     }
                 } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(.borderless).disabled(discovery.loading)
@@ -198,7 +198,7 @@ struct DiscoveryView: View {
                     Text(verbatim: device.name).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
                     HStack(spacing: 5) {
                         Circle().fill(item.nearby ? Color.green : .blue).frame(width: 6, height: 6)
-                        Text([item.system, item.route].filter { !$0.isEmpty }.joined(separator: " · "))
+                        Text([item.system, item.route, discovery.metadata(item) ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
@@ -248,12 +248,16 @@ struct PairComputer: View {
             HStack {
                 Button("Cancel") { session.disconnect() }.keyboardShortcut(.cancelAction)
                 Spacer()
-                if pair.tail != nil { Button("Use Tailscale") { session.retry(tailscaleOnly: true) } }
+                if pair.tail != nil {
+                    Button("HTTPS + direct media") { session.retryEncrypted() }
+                        .help("Encrypt setup, clipboard and files. Video can use LAN.")
+                    Button("Tailscale only") { session.retry(tailscaleOnly: true) }
+                }
                 Button(pair.networkID == nil ? "Connect" : "Pair & Connect") {
                     session.pair(pair, input: passcode)
                     passcode = ""
                 }.keyboardShortcut(.defaultAction).disabled(passcode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-        }.frame(maxWidth: 430).padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.frame(maxWidth: 640).padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

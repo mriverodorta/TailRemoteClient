@@ -1,17 +1,17 @@
 # TailRemote Client
 
-[Download for Mac](https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.7.0/TailRemoteClient-1.7.0-arm64.dmg) · [What’s new in 1.7.0](CHANGELOG.md) · [Feature tour](https://tailremoteclient.com/) · [Installation guide](https://tailremoteclient.com/#install)
+[Download for Mac](https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.7.1/TailRemoteClient-1.7.1-arm64.dmg) · [What’s new in 1.7.1](CHANGELOG.md) · [Feature tour](https://tailremoteclient.com/) · [Installation guide](https://tailremoteclient.com/#install)
 
-**New in 1.7.0** · Switch streaming profiles during a session, request up to 120 FPS and transfer files with confirmation. Choose physical resolutions, match virtual refresh rates and see what affects each stream. [See all changes](https://tailremoteclient.com/#whats-new).
+**New in 1.7.1** · Remember quality settings for each display, use Low Data on slower links and require HTTPS for transfers. Review active viewers before connecting. [See all changes](https://tailremoteclient.com/#whats-new).
 
 Independent native SwiftUI viewer for Apple Silicon Macs running macOS 14 or later. The viewer supports Tailscale HTTPS and trusted LAN connections, WebRTC for hardware HEVC or H.264 video and input, and AVFoundation for rendering with a Metal fallback. The remote session runs without a browser or WebView. The viewer does not serve a desktop. First-party app code uses Swift with SwiftUI, AppKit and system frameworks. The embedded native WebRTC library includes Objective-C and C++. The release build checks that both Mach-O binaries contain only arm64 code.
 
 ## Install the stable release
 
-**Updating from 1.0.0 through 1.6.0?** Choose **TailRemote Client → Check for Updates…**. Select **Install Now** to quit and reopen the viewer, or **Install on Restart** to apply the update when you next quit. Stable builds receive only stable updates. From RC1 or RC2, update to 1.0.0 first, then check again for 1.7.0.
+**Updating from 1.0.0 through 1.7.0?** Choose **TailRemote Client → Check for Updates…**. Select **Install Now** to quit and reopen the viewer, or **Install on Restart** to apply the update when you next quit. Stable builds receive only stable updates. From RC1 or RC2, update to 1.0.0 first, then check again for 1.7.1.
 
 1. Download the Apple silicon DMG and matching SHA-256 file from the [latest stable release](https://github.com/mriverodorta/TailRemoteClient/releases/latest). Run the separate [TailRemote](https://github.com/LewisOrton/tailremote) host on the remote computer.
-2. Compare the DMG with the published digest before opening it. From the download directory, run `shasum -a 256 -c TailRemoteClient-1.7.0-arm64.dmg.sha256`, substituting the version you downloaded. The release certificate SHA-256 fingerprint is `0E:B8:98:80:4B:FB:A9:86:2D:94:59:4B:2F:69:EC:35:DB:BC:D6:92:92:AB:6A:49:C2:4C:93:7E:71:B2:9C:F1`.
+2. Compare the DMG with the published digest before opening it. From the download directory, run `shasum -a 256 -c TailRemoteClient-1.7.1-arm64.dmg.sha256`, substituting the version you downloaded. The release certificate SHA-256 fingerprint is `0E:B8:98:80:4B:FB:A9:86:2D:94:59:4B:2F:69:EC:35:DB:BC:D6:92:92:AB:6A:49:C2:4C:93:7E:71:B2:9C:F1`.
 3. Copy **TailRemote Client** into Applications. If you already have a local development build, keep it and install the public copy in your personal `~/Applications` folder. Public builds use their own settings, pairing records and macOS permission identity. Eject the disk image.
 4. The app is self-signed and has no Apple notarization. macOS may block launch. Review [Apple's instructions](https://support.apple.com/en-us/102445) and proceed only if you trust the verified download. Never disable Gatekeeper. Do not open a damaged or malware-flagged download.
 
@@ -50,6 +50,10 @@ While connected, open **Connection details → Wake a computer on the remote net
 
 ### Local network preference
 
+On a saved computer, **Wake via TailRemote** asks the local host to choose a path when its directory reports an eligible offline peer. Packet delivery does not confirm that the device woke. Discovery latency and the WebRTC media round trip measure different paths.
+
+If another viewer is active, review the takeover prompt. Reverse control requires separate approval through Tailscale. When a Mac reports no displays, you can approve creation of a 1920 × 1080 virtual desktop. The viewer leaves this desktop available after disconnecting. If setup fails, reconnect to inspect the display list before trying again.
+
 The Discover list refreshes every 25 seconds and updates as Bonjour services appear or disappear. Discovery and saved rows share status and service requests across windows for six seconds. Manual refresh and network changes invalidate these results. Pairing and authentication always perform fresh checks. A generic passcode challenge at a manually saved LAN address shows **Unverified** until pairing. The host must identify itself as TailRemote, or return a passcode challenge for a LAN-only TailRemote service. Discovery sends no passcodes. The LAN badge for a dual-route discovery requires a responding local listener verified against the host’s HTTPS status. Hover over the connected computer name to check the active route. Direct Network must be enabled on the host for direct connections. No subnet or port scans run.
 
 Select a saved computer to see both addresses. The viewer learns the local address from the host over Tailscale HTTPS when you first select an older entry or connect. **Edit Computer** accepts a private IPv4 address and an optional port (default 7444). Leave the field blank to track address changes automatically. A manual address must match a local interface and active Direct Network listener reported by the same Tailscale host. The viewer never sends a saved passcode to an unverified edit.
@@ -58,7 +62,7 @@ Select a saved computer to see both addresses. The viewer learns the local addre
 
 On a trusted LAN, a saved computer can connect without contacting Tailscale first. The viewer checks the current subnet, gateway-scoped local pairing, TailRemote listener and local neighbor table. The network interface and a fingerprint of the host hardware address must match the saved destination. If those checks fail, the viewer checks the current addresses over Tailscale HTTPS. The viewer updates automatically learned addresses when the host changes IP. These checks help prevent reuse after a DHCP address change. They do not protect against a hostile network.
 
-**Only pair on a trusted LAN.** TailRemote Direct Network uses plain HTTP for the passcode, session setup, clipboard and file transfers. Anyone monitoring that traffic could read them. Choose **Use Tailscale** on the pairing screen or **Use Tailscale Only** in connection options for encrypted signaling. Without a recognizable gateway, the passcode lasts for one session. A gateway fingerprint helps prevent accidental reuse, but cannot authenticate a hostile LAN.
+**Only pair on a trusted LAN.** TailRemote Direct Network uses plain HTTP for the passcode, session setup, clipboard and file transfers. Anyone monitoring that traffic could read them. Choose **HTTPS + direct media** to encrypt setup while permitting a direct route. **Tailscale only** restricts the media route too. Without a recognizable gateway, the passcode lasts for one session. A gateway fingerprint helps prevent accidental reuse, but cannot authenticate a hostile LAN.
 
 In the pairing window, enter the passcode or paste the full Direct Network link copied from TailRemote on the other Mac. The link must match the displayed IP address and port. The client extracts the passcode locally without opening the link or saving the URL. Treat the link like a password.
 
@@ -72,7 +76,7 @@ After successful authentication the viewer encrypts each pairing using CryptoKit
 
 The viewer can use a pairing without a confirmation while this Mac is unlocked. This protects stored data against copying to another Mac. It does not isolate the files from software running as your user on this Mac. Choose **Options → Forget LAN Pairings…** to clear all locally encrypted pairings for the same destination, including aliases. Removing a sidebar entry alone preserves the pairings.
 
-The viewer tries the paired LAN connection first. If WebRTC is still checking network paths after seven seconds and neither video nor controls have started, the viewer can make one more LAN attempt. Both attempts share the original 15-second wait for video and controls. The viewer reuses the authenticated session without resending your passcode. If LAN setup fails, it tries Tailscale when available. A rejected saved passcode is discarded. After an interruption the client releases input and can try three fresh connections, with delays of one, two and four seconds. Cancel stops recovery. The client rechecks the LAN identity during a session and before HTTP requests. It never replays input. Recovery requires network access and may leave a session on the host until its timeout. Disable automatic reconnection under **Connections** if you prefer manual recovery.
+The viewer tries the paired LAN connection first. If WebRTC is still checking network paths after seven seconds and neither video nor controls have started, the viewer can make one more attempt on the same route. This also applies to HTTPS and Tailscale-only setup. The viewer checks that no other viewer took over. Both attempts share the original 15-second wait for video and controls. The viewer reuses the authenticated session without resending your passcode. If LAN setup fails, it tries Tailscale when available. A rejected saved passcode is discarded. After an interruption the client releases input and can try three fresh connections, with delays of one, two and four seconds. Cancel stops recovery. The client rechecks the LAN identity during a session and before HTTP requests. It never replays input. Recovery requires network access and may leave a session on the host until its timeout. Disable automatic reconnection under **Connections** if you prefer manual recovery.
 
 For computers with a Tailscale address, **HTTPS setup · Direct media allowed** uses HTTPS for signaling and clipboard transfers while allowing a direct media route. **Tailscale only** also filters WebRTC candidate addresses in the offer and answer. This requires Tailscale on both Macs. LAN-only entries always require a trusted local network.
 
@@ -160,10 +164,19 @@ Choose **Settings → Display → Streaming** for new connections or set a per-c
 |---|---:|---:|
 | Automatic | Up to 120 on a single screen | Up to 40 Mbps |
 | Data Saver | 30 | 5 Mbps |
+| Low Data | 30 | 3 Mbps |
 | Balanced | 60 | 15 Mbps |
 | High Quality | 60 | 25 Mbps |
 | Ultra | 120 | 50 Mbps |
 | Custom | 30, 60, 90 or 120 | 1–50 Mbps |
+
+Low Data also requests a 1080p capture limit in Single view. Hosts that cannot confirm resizing keep the current picture size. **Connection details → Display preferences** can fit capture to the window's backing pixels. These options resize the stream without changing the remote desktop mode.
+
+**Remember on this display** saves the current stream profile, playback, HDR preference and bandwidth options for this computer and display ID. HDR takes effect on reconnect. **Reduce bandwidth when covered** waits for full occlusion before applying the background target. Keep the global hidden-viewer limit enabled to use it.
+
+**Viewing options** offers 1:1 pixels in Single and Separate Windows, a compact overlay and toolbar pinning. Option-scroll pans locally. Control-Option-Command-0 resets to Fit. Pinch remains remote.
+
+**Diagnostics and benchmark** records 30 seconds of samples even if you close Connection details. Repeat the same activity on each route. The previous summary stays in memory for comparison. Preview the report before copying it to this Mac. It excludes names, addresses, session IDs, files, clipboard content and original error messages. Server notices are informational. Manage server updates on the remote Mac.
 
 Automatic considers both screens’ refresh rates. It reduces limits during sustained loss, jitter, increased round-trip time or processing pressure and raises them gradually after recovery. Hosts without refresh data start at 60 FPS. A rejected custom offer can retry with the previous 60 FPS settings. Playback buffering remains a separate choice.
 
@@ -220,12 +233,12 @@ The viewer accepts remote text after Command-C or Command-X. It reads and sends 
 
 #### Files and images
 
-Enable **Allow file and image transfers with confirmation** in Privacy or Computer Settings, then reconnect. Each transfer requires confirmation. LAN setup uses unencrypted HTTP for file contents and names. Choose Tailscale for encrypted transfers.
+Enable **Allow file and image transfers with confirmation** in Privacy or Computer Settings, then reconnect. Each transfer requires confirmation. LAN setup uses unencrypted HTTP for file contents and names. Choose **Require HTTPS for clipboard and file requests** to verify the active LAN session through its saved Tailscale address. Requests stop when verification fails. The LAN passcode and session setup still travel over HTTP. Choose HTTPS setup to protect them too.
 
-- Drag files or folders from Finder onto the desired remote display. Review the detected Finder folder, Desktop or Downloads destination. The viewer skips hidden items and rejects links and packages. Compress packages first.
+- Drag files or folders from Finder onto the desired remote display. Review the detected app, Finder folder, Desktop or Downloads destination. For apps, the host may drop or paste the files. The viewer checks the target again after uploading. Check a pending drop before repeating it. The viewer skips hidden items and rejects links and packages. Compress packages first.
 - With local paste enabled, copy files or a screenshot locally and press **Command-V** in the viewer. Confirm the transfer. Press **Command-V** again in the destination app after the remote clipboard is ready. This prevents delayed input from reaching a different app.
 - With remote copy enabled, select files in remote Finder and press **Command-C**. Choose a local folder when prompted. The server supplies up to 16 nonempty files per copy. Save remote screenshots as files first. Compress remote folders before copying.
-- Cancel in the progress sheet to stop the remaining transfer. Completed files stay in place. Downloads never replace existing files or open automatically.
+- Cancel in the progress sheet to stop the remaining transfer. Completed files stay in place. Retry restarts only the failed item. An ambiguous upload failure requires checking the destination first. Downloads never replace existing files or open automatically.
 
 ### Hide and restore all remote windows
 
@@ -304,16 +317,18 @@ The updater needs write access to the installed app in `/Applications` or, for p
 
 #### Preparing signed releases
 
+For releases without new features, increment only the patch number (for example, 1.7.1 → 1.7.2). This includes fixes and performance improvements. Use a minor version for new features and a major version for incompatible changes unless the maintainer specifies a version. Keep changes under **Unreleased** until publication.
+
 Use the dedicated **TailRemote Client Release Signing** identity in the login Keychain. Keep an encrypted, tested backup of the release identity. Store its password separately. Keep all private keys, credentials and export files outside the repository. A replacement certificate requires a manual installation. Ordinary development builds use a separate local signing identity.
 
 ```sh
-scripts/build.sh --release 1.7.0
-scripts/release-image.sh --release 1.7.0
+scripts/build.sh --release 1.7.1
+scripts/release-image.sh --release 1.7.1
 ```
 
 Both scripts require the same version. They use `.build/releases/<version>/` and leave the development installation alone. The packaging script verifies the disk image, includes license notices, checks tamper rejection and installs into a disposable test copy. It produces the DMG and checksum. Neither script creates a tag or publishes files. Include the matching source tag and mark each candidate as a prerelease. Attach only the intended DMG and its checksum. The original `scripts/release-image.sh` command without arguments still tests a local development build.
 
-After publication, run `scripts/test-hosted-upgrade.sh 1.6.0 1.7.0` on the signing Mac. It downloads the first image, verifies the release signature and uses the viewer’s GitHub updater to install and launch the expected next version in a temporary directory. The test leaves installed viewers alone. Run this while the target version is the newest eligible offer.
+After publication, run `scripts/test-hosted-upgrade.sh 1.7.0 1.7.1` on the signing Mac. It downloads the first image, verifies the release signature and uses the viewer’s GitHub updater to install and launch the expected next version in a temporary directory. The test leaves installed viewers alone. Run this while the target version is the newest eligible offer.
 
 ### Private updates
 

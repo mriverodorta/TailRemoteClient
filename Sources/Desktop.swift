@@ -71,6 +71,26 @@ final class DesktopView: NSView {
     private var last = Point(x: 0, y: 0)
     private var sequence: UInt32 = 0
     var videoSize = CGSize.zero
+    private var pan = CGPoint.zero
+    private var hud: NSTextField?
+
+    func resetViewport() { pan = .zero; needsLayout = true }
+    func updateHUD() {
+        guard let readout, readout.showHUD else { hud?.removeFromSuperview(); hud = nil; return }
+        let label = hud ?? NSTextField(labelWithString: "")
+        if hud == nil {
+            label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            label.textColor = .white
+            label.drawsBackground = true
+            label.backgroundColor = .black.withAlphaComponent(0.72)
+            addSubview(label)
+            hud = label
+        }
+        let value = readout.value
+        label.stringValue = "  " + [value.fpsLabel, value.latencyLabel, value.bandwidthLabel].joined(separator: "  ·  ") + "  "
+        label.sizeToFit()
+        needsLayout = true
+    }
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -112,7 +132,9 @@ final class DesktopView: NSView {
         if rtc?.linked != true {
             rtc?.clipboard?.onError = { [weak self] in self?.showNotice($0) }
         }
+        clipsToBounds = true
         addSubview(video)
+        updateHUD()
         guard let rtc else { return }
         let display = AVSampleBufferDisplayLayer()
         display.videoGravity = .resizeAspect
@@ -143,6 +165,8 @@ final class DesktopView: NSView {
     }
 
     func detach() {
+        hud?.removeFromSuperview()
+        hud = nil
         unregisterDraggedTypes()
         receiver?.onCursor = nil
         if let pointerArea { removeTrackingArea(pointerArea); self.pointerArea = nil }
@@ -162,7 +186,10 @@ final class DesktopView: NSView {
     override func layout() {
         super.layout()
         let root = canvas?.frame(primaryID, in: bounds) ?? bounds
-        video.frame = Geometry.fit(videoSize, in: root)
+        if readout?.actualPixels == true, canvas == nil, !(superview is DesktopView), let window {
+            video.frame = Geometry.actual(videoSize, in: root, scale: window.backingScaleFactor, offset: &pan)
+        } else { video.frame = Geometry.fit(videoSize, in: root) }
+        if let hud { hud.setFrameOrigin(CGPoint(x: root.minX + 8, y: max(root.minY, root.maxY - hud.frame.height - 10))) }
         if let canvas {
             for (id, tile) in tiles {
                 tile.frame = canvas.frame(id, in: bounds)
@@ -235,6 +262,8 @@ final class DesktopView: NSView {
     }
 
     @objc func releaseInput() {
+        receiver?.finishInput()
+        for (_, tile) in tiles { tile.receiver?.finishInput() }
         endPinch()
         releaseKeys()
         for button in buttons {
@@ -255,6 +284,7 @@ final class DesktopView: NSView {
 
     func sendKey(_ stroke: CapturedKeyboard.Stroke) {
         guard stage?.session?.readout.inputBlocked != true else { return }
+        for (_, tile) in tiles { tile.receiver?.finishInput() }
         if paste != nil {
             deferredKeys.append(stroke)
             return
@@ -453,6 +483,7 @@ final class DesktopView: NSView {
 
     private func pointer(_ event: NSEvent, down: Bool? = nil) {
         guard inputReady else { return }
+        if down != nil { for (_, tile) in tiles { tile.receiver?.finishInput() } }
         if buttons.isEmpty, (superview as? OverlaySurface)?.covers(event.locationInWindow) == true { return }
         let location = convert(event.locationInWindow, from: nil)
         if event.type == .mouseMoved, target(at: location) == nil { NSCursor.arrow.set(); return }
@@ -501,6 +532,17 @@ final class DesktopView: NSView {
     override func rightMouseUp(with event: NSEvent) { pointer(event, down: false) }
     override func otherMouseDown(with event: NSEvent) { pointer(event, down: true) }
     override func otherMouseUp(with event: NSEvent) { pointer(event, down: false) }
+    func displayLabel(_ display: String) -> String {
+        guard let rows = readout?.displays, let index = rows.firstIndex(where: { $0.id == display })
+        else { return "Selected display" }
+        return rows[index].label(index + 1)
+    }
+    func canDrop(on display: String) -> Bool {
+        guard inputReady else { return false }
+        if readout?.activeDisplay == display { return true }
+        return tiles.contains { $0.0 == display && $0.1.inputReady }
+    }
+
     private func destination(_ sender: NSDraggingInfo) -> (FileTransfers, DropPoint)? {
         let location = sender.draggingLocation
         guard inputReady, sender.draggingSourceOperationMask.contains(.copy),
@@ -568,11 +610,22 @@ final class DesktopView: NSView {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        if event.modifierFlags.contains(.option), readout?.actualPixels == true,
+           canvas == nil, !(superview is DesktopView), window?.isKeyWindow == true {
+            let delta: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 15
+            pan.x += event.scrollingDeltaX * delta
+            pan.y += event.scrollingDeltaY * delta
+            needsLayout = true
+            return
+        }
         guard inputReady, window?.isKeyWindow == true,
               (superview as? OverlaySurface)?.covers(event.locationInWindow) != true,
               let target = target(at: convert(event.locationInWindow, from: nil)), target.inputReady,
               let p = Geometry.point(target.convert(event.locationInWindow, from: nil), target.video.frame) else { return }
-        target.receiver?.send(Wire.wheel(p, dx: -Float(event.scrollingDeltaX), dy: -Float(event.scrollingDeltaY),
-                                  mods: event.modifierFlags.wireBits, pixel: event.hasPreciseScrollingDeltas))
+        let sample = WheelSample(point: p, dx: -Float(event.scrollingDeltaX), dy: -Float(event.scrollingDeltaY),
+            modifiers: event.modifierFlags.wireBits, pixel: event.hasPreciseScrollingDeltas,
+            phase: event.phase.rawValue, momentum: event.momentumPhase.rawValue)
+        let rolling = [event.phase, event.momentumPhase].allSatisfy { $0.isEmpty || $0 == .changed }
+        target.receiver?.scroll(sample, continuous: rolling && sample.pixel && buttons.isEmpty)
     }
 }
