@@ -728,6 +728,13 @@ function buildIndex() {
 // The full written guide remains readable if the video manifest is missing.
 if (groups.every(([,names]) => names.every(name => guides.has(name) && tutorials[name]))) buildIndex();
 
+// Before the DNS switch, visitors on the legacy site need its working skill URL.
+// Never derive an install instruction from an arbitrary preview or mirror origin.
+if (location.origin === 'https://tailremoteclient.com') {
+  const prompt = select('#agent-install code');
+  prompt.textContent = prompt.textContent.replace('tailrove.com/', 'tailremoteclient.com/');
+}
+
 if (navigator.clipboard?.writeText) {
   for (const block of document.querySelectorAll('.command')) {
     const copy = block.querySelector('button');
