@@ -45,9 +45,15 @@
         "@id": "https://tailremoteclient.com/",
         "name": "TailRemote Client — Remote desktop for Apple silicon Macs",
         "url": "https://tailremoteclient.com/",
-        "isPartOf": {"@id": "https://tailremoteclient.com/#website"},
-        "mainEntity": {"@id": "https://tailremoteclient.com/#app"},
-        "video": {"@id": "https://tailremoteclient.com/#preview"}
+        "isPartOf": {
+          "@id": "https://tailremoteclient.com/#website"
+        },
+        "mainEntity": {
+          "@id": "https://tailremoteclient.com/#app"
+        },
+        "video": {
+          "@id": "https://tailremoteclient.com/watch/product-tour/#video"
+        }
       },
       {
         "@type": "SoftwareApplication",
@@ -65,17 +71,24 @@
         "downloadUrl": "https://github.com/mriverodorta/TailRemoteClient/releases/latest",
         "releaseNotes": "https://github.com/mriverodorta/TailRemoteClient/blob/main/CHANGELOG.md",
         "isAccessibleForFree": true,
-        "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
       },
       {
         "@type": "VideoObject",
-        "@id": "https://tailremoteclient.com/#preview",
+        "@id": "https://tailremoteclient.com/watch/product-tour/#video",
+        "url": "https://tailremoteclient.com/watch/product-tour/",
         "name": "TailRemote Client product tour",
-        "description": "See how to connect to another Mac, use a second display and control remote shortcuts and audio.",
-        "about": {"@id": "https://tailremoteclient.com/#app"},
+        "description": "Connect to another Mac, add a second desktop, send keyboard shortcuts and bring remote audio to your speakers.",
+        "about": {
+          "@id": "https://tailremoteclient.com/#app"
+        },
         "thumbnailUrl": "https://tailremoteclient.com/video/cover.webp",
         "contentUrl": "https://media.tailremoteclient.com/web/videos/pitch.mp4",
-        "uploadDate": "2026-12-25",
+        "uploadDate": "2026-12-25T19:11:56Z",
         "duration": "PT3M36S",
         "inLanguage": "en"
       }
@@ -172,7 +185,7 @@
   </section>
   <section class="section" id="tutorials" aria-labelledby="tutorial-title">
     <h2 id="tutorial-title">Learn one feature at a time.</h2>
-    <p>25 short tutorials with step-by-step guides. <a class="lesson-jump" href="#lesson-filter" hidden>Browse all 25 tutorials</a></p>
+    <p>25 short tutorials with step-by-step guides. <a href="/watch/product-tour/">Full tour with transcript</a> <a class="lesson-jump" href="#lesson-filter" hidden>Browse all 25 tutorials</a></p>
     <div class="lesson-layout" id="features">
       <div class="lesson-view">
         <p id="current-lesson" hidden></p>
@@ -192,41 +205,49 @@
           <h3>Discover a Mac</h3>
           <p>Open <b>Discover</b> and double-click a Mac to connect. Only responding TailRemote hosts appear here.</p>
           <p>Choose <b>Save as Computer…</b> from the three-dot menu to keep both addresses. In the sidebar, green means reachable. Gray means checking or offline.</p>
+          <p class="watch-link"><a href="/watch/discover-a-mac/" aria-label="Watch with transcript — Discover and save a Mac">Watch with transcript</a></p>
         </article>
         <article id="quick" data-films="quick">
           <h3>Quick Connect</h3>
           <p>Open <b>Quick Connect</b> and enter the machine name or its Tailscale HTTPS address. TailRemote uses port 7443 for HTTPS by default.</p>
           <p>To add a computer, press Shift-Command-N.</p>
+          <p class="watch-link"><a href="/watch/quick-connect/" aria-label="Watch with transcript — Connect to a Mac by address">Watch with transcript</a></p>
         </article>
         <article id="pair" data-films="pair">
           <h3>Pair on a trusted LAN</h3>
           <p>Enable <b>Direct Network</b> on the remote Mac. In the viewer, select the saved Mac and choose <b>Options → Pair with LAN…</b>.</p>
           <p>Enter the passcode or paste the full Direct Network link. Its IP address and port must match the pairing window. The viewer reads the passcode locally without opening or saving the link. Keep the link private. Existing pairings still work.</p>
           <p>Direct Network sends setup requests, passcodes and clipboard text over plain HTTP. On shared networks, choose <b>Use Tailscale Only</b>. <a href="#privacy">Review network safety</a>.</p>
+          <p class="watch-link"><a href="/watch/lan-pairing/" aria-label="Watch with transcript — Pair a Mac on a trusted LAN">Watch with transcript</a></p>
         </article>
         <article id="routes" data-films="routes">
           <h3>Choose LAN or Tailscale</h3>
           <p>The viewer prefers a paired Mac on a trusted LAN. If WebRTC stalls while checking network paths, the viewer can retry once before using Tailscale when available. Both attempts share 15 seconds. The viewer doesn’t resend your passcode.</p>
           <p>The toolbar shows <b>LAN</b> or <b>Tail</b> for the media route. Click a reading to see why it switched.</p>
           <p>On a shared network, choose <a href="#privacy">Use Tailscale Only</a> to keep setup and media on Tailscale.</p>
+          <p class="watch-link"><a href="/watch/lan-or-tailscale/" aria-label="Watch with transcript — Choose LAN or Tailscale">Watch with transcript</a></p>
         </article>
         <article id="recovery" data-films="recovery">
           <h3>Recover a connection</h3>
           <p>Click a toolbar reading to open <b>Connection details</b>. It shows whether the viewer retried LAN setup and whether the connection, video or controls timed out.</p>
           <p>If an established connection drops, the viewer releases input and can retry up to three times. Check that TailRemote Server is running. Refresh Discover or use <a href="#quick">Quick Connect</a>.</p>
           <p>Saved computers stay in the sidebar even when offline. Check Local Network permission and the host’s HTTPS or Direct Network settings.</p>
+          <p class="watch-link"><a href="/watch/reconnect/" aria-label="Watch with transcript — Recover a dropped connection">Watch with transcript</a></p>
         </article>
         <article id="library" data-films="library">
           <h3>Pin and open Macs</h3>
           <p>Pin favorites, revisit your five most recent saved computers or open the library from the menu bar. Double-click a saved Mac to connect. Use a new window for each additional Mac. Press Command-N for a new window.</p>
+          <p class="watch-link"><a href="/watch/saved-macs/" aria-label="Watch with transcript — Pin your favorite Macs">Watch with transcript</a></p>
         </article>
         <article id="preferences" data-films="preferences">
           <h3>Set defaults for each Mac</h3>
           <p>Set shared defaults in Settings and override individual options per computer. <b>Use Defaults</b> resets those overrides. Enable Open at Login to keep the app available.</p>
+          <p class="watch-link"><a href="/watch/per-mac-settings/" aria-label="Watch with transcript — Set preferences for each Mac">Watch with transcript</a></p>
         </article>
         <article id="wake" data-films="wake">
           <h3>Wake on LAN</h3>
           <p>For compatible Macs, learn the network adapter address while the Mac is awake. Choose <b>Options → Wake on LAN</b> to send a wake request on its original network.</p>
+          <p class="watch-link"><a href="/watch/wake-on-lan/" aria-label="Watch with transcript — Wake a Mac over LAN">Watch with transcript</a></p>
         </article>
         <article id="input" data-films="keyboard">
           <h3>Capture keyboard shortcuts</h3>
@@ -237,6 +258,7 @@
           <p>Turn on shortcut capture and point at the desktop you want to control. Use your Mac’s three- or four-finger horizontal swipe to switch Spaces. Swipe up for Mission Control or down for App Exposé.</p>
           <p>Without capture, open <b>Displays → Remote Spaces</b> and choose an action for a visible display.</p>
           <p>In <b>Settings → Input → Trackpad</b>, keep swipes local or reverse the horizontal direction. Release and resume capture after changing the setting. Gestures disabled in macOS or reserved by other apps may stay local.</p>
+          <p class="watch-link"><a href="/watch/keyboard-shortcuts/" aria-label="Watch with transcript — Send shortcuts to a remote Mac">Watch with transcript</a></p>
         </article>
         <article id="release" data-films="release">
           <h3>Pause and resume capture</h3>
@@ -246,16 +268,19 @@
           <p>Press <b>Control-Option-Shift-Command-Escape</b> (Hyper–Escape) or choose <b>Window → Hide All Remote Windows</b>. The client hides all its windows, including Settings, and releases held keys and mouse buttons. Your sessions and virtual displays stay active. Hiding the viewer does not lock the remote Mac.</p>
           <p>Press the shortcut again from any app or click the client in the Dock. Your windows return to their monitors with the same full-screen layout. The last active viewer can resume keyboard capture.</p>
           <p>Under <b>Settings → Input → Hide or show all remote windows</b>, click the shortcut and press a new combination. Press Escape alone to cancel. Open the <b>…</b> menu to disable the shortcut or restore the default.</p>
+          <p class="watch-link"><a href="/watch/pause-keyboard-capture/" aria-label="Watch with transcript — Pause and resume keyboard capture">Watch with transcript</a></p>
         </article>
         <article id="clipboard" data-films="clipboard">
           <h3>Copy and paste</h3>
           <p>Copy text and links between Macs with Command-C and Command-V. Set each direction separately under <b>Privacy</b>. Transfers support up to 2 MiB of UTF-8 text. Files, images and concealed items stay on the source Mac. After copying a remote file, pasting in another pane of the same Mac keeps that file on the remote clipboard.</p>
+          <p class="watch-link"><a href="/watch/shared-clipboard/" aria-label="Watch with transcript — Copy and paste between Macs">Watch with transcript</a></p>
         </article>
         <article id="fullscreen" data-films="fit">
           <h3>Match your screen in full screen</h3>
           <p>The window follows the video’s aspect ratio. Use the green button or diagonal arrows for borderless full screen. The local Dock and menu bar hide. Move the pointer to the top for a floating toolbar that leaves the desktop size unchanged. The default shortcut is Control-Command-F.</p>
           <p>In <b>Single</b> with automatic matching, the viewer keeps the original display when resolution and Retina scaling match. Otherwise, it requests a matching virtual display in full screen. Click the resolution to select a display manually, or choose <b>Automatic</b>. Leaving full screen returns to the original display. In Separate Windows, a <a href="#match-monitor">virtual desktop keeps its matched resolution</a>.</p>
           <p>A virtual display extends the desktop. To bring your windows along, enable <a href="#companion">window management</a>.</p>
+          <p class="watch-link"><a href="/watch/full-screen/" aria-label="Watch with transcript — Match your Mac’s screen size">Watch with transcript</a></p>
         </article>
         <article id="arrange" data-films="screens">
           <h3>Switch and arrange displays</h3>
@@ -264,6 +289,7 @@
           <p>Choose a preferred screen under <b>Start on</b> for each Mac. If that display is unavailable, the main screen opens. Your preference stays saved.</p>
           <p>For automatic positions, run the client on both Macs. On the remote Mac, open <b>Settings → Access</b>, choose the approved viewer and enable <b>Share screen positions</b>. You can leave audio and window control off.</p>
           <p>Control-Command-1 through 9 select a display. Control-Command-0 resumes automatic matching. These shortcuts work during keyboard capture.</p>
+          <p class="watch-link"><a href="/watch/switch-displays/" aria-label="Watch with transcript — Switch between remote displays">Watch with transcript</a></p>
         </article>
         <article id="layouts" data-films="layouts">
           <h3>Compare display layouts</h3>
@@ -271,6 +297,7 @@
           <p><b>Separate Windows</b> lets you put each desktop on its own monitor. Start in full screen to open both windows full screen. A <a href="#match-monitor">virtual desktop can match its own monitor</a> while the physical screen keeps its resolution.</p>
           <p><b>Combined</b> fits both desktops in one window. Click either screen to control it. With <a href="#companion">window management</a>, drag windows between desktops in either layout.</p>
           <p><a href="#workspace">Keep your workspace between sessions</a></p>
+          <p class="watch-link"><a href="/watch/multiple-monitors/" aria-label="Watch with transcript — View two remote displays at once">Watch with transcript</a></p>
         </article>
         <article id="displays" data-films="virtual">
           <h3>Add a virtual display</h3>
@@ -282,11 +309,13 @@
           <p>Turn on <b>Match display size in full screen</b> and choose <b>Separate Windows</b>. The virtual desktop starts at your chosen size. The first time you take it full screen, it matches that monitor’s size and Retina scaling. This applies only to a virtual display this connection created.</p>
           <p>Return to a window to keep that resolution. Drag the window to a monitor with a different size or scale. The viewer waits until you finish dragging before it resizes the desktop. It checks the incoming video dimensions before resuming input.</p>
           <p>Use <b>Apply Resolution</b> to override matching until you enter full screen again. Automatic changes leave your manual preset intact.</p>
+          <p class="watch-link"><a href="/watch/virtual-display/" aria-label="Watch with transcript — Add a virtual display">Watch with transcript</a></p>
         </article>
         <article id="sidecar" data-films="sidecar">
           <h3>Use Sidecar</h3>
           <p>Connect an iPad to the remote Mac with Sidecar and use it as an extended display. Open the display menu and choose <a href="#layouts">Combined or Separate Windows</a>.</p>
           <p>If the iPad extends the <b>viewing Mac</b> instead, drag the separate virtual desktop onto the iPad. Enter full screen to <a href="#match-monitor">match its display size</a>.</p>
+          <p class="watch-link"><a href="/watch/ipad-sidecar/" aria-label="Watch with transcript — Use an iPad as a second display">Watch with transcript</a></p>
         </article>
         <article id="companion" data-films="windows">
           <h3>Move and resize windows</h3>
@@ -294,6 +323,7 @@
           <p>On the remote Mac, open <b>Settings → Access → Window Management</b>. Enable <b>Move windows on this Mac</b> and grant the client Accessibility access.</p>
           <p>For cross-display dragging and window restoration, enable <b>Allow workspace restore and cross-display dragging</b>. Grab Audio can stay off.</p>
           <p>Maximized windows resize to fit. Apps, full-screen windows and Spaces can restrict movement.</p>
+          <p class="watch-link"><a href="/watch/window-management/" aria-label="Watch with transcript — Resize windows in full screen">Watch with transcript</a></p>
         </article>
         <article id="workspace" data-films="workspace">
           <h3>Hide a desktop</h3>
@@ -301,6 +331,7 @@
           <p><b>Keep virtual display until disconnect.</b> Choose Single on the main screen or close the extra window. Its video stops, but its windows stay on the second desktop. Switch back to see them again. A normal disconnect removes the temporary display and brings its windows back to the main screen.</p>
           <p>To work on your local Mac while keeping every viewer connected, <a href="#hide-viewers">hide all viewers with Hyper–Escape</a>.</p>
           <p><a href="#restore">Restore windows when you reconnect</a></p>
+          <p class="watch-link"><a href="/watch/keep-virtual-display/" aria-label="Watch with transcript — Keep a virtual desktop open">Watch with transcript</a></p>
         </article>
         <article id="restore" data-films="restore">
           <h3>Restore your windows</h3>
@@ -312,11 +343,13 @@
           <p><b>Restore window positions on reconnect.</b> The <a href="#companion">remote client</a> moves still-open windows back to the new desktop and fits them to its size. It retries saves, warns when a save goes unconfirmed and checks where windows actually landed. Positions stay in memory only. It never reads window titles or reopens closed apps.</p>
           <p>The viewer recovers individual workspace settings without resetting unrelated choices. If a connection drops during cleanup, check the remote Mac’s display controls for a leftover virtual display.</p>
           <p><a href="https://github.com/mriverodorta/TailRemoteClient/blob/main/CHANGELOG.md">Read the changelog</a></p>
+          <p class="watch-link"><a href="/watch/restore-workspace/" aria-label="Watch with transcript — Restore your remote workspace">Watch with transcript</a></p>
         </article>
         <article id="performance" data-films="playback">
           <h3>Choose a playback mode</h3>
           <p>The native WebRTC viewer prefers hardware HEVC and can fall back to H.264. It requests 60 FPS. Actual frame rate depends on the host, content and connection.</p>
           <p>Use <b>Interactive</b> for immediate display. <b>Balanced</b> adds up to 50 ms of buffering to absorb uneven delivery. <b>Smooth</b> allows up to 115 ms for video. More buffering can delay input feedback and video relative to audio.</p>
+          <p class="watch-link"><a href="/watch/playback-modes/" aria-label="Watch with transcript — Choose a playback mode">Watch with transcript</a></p>
         </article>
         <article id="motion" data-films="motion">
           <h3>Balance motion and detail</h3>
@@ -324,25 +357,30 @@
           <p>For sharper text, choose <b>Single</b> and turn off this option in the display menu before opening multiple screens. The viewer remembers your choice for each Mac. Entering or leaving a multi-display layout can briefly reconnect the first stream.</p>
           <p>In <b>Single</b>, leave motion optimization on and enable <b>Adapt secondary streams under sustained load</b>. It starts off. Select <b>Preserve detail</b> to protect one secondary screen. Adjustments briefly reconnect the affected stream.</p>
           <p>Combined and Separate Windows use one audio stream. Switching layouts keeps your playback preference. <a href="#grab">Multi-display Grab Audio</a> requires separate approval.</p>
+          <p class="watch-link"><a href="/watch/motion-and-detail/" aria-label="Watch with transcript — Balance motion and detail">Watch with transcript</a></p>
         </article>
         <article id="diagnostics" data-films="diagnostics">
           <h3>Read the diagnostics</h3>
           <p>Click the readings in either toolbar for a 60-sample history, packet loss, jitter and freezes. Decode time measures local work. RTT measures the network round trip. Mbps combines sent and received traffic. Select a display to compare native and delivered pixels, host, decoded and displayed FPS, idle periods and per-stream bandwidth. The main panel shows total throughput. Displayed FPS requires macOS 14.4 or later and the native renderer.</p>
+          <p class="watch-link"><a href="/watch/connection-details/" aria-label="Watch with transcript — Read connection details">Watch with transcript</a></p>
         </article>
         <article id="sound" data-films="audio">
           <h3>Play remote audio</h3>
           <p>With just the server on the remote Mac, use the speaker to start or stop the Opus audio stream. New computers start muted. The remote speakers keep playing. Your volume keys control local playback, even during keyboard capture. The viewer never sends microphone audio.</p>
           <p>To silence the remote speakers while you listen, set up <a href="#grab">Grab Audio</a>.</p>
+          <p class="watch-link"><a href="/watch/remote-audio/" aria-label="Watch with transcript — Listen to a remote Mac">Watch with transcript</a></p>
         </article>
         <article id="grab" data-films="grab">
           <h3>Grab Audio</h3>
           <p>Run TailRemote Client 1.5.2 alongside the server on the remote Mac. In Settings → Access, choose an approved viewer. Changing the viewer resets its permissions. Keep both Macs on Tailscale, even with LAN video. The server stays unchanged.</p>
           <p>Enable <b>Allow Grab Audio</b>. For Combined or Separate Windows, also enable <b>Allow Grab Audio across multiple displays</b>. This starts off. Both Macs need a local TailRemote address. The remote output must support mute.</p>
           <p>Click the headphones to silence that output for everyone and listen here. The speaker now mutes local playback. Click the headphones again to restore remote output at its previous volume and stop streaming audio.</p>
+          <p class="watch-link"><a href="/watch/grab-audio/" aria-label="Watch with transcript — Play audio only on this Mac">Watch with transcript</a></p>
         </article>
         <article id="updates" data-films="updates">
           <h3>Update the viewer</h3>
           <p>Choose <b>TailRemote Client → Check for Updates…</b> to check GitHub. Install now to quit and reopen the viewer, or install on the next normal quit. General settings control daily checks.</p>
+          <p class="watch-link"><a href="/watch/app-updates/" aria-label="Watch with transcript — Update TailRemote Client">Watch with transcript</a></p>
         </article>
       </div>
       <div class="lesson-index" hidden>

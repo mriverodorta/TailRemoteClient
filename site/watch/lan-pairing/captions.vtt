@@ -1,0 +1,22 @@
+WEBVTT
+
+00:00:00.320 --> 00:00:03.740
+Let’s pair your home Mac on a network you trust.
+
+00:00:04.610 --> 00:00:07.470
+Select Home Mac under Saved Computers.
+
+00:00:08.270 --> 00:00:11.400
+Open Options, then choose Pair with LAN.
+
+00:00:12.260 --> 00:00:16.390
+You’ll need the Direct Network passcode from TailRemote on your home Mac.
+
+00:00:17.320 --> 00:00:20.050
+Enter it here and click Pair and Connect.
+
+00:00:21.030 --> 00:00:24.900
+Next time you connect on this network, the viewer tries LAN first.
+
+00:00:25.670 --> 00:00:29.450
+On a shared network, choose Use Tailscale instead.

@@ -18,7 +18,8 @@ The viewer supports keyboard capture, text and link sharing, audio, multiple mon
 ## Use the viewer
 
 - [Full client documentation](https://raw.githubusercontent.com/mriverodorta/TailRemoteClient/main/README.md): Setup, permissions, commands, troubleshooting and source builds.
-- [Product tour and tutorials](https://tailremoteclient.com/#tutorials): Search 25 narrated lessons with written instructions.
+- [Product tour](https://tailremoteclient.com/watch/product-tour/): Watch the full tour with chapters, captions and transcript.
+- [Tutorials](https://tailremoteclient.com/#tutorials): Search 25 narrated lessons with written instructions.
 - [Trusted LAN pairing](https://tailremoteclient.com/#pair): Connect using a matching Direct Network link or passcode.
 - [Keyboard capture](https://tailremoteclient.com/#input): Send shortcuts and Spaces gestures to the remote Mac.
 - [Virtual displays](https://tailremoteclient.com/#displays): Add, resize or remove one virtual desktop.

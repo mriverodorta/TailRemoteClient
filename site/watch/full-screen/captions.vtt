@@ -1,0 +1,25 @@
+WEBVTT
+
+00:00:00.320 --> 00:00:02.520
+See the space around the remote desktop?
+
+00:00:03.190 --> 00:00:04.580
+Let's give it the whole screen.
+
+00:00:05.340 --> 00:00:08.490
+Before you connect, open Settings and choose Display.
+
+00:00:09.380 --> 00:00:11.990
+Turn on “Match display size in full screen”.
+
+00:00:13.040 --> 00:00:15.190
+Now connect and click the green button.
+
+00:00:16.420 --> 00:00:20.210
+If the size and scaling match, you keep the original display.
+
+00:00:21.070 --> 00:00:24.310
+Otherwise, the client requests a virtual display that fits.
+
+00:00:25.080 --> 00:00:28.610
+To go back, move to the top and click the diagonal arrows.

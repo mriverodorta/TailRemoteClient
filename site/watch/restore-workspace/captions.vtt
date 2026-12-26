@@ -1,0 +1,25 @@
+WEBVTT
+
+00:00:00.320 --> 00:00:03.560
+Let’s put these notes back on the second desktop when you reconnect.
+
+00:00:04.420 --> 00:00:09.460
+On the remote Mac, enable window management and approve your viewer under Access.
+
+00:00:10.470 --> 00:00:14.410
+Allow workspace restore and cross-display dragging.
+
+00:00:15.260 --> 00:00:17.890
+Back in the viewer, open the display menu.
+
+00:00:18.630 --> 00:00:20.880
+Expand Workspace for this Mac.
+
+00:00:21.670 --> 00:00:24.820
+Leave both layout memory and window restoration on.
+
+00:00:25.880 --> 00:00:29.140
+When you disconnect, the notes move back to the main screen.
+
+00:00:30.000 --> 00:00:34.100
+Reconnect, and the virtual display returns, along with the notes you left open.

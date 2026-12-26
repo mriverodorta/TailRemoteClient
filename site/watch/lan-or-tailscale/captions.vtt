@@ -1,0 +1,25 @@
+WEBVTT
+
+00:00:00.320 --> 00:00:02.740
+How can you tell which connection you’re using?
+
+00:00:03.280 --> 00:00:05.380
+Look beside the computer name in the toolbar.
+
+00:00:05.960 --> 00:00:09.300
+LAN means the video is coming over your local network.
+
+00:00:10.060 --> 00:00:12.570
+Tail means it’s coming through Tailscale.
+
+00:00:13.480 --> 00:00:17.190
+Now, suppose you want to use Tailscale for just one session.
+
+00:00:17.700 --> 00:00:20.850
+Select your saved Mac, then open Options.
+
+00:00:21.510 --> 00:00:23.830
+Choose Use Tailscale Only.
+
+00:00:24.890 --> 00:00:27.930
+Next time you click Connect, you’ll use your usual settings again.

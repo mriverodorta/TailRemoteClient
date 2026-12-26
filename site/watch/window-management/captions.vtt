@@ -1,0 +1,25 @@
+WEBVTT
+
+00:00:00.320 --> 00:00:04.150
+Watch what happens to this window when the remote desktop gets wider.
+
+00:00:04.610 --> 00:00:06.650
+The window fills the extra space.
+
+00:00:07.150 --> 00:00:10.900
+To set this up, open TailRemote Client on the remote Mac.
+
+00:00:11.600 --> 00:00:13.590
+In Settings, choose Access.
+
+00:00:14.150 --> 00:00:17.920
+Under Window Management, turn on Move windows on this Mac.
+
+00:00:18.680 --> 00:00:21.000
+Give the client Accessibility access.
+
+00:00:21.980 --> 00:00:28.140
+Now, when full screen creates a matching virtual display, maximized windows resize to fit.
+
+00:00:29.060 --> 00:00:32.140
+Exit full screen, and they return to their original size.

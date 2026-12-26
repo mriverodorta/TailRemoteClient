@@ -1,0 +1,25 @@
+WEBVTT
+
+00:00:00.320 --> 00:00:02.740
+What happens if your Wi-Fi drops for a moment?
+
+00:00:03.700 --> 00:00:06.090
+Open Settings and go to Connections.
+
+00:00:06.680 --> 00:00:09.630
+Look for Reconnect after interruptions.
+
+00:00:10.360 --> 00:00:12.680
+Leave it on, then start your session.
+
+00:00:13.610 --> 00:00:16.440
+Now, watch what happens when the connection drops.
+
+00:00:17.200 --> 00:00:20.380
+The viewer tries to reconnect up to three times.
+
+00:00:21.480 --> 00:00:25.200
+If the network comes back in time, you’re right back at your desktop.
+
+00:00:26.180 --> 00:00:30.360
+If all three attempts fail, click Try Again once you’re back online.

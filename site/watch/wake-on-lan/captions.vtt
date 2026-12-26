@@ -1,0 +1,25 @@
+WEBVTT
+
+00:00:00.320 --> 00:00:03.070
+Want to wake your Mac without walking over to it?
+
+00:00:03.660 --> 00:00:06.640
+Set this up while it’s awake, on the same local network.
+
+00:00:07.360 --> 00:00:09.550
+Select your saved Mac and click Settings.
+
+00:00:10.360 --> 00:00:13.470
+Under Wake on LAN, click Learn Wake Address.
+
+00:00:14.790 --> 00:00:16.690
+Now let’s say that Mac goes to sleep.
+
+00:00:17.750 --> 00:00:20.560
+Open Options and choose Wake on LAN.
+
+00:00:21.290 --> 00:00:23.770
+That sends a request, so give it a moment.
+
+00:00:24.900 --> 00:00:27.390
+Once the dot turns green, click Connect.
