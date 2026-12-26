@@ -112,7 +112,7 @@ nav::before {
 .hero-intro .server-note { margin:5px auto 0; font-size:14px; color:var(--text); letter-spacing:normal }
 .server-note a { color:inherit }
 .requirements { flex-wrap:wrap; gap:4px 17px; color:var(--text); font-size:14px; margin:16px auto 0 }
-.requirements a { color:inherit; font-weight:500 }
+.requirements a { display:inline-flex; align-items:center; min-height:32px; color:inherit; font-weight:500 }
 .download,#playback {
   display:inline-flex; gap:9px; min-height:48px; padding:10px 23px; text-decoration:none;
   font:550 17px/1.25 -apple-system,system-ui,sans-serif; letter-spacing:-.018em; border-radius:50px;
@@ -425,6 +425,7 @@ footer .support {
 }
 @media (max-width:530px) {
   .requirements { display:grid; gap:4px; justify-items:center }
+  .requirements a { min-height:40px }
   nav { column-gap:3vw; font-size:clamp(12px,3.45vw,13px) }
   nav:has(.nav-download:not([hidden])) .github { display:none }
   .nav-download { margin:0; padding:0 10px }

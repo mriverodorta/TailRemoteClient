@@ -22,7 +22,7 @@ function updateHeader() {
   });
   const link = active?.link || home;
   header.classList.toggle('floating', scrollY > 10);
-  // Only the closest ridges move. Keep the sun and horizon anchored to the artwork.
+  // Move only the foreground ribbon. Keep the background tied to the two displays.
   const offset = reduceMotion.matches ? 0 : Math.round(Math.min(12, innerWidth * .014, Math.max(scrollY, 0) * .02));
   if (offset !== foregroundOffset) {
     sky.style.setProperty('--depth', offset + 'px');
