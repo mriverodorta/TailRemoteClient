@@ -1,3 +1,4 @@
+@testable import TailRoveCore
 import SwiftUI
 
 @MainActor private final class DisplayHost: DisplayAPI {

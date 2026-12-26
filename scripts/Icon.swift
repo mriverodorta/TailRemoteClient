@@ -3,14 +3,10 @@ import SwiftUI
 
 @main struct Icon {
     @MainActor static func main() throws {
-        let art = ZStack {
-            RoundedRectangle(cornerRadius: 114, style: .continuous)
-                .fill(LinearGradient(colors: [Color.white, Color(red: 0.76, green: 0.86, blue: 1)],
-                                     startPoint: .top, endPoint: .bottom))
-                .frame(width: 428, height: 428)
-                .shadow(color: .black.opacity(0.22), radius: 6, y: 5)
-            DisplayArt().scaleEffect(1.91).offset(x: -3, y: 6)
-        }.frame(width: 512, height: 512)
+        let art = TailRoveMark()
+            .frame(width: 424, height: 424)
+            .shadow(color: .black.opacity(0.24), radius: 6, y: 5)
+            .frame(width: 512, height: 512)
         let renderer = ImageRenderer(content: art)
         for side in [16, 32, 128, 256, 512] {
             for factor in [1,2] {

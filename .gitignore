@@ -9,3 +9,7 @@ Vendor/
 .impeccable/*
 !.impeccable/design.json
 !.impeccable/design-full.md
+
+# Local SwiftPM metadata
+Packages/*/.build/
+Packages/*/.swiftpm/

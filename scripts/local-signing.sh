@@ -16,7 +16,7 @@ create_identity() {
         echo "A matching certificate already exists. Check its private key in Keychain Access." >&2
         exit 1
     fi
-    work=$(mktemp -d /private/tmp/TailRemoteClient-signing.XXXXXXXX)
+    work=$(mktemp -d /private/tmp/TailRove-signing.XXXXXXXX)
     trap 'rm -rf "$work"' EXIT
     cat > "$work/openssl.cnf" <<EOF
 [req]

@@ -1,3 +1,4 @@
+import TailRoveCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -180,7 +181,7 @@ struct ViewerSettings: View {
         let picker = NSOpenPanel()
         picker.allowedContentTypes = [.applicationBundle]
         picker.prompt = "Verify and Stage"
-        picker.message = "Choose a newer TailRemote Client signed with the same identity. Changes take effect after relaunch."
+        picker.message = "Choose a newer TailRove signed with the same identity. Changes take effect after relaunch."
         guard picker.runModal() == .OK, let url = picker.url else { return }
         updates.manual(url)
     }
@@ -215,7 +216,7 @@ struct ViewerSettings: View {
     @ViewBuilder private var content: some View {
         switch page {
         case .general:
-            Section("TailRemote Client") {
+            Section("TailRove") {
                 Toggle("Show saved computers in the menu bar", isOn: $menu)
                 Toggle("Open at login", isOn: Binding(get: { windows.login }, set: { windows.setLogin($0) }))
                 if let error = windows.loginError { Text(error).foregroundStyle(.red) }

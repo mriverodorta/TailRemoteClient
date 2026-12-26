@@ -1,3 +1,4 @@
+import TailRoveCore
 import AppKit
 
 // TailRemote tracks held buttons per WebRTC session. Only the original

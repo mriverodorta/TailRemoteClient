@@ -1,3 +1,4 @@
+import TailRoveCore
 import AppKit
 import ImageIO
 import UniformTypeIdentifiers
@@ -18,44 +19,6 @@ enum ClipboardImage {
             CGImageDestinationAddImage(out, frame, nil)
             guard CGImageDestinationFinalize(out) else { throw failure }
         }
-    }
-}
-
-struct RemoteFile: Equatable {
-    let name, token: String
-    let size: Int64
-
-    static func safe(_ name: String) -> Bool {
-        !name.isEmpty && !name.hasPrefix(".") && name.utf8.count <= 255 &&
-        !name.contains("/") && !name.contains("\\") && !name.contains(":") &&
-        !name.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) }
-    }
-
-    static func decode(_ packet: Data) -> [Self]? {
-        guard packet.count <= 65536, packet.first == 0x13 else { return nil }
-        var rest = packet.dropFirst()
-        func read<T: FixedWidthInteger>(_ type: T.Type) -> T? {
-            let width = MemoryLayout<T>.size
-            guard rest.count >= width else { return nil }
-            defer { rest = rest.dropFirst(width) }
-            return T(littleEndian: rest.withUnsafeBytes { $0.loadUnaligned(as: type) })
-        }
-        func string() -> String? {
-            guard let length = read(UInt16.self), length > 0, length <= rest.count else { return nil }
-            defer { rest = rest.dropFirst(Int(length)) }
-            return String(data: rest.prefix(Int(length)), encoding: .utf8)
-        }
-        guard let count = read(UInt16.self), (1...16).contains(count) else { return nil }
-        var result = [Self]()
-        var remaining = Int64.max
-        for _ in 0..<count {
-            guard let size = read(Int64.self), size > 0, size <= remaining,
-                  let token = string(), UUID(uuidString: token) != nil,
-                  let name = string(), safe(name) else { return nil }
-            remaining -= size
-            result.append(Self(name: name, token: token, size: size))
-        }
-        return rest.isEmpty ? result : nil
     }
 }
 
@@ -155,38 +118,6 @@ struct SendItem: Sendable {
         for url in urls { try add(url, path: url.lastPathComponent, id: UUID().uuidString) }
         guard !items.isEmpty else { throw ViewerError("Select a file first.") }
         return items
-    }
-}
-
-struct DropPoint: Encodable {
-    let x, y: Double
-    let display: String
-    init(_ point: Point, display: String) {
-        x = Double(point.x) / 65535
-        y = Double(point.y) / 65535
-        self.display = display
-    }
-}
-
-struct TransferDestination: Decodable, Equatable {
-    enum CodingKeys: String, CodingKey { case kind, path, appName = "label" }
-    let kind: String
-    var path: String?
-    var appName: String?
-    var validApp: Bool {
-        guard kind == "app", let appName else { return false }
-        return RemoteFile.safe(appName)
-    }
-    static let downloads = Self(kind: "downloads")
-    static let clipboard = Self(kind: "clipboard")
-    var label: String {
-        switch kind {
-        case "folder": return path ?? "Downloads"
-        case "desktop": return "Desktop"
-        case "app": return appName ?? "Application"
-        case "clipboard": return "the remote clipboard"
-        default: return "Downloads"
-        }
     }
 }
 

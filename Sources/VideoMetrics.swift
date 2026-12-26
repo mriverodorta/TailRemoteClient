@@ -1,48 +1,5 @@
 import Foundation
 
-struct FrameIntervals {
-    private var previous: Double?
-    private var gaps = [Double]()
-    private var maximum = 0.0
-    mutating func record(_ time: Double) {
-        defer { previous = time }
-        guard let previous, time > previous else { return }
-        let gap = (time - previous) * 1000
-        maximum = max(maximum, gap)
-        if gaps.count < 240 { gaps.append(gap) }
-    }
-    mutating func take() -> (Double, Double)? {
-        guard !gaps.isEmpty else { return nil }
-        gaps.sort()
-        defer { gaps.removeAll(keepingCapacity: true); maximum = 0 }
-        return (gaps[(95 * gaps.count - 1) / 100], maximum)
-    }
-}
-
-// Sparse desktops can stop sending video. Require repeated independent
-// failures before suspending input on a completely quiet video channel.
-struct StreamHealth {
-    private(set) var idle = false
-    private var misses = 0
-    private var encoded: Int?
-    mutating func check(_ host: Host?, session: String) -> Bool {
-        idle = false
-        guard let host else { return false } // A status timeout cannot prove session loss.
-        guard let sessions = host.sessions else { misses = 0; return false }
-        guard let stream = sessions.first(where: { $0.id == session }) else {
-            misses += 1
-            return misses >= 2
-        }
-        misses = 0
-        defer { encoded = stream.framesEncoded }
-        // A live encoder advancing while video packets and decoded frames
-        // both stand still distinguishes a broken media path from idle.
-        guard let encoded, let current = stream.framesEncoded else { return false }
-        idle = current == encoded
-        return current > encoded
-    }
-}
-
 // A visible, actively decoding stream must also make progress at the
 // presentation layer. Ignore unsupported counters, hidden windows and idle video.
 struct PresentationHealth {

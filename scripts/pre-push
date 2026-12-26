@@ -5,10 +5,10 @@ set -euo pipefail
 check_commit() (
     set -euo pipefail
     local commit=$1 work
-    work=$(mktemp -d /private/tmp/TailRemoteClient-push.XXXXXXXX)
+    work=$(mktemp -d /private/tmp/TailRove-push.XXXXXXXX)
     trap 'rm -rf -- "$work"' EXIT
     trap 'exit 1' HUP INT TERM
-    echo "Checking TailRemote Client ${commit:0:12} in a temporary checkout…" >&2
+    echo "Checking TailRove ${commit:0:12} in a temporary checkout…" >&2
     mkdir "$work/source" "$work/tmp"
     git archive --format=tar "$commit" | tar -xf - -C "$work/source"
     cd "$work/source"

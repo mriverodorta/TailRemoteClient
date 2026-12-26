@@ -1,3 +1,4 @@
+import TailRoveCore
 import SwiftUI
 
 enum DisplayLayout: String, CaseIterable, Codable {

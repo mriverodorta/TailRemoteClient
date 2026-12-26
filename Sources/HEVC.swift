@@ -1,3 +1,4 @@
+import TailRoveCore
 import Foundation
 import VideoToolbox
 import WebRTC
@@ -9,59 +10,6 @@ private final class DecodedImage: @unchecked Sendable {
     private var image: CVImageBuffer?
     func set(_ value: CVImageBuffer) { lock.withLock { image = value } }
     func take() -> CVImageBuffer? { lock.withLock { defer { image = nil }; return image } }
-}
-
-// WebRTC assembles H.265 RTP packets into Annex B access units. VideoToolbox
-// takes length-prefixed NAL units and a separate VPS/SPS/PPS configuration.
-struct HEVCAccessUnit {
-    var configuration = [Int: Data]()
-    var picture = Data()
-    var randomAccess = false
-
-    init?(_ bytes: Data) {
-        guard bytes.count >= 5, bytes.count <= 32 * 1024 * 1024 else { return nil }
-        let valid = bytes.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Bool in
-            let src = raw.bindMemory(to: UInt8.self)
-            guard let base = src.baseAddress else { return false }
-            var start: Int?
-            var zeros = 0
-            var slices = 0
-            func append(_ from: Int, _ end: Int) -> Bool {
-                guard end - from >= 2, src[from] & 0x80 == 0, src[from + 1] & 7 != 0 else { return false }
-                let type = Int(src[from] >> 1) & 63
-                if (32...34).contains(type) {
-                    guard end - from < 65536 else { return false }
-                    configuration[type] = Data(bytes: base + from, count: end - from)
-                } else if type < 32 {
-                    guard slices < 4096 else { return false }
-                    slices += 1
-                    if slices == 1 { picture.reserveCapacity(bytes.count) }
-                    if (16...23).contains(type) { randomAccess = true }
-                    var length = UInt32(end - from).bigEndian
-                    withUnsafeBytes(of: &length) { picture.append(contentsOf: $0) }
-                    picture.append(base + from, count: end - from)
-                }
-                return true
-            }
-            var i = 0
-            while i < src.count {
-                if src[i] == 0 { zeros += 1; i += 1; continue }
-                if src[i] == 1 && zeros >= 2 {
-                    if let start, !append(start, i - zeros) { return false }
-                    start = i + 1
-                } else if start == nil { return false }
-                zeros = 0
-                i += 1
-                // Skip payload runs. Only zero bytes can start another Annex B prefix.
-                if i < src.count, let next = memchr(base + i, 0, src.count - i) {
-                    i = UnsafeRawPointer(base).distance(to: UnsafeRawPointer(next))
-                } else { break }
-            }
-            guard let start else { return false }
-            return append(start, src.count - zeros)
-        }
-        guard valid else { return nil }
-    }
 }
 
 final class HEVCDecoder: NSObject, RTCVideoDecoder {

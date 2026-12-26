@@ -1,3 +1,4 @@
+@testable import TailRoveCore
 import SwiftUI
 
 private actor ProbeCount {
@@ -315,6 +316,22 @@ private actor ProbeCount {
 }
 
 private func checkReleaseFeed() throws {
+    let base = URL(fileURLWithPath: "/Applications", isDirectory: true)
+    let user = URL(fileURLWithPath: "/Users/test/Applications", isDirectory: true)
+    for folder in [base, user] {
+        for app in ["TailRove.app", "TailRemote Client.app"] {
+            let running = folder.appendingPathComponent(app, isDirectory: true)
+            guard ViewerUpdate.installation(running: running, directories: [base,user]) == running else {
+                throw ViewerError("Lost installed app during migration")
+            }
+        }
+    }
+    let other = URL(fileURLWithPath: "/tmp/TailRove.app", isDirectory: true)
+    guard ViewerUpdate.installation(running: other, directories: [base,user]) != other,
+          GitHubRelease.repository == "mriverodorta/TailRove",
+          GitHubRelease.location("1.8.0").hasSuffix("/v1.8.0/TailRove-1.8.0-arm64.dmg") else {
+        throw ViewerError("Unexpected install path or release channel")
+    }
     func response(_ tag: String = "v1.10.0", draft: Bool = false, prerelease: Bool = false,
                   url: String = GitHubRelease.location("1.10.0"), size: Int = 3) throws -> GitHubRelease? {
         let json: [String: Any] = [
@@ -511,7 +528,7 @@ private func checkSpaceSwipes() throws {
           !RemoteFile.safe("foo:bar"), !RemoteFile.safe(".hidden"), !RemoteFile.safe("a\nb")
     else { throw ViewerError("Download metadata validation") }
     let fm = FileManager.default
-    let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("TailRemoteClient-test-" + UUID().uuidString)
+    let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("TailRove-test-" + UUID().uuidString)
     defer { try? fm.removeItem(at: root) }
     let nested = root.appendingPathComponent("A folder")
     try fm.createDirectory(at: nested, withIntermediateDirectories: true)

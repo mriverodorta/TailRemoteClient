@@ -1,3 +1,4 @@
+import TailRoveCore
 import Foundation
 import Security
 
@@ -13,7 +14,7 @@ import Security
     static func check() throws {
         let url = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let files = FileManager.default
-        let folder = files.temporaryDirectory.appendingPathComponent("TailRemoteClient-verify-" + UUID().uuidString)
+        let folder = files.temporaryDirectory.appendingPathComponent("TailRove-verify-" + UUID().uuidString)
         try files.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? files.removeItem(at: folder) }
         let copy = folder.appendingPathComponent("Copy.app")

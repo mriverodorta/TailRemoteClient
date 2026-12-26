@@ -1,3 +1,4 @@
+import TailRoveCore
 import SwiftUI
 
 struct DeskSeat: Codable, Equatable {

@@ -1,3 +1,4 @@
+import TailRoveCore
 import SwiftUI
 
 enum VirtualResolution: Codable, Equatable {

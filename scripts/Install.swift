@@ -1,3 +1,4 @@
+import TailRoveCore
 import CoreServices
 import Foundation
 import Security
@@ -9,9 +10,14 @@ import Security
             var rule: SecRequirement?
             guard SecRequirementCreateWithString(CommandLine.arguments[2] as CFString, [], &rule) == errSecSuccess,
                   let rule else { throw ViewerError("Invalid signing requirement") }
-            try ViewerUpdate.replace(source, at: ViewerUpdate.installed, using: rule, launch: ViewerUpdate.checkLaunch)
-            LSRegisterURL(ViewerUpdate.installed as CFURL, true)
-            print("Installed " + ViewerUpdate.installed.path)
+            let canonical = ViewerUpdate.installed
+            let legacy = canonical.deletingLastPathComponent().appendingPathComponent("TailRemote Client.app", isDirectory: true)
+            // Keep a signed development installation in place. Never overwrite a public copy.
+            let destination = !FileManager.default.fileExists(atPath: canonical.path) &&
+                (try? ViewerUpdate.verify(legacy, using: rule)) != nil ? legacy : canonical
+            try ViewerUpdate.replace(source, at: destination, using: rule, launch: ViewerUpdate.checkLaunch)
+            LSRegisterURL(destination as CFURL, true)
+            print("Installed " + destination.path)
         } catch {
             fputs("Could not install viewer. " + error.localizedDescription + "\n", stderr)
             exit(1)

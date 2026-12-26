@@ -8,23 +8,28 @@ for version in "$@"; do
 done
 signer=$(scripts/release-signing.sh)
 identifier=com.mriverodorta.TailRemoteClient
-work=$(mktemp -d /private/tmp/TailRemoteClient-hosted.XXXXXXXX)
+work=$(mktemp -d /private/tmp/TailRove-hosted.XXXXXXXX)
 mounted=false
 cleanup() {
     if $mounted; then hdiutil detach -quiet "$work/volume" || return 1; fi
     rm -rf "$work"
 }
 trap cleanup EXIT
-name="TailRemoteClient-$1-arm64.dmg"
+product=TailRove
+bundle=TailRove
+if [[ "$1" =~ ^1\.[0-7]\. ]]; then product=TailRemoteClient; bundle="TailRemote Client"; fi
+name="$product-$1-arm64.dmg"
 curl --proto '=https' --proto-redir '=https' -fsSL --max-filesize 67108864 --max-time 120 --retry 2 \
-    "https://github.com/mriverodorta/TailRemoteClient/releases/download/v$1/$name" -o "$work/$name"
+    "https://github.com/mriverodorta/TailRove/releases/download/v$1/$name" -o "$work/$name"
 codesign --verify --strict -R="identifier \"$identifier.release\" and certificate leaf = H\"$signer\"" "$work/$name"
 hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$work/volume" "$work/$name"
 mounted=true
-ditto "$work/volume/TailRemote Client.app" "$work/TailRemote Client.app"
+ditto "$work/volume/$bundle.app" "$work/TailRove.app"
 hdiutil detach -quiet "$work/volume"
 mounted=false
-swiftc -D PUBLIC_RELEASE -swift-version 6 -warnings-as-errors -target arm64-apple-macosx14.0 \
+source scripts/core.sh
+compile_core -Osize
+swiftc "${core_module[@]}" -D PUBLIC_RELEASE -swift-version 6 -warnings-as-errors -target arm64-apple-macosx14.0 \
     -module-cache-path "${VIEWER_MODULE_CACHE:-$work/modules}" Sources/{Protocol,ViewerUpdate,GitHubRelease,ReleaseImage}.swift \
     Tests/HostedUpdate.swift -o "$work/verify"
-"$work/verify" "$work/TailRemote Client.app" "$1" "$2" "identifier \"$identifier\" and certificate leaf = H\"$signer\""
+"$work/verify" "$work/TailRove.app" "$1" "$2" "identifier \"$identifier\" and certificate leaf = H\"$signer\""

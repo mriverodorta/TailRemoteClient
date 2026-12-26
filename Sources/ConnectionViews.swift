@@ -1,3 +1,4 @@
+import TailRoveCore
 import SwiftUI
 
 struct SavedComputerRow: View {
@@ -157,7 +158,7 @@ struct DiscoveryView: View {
                 LazyVStack(alignment: .leading, spacing: 6) {
                     let hosts = matches
                     if !hosts.isEmpty {
-                        heading("TailRemote", count: hosts.count)
+                        heading("TailRemote hosts", count: hosts.count)
                         ForEach(hosts) { device in deviceRow(device) }
                     } else if !discovery.loading {
                         ContentUnavailableView(search.isEmpty ? "No computers found" : "No matching computers",

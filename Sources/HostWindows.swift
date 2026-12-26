@@ -1,3 +1,4 @@
+import TailRoveCore
 import AppKit
 import ServiceManagement
 
@@ -94,7 +95,7 @@ import ServiceManagement
         } catch { loginError = error.localizedDescription }
         login = SMAppService.mainApp.status == .enabled
         if SMAppService.mainApp.status == .requiresApproval {
-            loginError = "Allow TailRemote Client in System Settings → General → Login Items."
+            loginError = "Allow TailRove in System Settings → General → Login Items."
         }
     }
 

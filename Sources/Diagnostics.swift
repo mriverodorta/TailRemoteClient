@@ -1,3 +1,4 @@
+import TailRoveCore
 import SwiftUI
 import Charts
 private typealias DiagnosticState<Value> = SwiftUI.State<Value>

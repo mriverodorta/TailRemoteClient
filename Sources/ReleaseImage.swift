@@ -1,3 +1,4 @@
+import TailRoveCore
 import Foundation
 import Security
 
@@ -10,7 +11,7 @@ final class ReleaseImage: Sendable {
     private init(directory: URL, version: String) {
         self.directory = directory
         self.version = version
-        candidate = directory.appendingPathComponent("TailRemote Client.app")
+        candidate = directory.appendingPathComponent("TailRove.app")
     }
 
     deinit { try? FileManager.default.removeItem(at: directory) }
@@ -36,7 +37,7 @@ final class ReleaseImage: Sendable {
     static func manual(_ source: URL) throws -> ReleaseImage {
         let installed = ViewerUpdate.installed
         guard Bundle.main.bundleURL.standardizedFileURL == installed else {
-            throw ViewerError("Open TailRemote Client from Applications to install an update.")
+            throw ViewerError("Open TailRove from Applications to install an update.")
         }
         let rule = try ViewerUpdate.runningRule()
         let current = try ViewerUpdate.verify(installed, using: rule)
@@ -44,7 +45,7 @@ final class ReleaseImage: Sendable {
         guard build > current else { throw ViewerError("Choose a newer signed build.") }
         let version = try version(at: source)
         try requireNewer(version, installed: installed)
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("TailRemoteClient-update-" + UUID().uuidString)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("TailRove-update-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                attributes: [.posixPermissions: 0o700])
         let staged = ReleaseImage(directory: directory, version: version)
@@ -56,7 +57,7 @@ final class ReleaseImage: Sendable {
 
     static func prepare(_ data: Data, for release: GitHubRelease) throws -> ReleaseImage {
         guard Bundle.main.bundleURL.standardizedFileURL == ViewerUpdate.installed else {
-            throw ViewerError("Open TailRemote Client from Applications to install an update.")
+            throw ViewerError("Open TailRove from Applications to install an update.")
         }
         return try stage(data, for: release, installed: ViewerUpdate.installed, rule: ViewerUpdate.runningRule())
     }
@@ -65,7 +66,7 @@ final class ReleaseImage: Sendable {
                       rule: SecRequirement) throws -> ReleaseImage {
         try release.validate(data)
         let current = try ViewerUpdate.verify(installed, using: rule)
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("TailRemoteClient-update-" + UUID().uuidString)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("TailRove-update-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         let staged = ReleaseImage(directory: directory, version: release.version)
@@ -76,7 +77,12 @@ final class ReleaseImage: Sendable {
         try authenticate(image, against: installed)
         try disk(["attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", volume.path, image.path])
         do {
-            try FileManager.default.copyItem(at: volume.appendingPathComponent("TailRemote Client.app"), to: staged.candidate)
+            let canonical = volume.appendingPathComponent("TailRove.app")
+            let legacy = volume.appendingPathComponent("TailRemote Client.app")
+            let bundles = [canonical, legacy].filter { FileManager.default.fileExists(atPath: $0.path) }
+            guard bundles.count == 1, try bundles[0].resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false
+            else { throw ViewerError("The disk image must contain exactly one signed viewer.") }
+            try FileManager.default.copyItem(at: bundles[0], to: staged.candidate)
             try disk(["detach", volume.path])
         } catch {
             try? disk(["detach", volume.path])

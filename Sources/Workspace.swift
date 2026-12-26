@@ -1,3 +1,4 @@
+import TailRoveCore
 import Foundation
 
 // The companion already approves a single Tailscale peer. Requests travel as

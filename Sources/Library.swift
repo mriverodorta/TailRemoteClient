@@ -1,3 +1,4 @@
+import TailRoveCore
 import SwiftUI
 
 // Record only saved IDs. Quick Connect destinations never enter recent history.

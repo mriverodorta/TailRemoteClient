@@ -1,3 +1,4 @@
+@testable import TailRoveCore
 import AppKit
 import AVFoundation
 import CoreVideo
@@ -1463,7 +1464,7 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
                               defer: false, screen: screens[i % screens.count])
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
-        window.title = "TailRemote Client · Display test \(i + 1)"
+        window.title = "TailRove · Display test \(i + 1)"
         let stage = StageView { _, _ in AnyView(EmptyView()) }
         stage.session = owners[i]
         stage.desktop.attach(stream)

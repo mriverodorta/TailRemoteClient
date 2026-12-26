@@ -1,8 +1,17 @@
-# TailRemote Client changelog
+# TailRove changelog
 
 ## Unreleased
 
-## [1.7.2](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.7.2) · Display recovery, safer transfers and more accurate benchmarks
+## [1.8.0](https://github.com/mriverodorta/TailRove/releases/tag/v1.8.0) · TailRemote Client becomes TailRove
+
+- Find the viewer under its new name, **TailRove**, with a new icon. Continue using your existing TailRemote Server.
+- Keep the public signing identity, preferences, saved computers and encrypted LAN pairings. Existing installations can keep their original path.
+- Open **About TailRove** in the app or menu bar companion for source, license and third-party notices.
+- Share signaling, display models, input messages, network checks and media timing through the new Swift package, [TailRoveCore](Packages/TailRoveCore).
+
+**Updating from 1.7.2 or earlier:** Use the in-app update during the transition. After the repository rename, quit the old viewer and [install TailRove manually](https://tailrove.com/#install). Use the same Applications folder. Avoid running both copies together. The image named `TailRemoteClient-1.8.0-arm64.dmg` is for the old updater. For manual installation, choose `TailRove-1.8.0-arm64.dmg`.
+
+## [1.7.2](https://github.com/mriverodorta/TailRove/releases/tag/v1.7.2) · Display recovery, safer transfers and more accurate benchmarks
 
 ### Displays and playback
 
@@ -26,7 +35,7 @@
 - Label benchmarks that change route, display, resolution or profile. Exclude mixed and incomplete runs from the previous comparison.
 - Record the longest frame gap even after the sample buffer fills.
 
-## [1.7.1](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.7.1) · Display preferences, safer connections and encrypted transfers
+## [1.7.1](https://github.com/mriverodorta/TailRove/releases/tag/v1.7.1) · Display preferences, safer connections and encrypted transfers
 
 Open **Connection details** to adjust each display or compare 30-second benchmarks. To require encrypted file and clipboard requests with LAN video, open **Settings → Privacy** and reconnect.
 
@@ -52,7 +61,7 @@ Open **Connection details** to adjust each display or compare 30-second benchmar
 - Confirm application drops on supported Macs. Recheck the destination before delivery and report pending drops without replaying them.
 - See item progress, throughput and completed items. Check download space, retry confirmed failures and keep existing files. Prepare clipboard images and copy downloads off the main thread.
 
-## [1.7.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.7.0) · Adaptive streaming, display controls and file transfers
+## [1.7.0](https://github.com/mriverodorta/TailRove/releases/tag/v1.7.0) · Adaptive streaming, display controls and file transfers
 
 ### Video and connection reliability
 
@@ -69,7 +78,7 @@ Open **Connection details** to adjust each display or compare 30-second benchmar
 - Optionally send formatted text, files, folders and clipboard images. Drop items from Finder into the viewer or copy files in remote Finder to download them. Each file transfer requires confirmation and supports cancellation. Enable file transfers in **Settings → Privacy** and reconnect. LAN transfers use unencrypted HTTP. Choose Tailscale for encrypted transfers.
 - Wake an eligible computer through a connected Tailscale host in Connection details. Local Wake on LAN remains available.
 
-## [1.6.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.6.0) · HDR10, live stream resizing and audio sync
+## [1.6.0](https://github.com/mriverodorta/TailRove/releases/tag/v1.6.0) · HDR10, live stream resizing and audio sync
 
 ### TailRemote Server 2.5.0 compatibility
 
@@ -83,7 +92,7 @@ Open **Connection details** to adjust each display or compare 30-second benchmar
 
 - The hide-and-restore shortcut now returns focus to the previous viewer when you switch back from a local app.
 
-## [1.5.2](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.5.2) · Hide all viewers and remember virtual resolutions
+## [1.5.2](https://github.com/mriverodorta/TailRove/releases/tag/v1.5.2) · Hide all viewers and remember virtual resolutions
 
 ### Switch between remote and local work
 
@@ -98,13 +107,13 @@ Open **Connection details** to adjust each display or compare 30-second benchmar
 - With **Remember display layout** enabled, the client creates the virtual desktop at the matched resolution before restoring remote windows on reconnect. Manual presets stay separate.
 - Fixed a pause in remote input after resizing when the server kept its previous video scale. The client now verifies the actual stream dimensions before resuming input.
 
-## [1.5.1](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.5.1) · Direct Network links and LAN recovery
+## [1.5.1](https://github.com/mriverodorta/TailRove/releases/tag/v1.5.1) · Direct Network links and LAN recovery
 
 - Paste the complete Direct Network link from TailRemote or enter just the passcode. The viewer checks the link against the selected computer’s address and port before sending the passcode. Existing pairings still work.
 - If WebRTC stalls while checking network paths, the viewer can retry LAN once before switching to Tailscale. Both attempts share the original 15-second wait for video and controls. The retry does not resend your passcode.
 - Click a toolbar measurement to open **Connection details**. The viewer reports a LAN retry and distinguishes connection, video and control timeouts.
 
-## [1.5.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.5.0) · Remote Spaces and virtual display controls
+## [1.5.0](https://github.com/mriverodorta/TailRove/releases/tag/v1.5.0) · Remote Spaces and virtual display controls
 
 ### Remote Spaces and input
 
@@ -125,9 +134,9 @@ Open **Connection details** to adjust each display or compare 30-second benchmar
 
 Watch the 3-minute, 36-second [product tour](https://mriverodorta.github.io/TailRemoteClient/) or search [25 short tutorials](https://mriverodorta.github.io/TailRemoteClient/#tutorials) by title or narration. Each video includes AI narration and optional English captions. Jump to any of the tour’s 21 chapters and resume where you left off. The site loads video only on request.
 
-[Compare with 1.4.0](https://github.com/mriverodorta/TailRemoteClient/compare/v1.4.0...v1.5.0)
+[Compare with 1.4.0](https://github.com/mriverodorta/TailRove/compare/v1.4.0...v1.5.0)
 
-## [1.4.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.4.0) · Multi-display recovery and access controls
+## [1.4.0](https://github.com/mriverodorta/TailRove/releases/tag/v1.4.0) · Multi-display recovery and access controls
 
 ### Workspaces and displays
 
@@ -155,9 +164,9 @@ Watch the 3-minute, 36-second [product tour](https://mriverodorta.github.io/Tail
 - Distinguish reachable LAN services from saved pairings. Inspect the reason for connection fallback in diagnostics.
 - Read a short release summary, follow download progress and cancel a download. Stage a verified manual update for the next normal quit.
 
-[Compare with 1.3.0](https://github.com/mriverodorta/TailRemoteClient/compare/v1.3.0...v1.4.0)
+[Compare with 1.3.0](https://github.com/mriverodorta/TailRove/compare/v1.3.0...v1.4.0)
 
-## [1.3.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.3.0) · Virtual displays and workspaces
+## [1.3.0](https://github.com/mriverodorta/TailRove/releases/tag/v1.3.0) · Virtual displays and workspaces
 
 - Choose **Combined** to see both desktops together or **Separate Windows** to put each desktop on its own local monitor.
 - Match the new virtual display to the second local monitor’s size and Retina scaling. Start in full screen to open both windows full screen. Existing virtual displays keep their settings.
@@ -167,9 +176,9 @@ Watch the 3-minute, 36-second [product tour](https://mriverodorta.github.io/Tail
 - Restore still-open windows to the recreated desktop with the optional remote client. Positions adapt to a different monitor size. Manage all three preferences independently under **Displays → Workspace for this Mac**.
 - Fix extra windows opening on the main monitor. Wait for temporary display cleanup before closing the connection or quitting.
 
-[Compare with 1.2.0](https://github.com/mriverodorta/TailRemoteClient/compare/v1.2.0...v1.3.0)
+[Compare with 1.2.0](https://github.com/mriverodorta/TailRove/compare/v1.2.0...v1.3.0)
 
-## [1.2.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.2.0) · Simultaneous displays
+## [1.2.0](https://github.com/mriverodorta/TailRove/releases/tag/v1.2.0) · Simultaneous displays
 
 - View multiple remote screens simultaneously in **Combined** or **Separate Windows**. Switch layouts without reconnecting. Extended Sidecar displays work when the host reports them separately.
 - Control each display with its own pointer coordinates. Use the numbered shortcuts to focus windows or return to one screen from Combined.
@@ -179,9 +188,9 @@ Watch the 3-minute, 36-second [product tour](https://mriverodorta.github.io/Tail
 
 Open the arrow beside the numbered monitors to choose a layout. No server changes are required.
 
-[Compare with 1.1.0](https://github.com/mriverodorta/TailRemoteClient/compare/v1.1.0...v1.2.0)
+[Compare with 1.1.0](https://github.com/mriverodorta/TailRove/compare/v1.1.0...v1.2.0)
 
-## [1.1.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.1.0) · Multiple displays
+## [1.1.0](https://github.com/mriverodorta/TailRove/releases/tag/v1.1.0) · Multiple displays
 
 - **Switch screens from either toolbar.** Click a numbered monitor in a window or in full screen. The resolution moves to the selected screen with a short animation. The viewer respects Reduce Motion.
 - **Find the right screen.** Open the arrow beside the monitors to see names, the main display and a clickable diagram. An iPad extending the remote Mac through Sidecar can appear here too.
@@ -191,9 +200,9 @@ Open the arrow beside the numbered monitors to choose a layout. No server change
 
 The viewer shows one remote screen at a time. Switching works with TailRemote Server alone. No server changes are required.
 
-[Compare with 1.0.0](https://github.com/mriverodorta/TailRemoteClient/compare/v1.0.0...v1.1.0)
+[Compare with 1.0.0](https://github.com/mriverodorta/TailRove/compare/v1.0.0...v1.1.0)
 
-## [1.0.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.0.0) · First stable release
+## [1.0.0](https://github.com/mriverodorta/TailRove/releases/tag/v1.0.0) · First stable release
 
 - Discover and save Macs over Tailscale and trusted local networks.
 - Control a native remote desktop in a window or full screen, with keyboard capture and text clipboard sync.

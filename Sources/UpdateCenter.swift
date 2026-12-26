@@ -196,7 +196,7 @@ import SwiftUI
             do { _ = try await NSWorkspace.shared.openApplication(at: ViewerUpdate.installed, configuration: config) }
             catch {
                 let alert = NSAlert()
-                alert.messageText = "Open TailRemote Client from Applications"
+                alert.messageText = "Open TailRove from Applications"
                 alert.informativeText = "macOS could not reopen the viewer automatically."
                 alert.runModal()
             }
@@ -234,7 +234,7 @@ private struct UpdateDialog: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(center.pending ? "Update ready" : center.offer == nil ? "Software Update" : "Update available")
                         .font(.title2.bold())
-                    Text("TailRemote Client  " + GitHubRelease.installed + (center.offer.map { "  →  " + $0.version } ?? ""))
+                    Text("TailRove  " + GitHubRelease.installed + (center.offer.map { "  →  " + $0.version } ?? ""))
                         .foregroundStyle(.secondary).monospacedDigit()
                 }
             }
@@ -253,8 +253,8 @@ private struct UpdateDialog: View {
                         .foregroundStyle(.secondary)
                 }.font(.callout)
                 Text(center.pending
-                     ? "The signed update will install when you quit TailRemote Client. Reopen the app to use it."
-                     : "Install Now quits and reopens TailRemote Client. Install on Restart waits until you quit the app.")
+                     ? "The signed update will install when you quit TailRove. Reopen the app to use it."
+                     : "Install Now quits and reopens TailRove. Install on Restart waits until you quit the app.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if center.offer == nil, let staged = center.staged {

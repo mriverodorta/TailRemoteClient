@@ -1,3 +1,4 @@
+import TailRoveCore
 import SwiftUI
 import Darwin
 import Network
@@ -96,21 +97,7 @@ actor DiscoveryChecks {
     }
 }
 
-struct TailPeer: Decodable, Equatable {
-    let url: String
-    let name: String
-    let os: String?
-    let available: Bool
-    var id, deviceType, networkPath, lastSeen: String?
-    var viewing, canWake: Bool?
-    var latencyMs: Int?
-
-    var wakeID: String? {
-        guard !available, canWake == true, let id,
-              id.range(of: #"^[A-Za-z0-9][A-Za-z0-9_-]{1,127}$"#, options: .regularExpression) != nil else { return nil }
-        return id
-    }
-
+extension TailPeer {
     var summary: String {
         var fields = [String]()
         if let type = deviceType, ["desktop","laptop","phone","tablet"].contains(type) { fields.append(type.capitalized) }
@@ -128,24 +115,6 @@ struct TailPeer: Decodable, Equatable {
             if wakeID != nil { fields.append("Wake available") }
         }
         return fields.joined(separator: " · ")
-    }
-}
-
-extension TailPeer {
-    private enum Key: String, CodingKey { case url, name, os, available, id, deviceType, networkPath, lastSeen, viewing, canWake, latencyMs }
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: Key.self)
-        url = try c.decode(String.self, forKey: .url)
-        name = try c.decode(String.self, forKey: .name)
-        available = try c.decode(Bool.self, forKey: .available)
-        os = try? c.decode(String.self, forKey: .os)
-        id = try? c.decode(String.self, forKey: .id)
-        deviceType = try? c.decode(String.self, forKey: .deviceType)
-        networkPath = try? c.decode(String.self, forKey: .networkPath)
-        lastSeen = try? c.decode(String.self, forKey: .lastSeen)
-        viewing = try? c.decode(Bool.self, forKey: .viewing)
-        canWake = try? c.decode(Bool.self, forKey: .canWake)
-        latencyMs = try? c.decode(Int.self, forKey: .latencyMs)
     }
 }
 
@@ -192,7 +161,7 @@ struct NetworkPeers {
         // Never query or contact every node in the Tailscale network.
         guard let url = LocalCommand.output("/Applications/TailRemote.app/Contents/MacOS/TailRemote", ["url"]),
               let own = try? Endpoint(url) else { return Self() }
-        let api = await Signaling(endpoint: own)
+        let api = Signaling(endpoint: own)
         guard let peers = try? await api.peers(force: force) else { return Self(own: own) }
         return directory(own: own, peers: peers)
     }

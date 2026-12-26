@@ -1,3 +1,4 @@
+@testable import TailRoveCore
 import Foundation
 
 func checkDiscovery() async throws {

@@ -1,3 +1,4 @@
+import TailRoveCore
 import SwiftUI
 
 // Use the property wrapper on command-line toolchains without SwiftUIMacros.
@@ -43,16 +44,16 @@ enum ClientEntry {
             AudioRecovery.run(args)
             return
         }
-        TailRemoteClient.main()
+        TailRoveApp.main()
     }
 }
 
-struct TailRemoteClient: App {
+struct TailRoveApp: App {
     @NSApplicationDelegateAdaptor(ViewerDelegate.self) private var delegate
     @StateObject private var windows = HostWindows.shared
     @AppStorage("showViewerMenu") private var showMenu = false
     var body: some Scene {
-        WindowGroup("TailRemote Client", id: "viewer", for: UUID.self) { token in
+        WindowGroup("TailRove", id: "viewer", for: UUID.self) { token in
             ViewerWindow(launchToken: token.wrappedValue)
         }
         .defaultSize(width: 880, height: 560)
@@ -61,19 +62,18 @@ struct TailRemoteClient: App {
             CommandGroup(after: .windowArrangement) {
                 ViewerVisibilityCommand()
             }
-            CommandGroup(after: .appInfo) {
+            CommandGroup(replacing: .appInfo) {
+                Button("About TailRove") { AboutTailRove.show() }
                 #if PUBLIC_RELEASE
                 Button("Check for Updates…") { UpdateCenter.shared.present(manual: true) }
                 #endif
                 Divider()
                 Link("Source Code", destination: GitHubRelease.source)
-                if let license = Bundle.main.url(forResource: "LICENSE", withExtension: "txt") {
-                    Button("License (AGPLv3)") { NSWorkspace.shared.open(license) }
-                }
+                LicenseLinks()
             }
         }
         Settings { ViewerSettings(windows: windows) }
-        MenuBarExtra("TailRemote Client", systemImage: "macwindow.on.rectangle",
+        MenuBarExtra("TailRove", systemImage: "macwindow.on.rectangle",
                      isInserted: .constant(windows.running || showMenu)) {
             WindowMenu(windows: windows)
         }
@@ -101,14 +101,15 @@ private struct WindowMenu: View {
         }
         ViewerVisibilityCommand()
         SettingsLink { Text("Settings…") }
-        Button("Show TailRemote Client") {
+        Button("Show TailRove") {
             NSApp.activate()
             openWindow(id: "viewer")
         }
         if windows.enabled { Button("Stop Managing Windows") { windows.setEnabled(false) } }
         if windows.viewer.listening { Button("Revoke Viewer Access") { windows.authorize(.init(peer: "")) } }
         Divider()
-        Button("Quit TailRemote Client") { NSApp.terminate(nil) }
+        Button("About TailRove") { AboutTailRove.show() }
+        Button("Quit TailRove") { NSApp.terminate(nil) }
     }
 }
 
@@ -195,7 +196,7 @@ struct ViewerWindow: View {
                     Text("Couldn’t connect").font(.title2.bold())
                     DisclosureGroup("Preview Diagnostics") {
                         ReportPreview(text: session.failureReport.isEmpty ?
-                            "TailRemote Client " + SessionReport.clientBuild + " · Connection unavailable" :
+                            "TailRove " + SessionReport.clientBuild + " · Connection unavailable" :
                             session.failureReport)
                     }.frame(maxWidth: 480)
                     Text(message).multilineTextAlignment(.center).frame(maxWidth: 390)
@@ -299,10 +300,8 @@ struct ViewerWindow: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 9) {
-                Image(systemName: "rectangle.connected.to.line.below")
-                    .font(.system(size: 18, weight: .medium)).foregroundStyle(.white)
-                    .frame(width: 32, height: 32).background(.blue.gradient, in: RoundedRectangle(cornerRadius: 9))
-                Text("TailRemote").font(.system(size: 17, weight: .semibold))
+                TailRoveMark().frame(width: 32, height: 32)
+                Text("TailRove").font(.system(size: 17, weight: .semibold))
             }.padding(.horizontal, 6).padding(.bottom, 12)
             row("Discover", "network", active: discovering) { choose(nil); discovering = true }
             row("Quick Connect", "bolt.fill", active: !discovering && selected == nil) { choose(nil) }

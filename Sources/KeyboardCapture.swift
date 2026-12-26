@@ -93,7 +93,7 @@ struct CapturedKeyboard {
     private(set) var capturingGestures = false
 
     enum Failure: String, Error {
-        case permission = "Allow TailRemote Client in Privacy & Security, then try again."
+        case permission = "Allow TailRove in Privacy & Security, then try again."
         case secure = "Secure Input is active. Remote shortcuts are off."
         case unavailable = "Keyboard capture unavailable. Remote shortcuts are off."
         case focus = "Focus the viewer and try again."

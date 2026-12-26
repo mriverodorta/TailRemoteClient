@@ -1,3 +1,4 @@
+import TailRoveCore
 import SwiftUI
 
 // Never serialize the server response or an arbitrary error in a support report.
@@ -86,7 +87,7 @@ extension VideoReadout {
             .first { $0 == rateNote } ?? "—"
         let changes = events.map(\.rawValue).joined(separator: ", ")
         return """
-        TailRemote Client \(SessionReport.clientBuild) · Server \(SessionReport.version(serverVersion))
+        TailRove \(SessionReport.clientBuild) · Server \(SessionReport.version(serverVersion))
         Setup \(lan ? "LAN" : "HTTPS") · Media \(route) · \(codec) · \(color?.rawValue ?? "—")
         Native \(source) · Requested \(requested)
         Delivered \(Int(raster.width)) × \(Int(raster.height))

@@ -1,8 +1,8 @@
+import TailRoveCore
 import SwiftUI
 import CryptoKit
 
-enum PlaybackMode: String, CaseIterable, Codable {
-    case interactive = "Interactive", balanced = "Balanced", smooth = "Smooth"
+extension PlaybackMode {
     var detail: String {
         switch self {
         case .interactive: return "Show each frame immediately for fast input."

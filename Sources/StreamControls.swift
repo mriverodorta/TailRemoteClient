@@ -1,3 +1,4 @@
+import TailRoveCore
 import AppKit
 
 // Only a definite rejection disables sizing. A lost response can mean that
@@ -25,15 +26,6 @@ struct SizeRetry {
 enum VideoProfile: String, Codable, CaseIterable {
     case automatic = "Automatic", saver = "Data Saver", economy = "Low Data", balanced = "Balanced"
     case high = "High Quality", ultra = "Ultra", custom = "Custom"
-}
-
-struct StreamTarget: Equatable, Encodable {
-    var fps: Int
-    var maxBitrateMbps: Int
-    let updateBitrate = true
-    static let legacy = Self(fps: 60, maxBitrateMbps: 25)
-    static let rates = [30, 60, 90, 120]
-    var label: String { "\(fps) FPS · \(maxBitrateMbps) Mbps cap" }
 }
 
 extension ViewerOptions {
@@ -127,19 +119,6 @@ struct StreamGovernor {
         if level == 0 { reason = decoderSteps > 0 ? "Decoder load" : nil }
         return .init(fps: fps(max(decoderSteps, level - 1)),
                      maxBitrateMbps: max(1, base.maxBitrateMbps * [100,75,50,30][level] / 100))
-    }
-}
-
-struct EncoderStats: Decodable {
-    var avgEncodeMs: Double?
-    var framesPerSecond: Double?
-    var hdr: Bool?
-    var networkPath, encoderImplementation: String?
-    var route: String? {
-        if networkPath == "direct" { return "Direct" }
-        if networkPath == "peer-relay" { return "Peer relay" }
-        if networkPath?.hasPrefix("relay:") == true { return "DERP relay" }
-        return nil
     }
 }
 

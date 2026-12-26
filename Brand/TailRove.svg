@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="TailRove">
+  <defs>
+    <linearGradient id="night" x2=".4" y2="1">
+      <stop stop-color="#43284F"/><stop offset="1" stop-color="#180F28"/>
+    </linearGradient>
+    <linearGradient id="dawn" x2=".9" y2=".8">
+      <stop stop-color="#FFF1BB"/><stop offset=".58" stop-color="#FFAF61"/><stop offset="1" stop-color="#FF6758"/>
+    </linearGradient>
+    <linearGradient id="fold" x2=".9" y2=".6">
+      <stop stop-color="#B62763"/><stop offset="1" stop-color="#FF6786"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="62" fill="url(#night)"/>
+  <path d="M98 134L145 117L204 206H169Q154 206 146 194Z" fill="url(#fold)"/>
+  <path d="M42 206L88 77H59L65 61Q70 47 88 47H156C222 47 228 123 170 146L110 169L123 132L154 120C178 111 177 77 151 77H127L88 186Q81 206 62 206Z" fill="url(#dawn)"/>
+</svg>

@@ -1,3 +1,4 @@
+import TailRoveCore
 import Foundation
 import CryptoKit
 
@@ -31,7 +32,7 @@ enum ReleaseSchedule {
 }
 
 struct GitHubRelease: Sendable {
-    static let repository = "mriverodorta/TailRemoteClient"
+    static let repository = "mriverodorta/TailRove"
     static let latest = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
     static let candidates = URL(string: "https://api.github.com/repos/\(repository)/releases?per_page=30")!
     static let installed = Bundle.main.object(forInfoDictionaryKey: "ViewerReleaseVersion") as? String
@@ -51,7 +52,7 @@ struct GitHubRelease: Sendable {
     var image: URL { URL(string: Self.location(version))! }
 
     static func location(_ version: String) -> String {
-        "https://github.com/\(repository)/releases/download/v\(version)/TailRemoteClient-\(version)-arm64.dmg"
+        "https://github.com/\(repository)/releases/download/v\(version)/TailRove-\(version)-arm64.dmg"
     }
 
     private struct Response: Decodable {
@@ -164,7 +165,7 @@ private final class ReleaseRequest: NSObject, URLSessionDataDelegate, @unchecked
             return try await withCheckedThrowingContinuation { completion in
                 delegate.completion = completion
                 var request = URLRequest(url: url)
-                request.setValue("TailRemoteClient", forHTTPHeaderField: "User-Agent")
+                request.setValue("TailRove", forHTTPHeaderField: "User-Agent")
                 let task = session.dataTask(with: request)
                 task.resume()
                 if Task.isCancelled { task.cancel() }

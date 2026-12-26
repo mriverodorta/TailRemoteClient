@@ -1,3 +1,4 @@
+import TailRoveCore
 import Foundation
 import Security
 import CoreServices
@@ -10,15 +11,33 @@ enum ViewerUpdate {
     #else
     static let identifier = "local.tailremoteclient.viewer"
     #endif
+    // Never change the designated requirement or move a user's running installation.
+    // First-time installs use TailRove. A bridge can keep its old path indefinitely.
+    static func installation(running: URL, directories: [URL]) -> URL {
+        for directory in directories {
+            for name in ["TailRove.app", "TailRemote Client.app"] {
+                let candidate = directory.appendingPathComponent(name, isDirectory: true)
+                if running.standardizedFileURL == candidate.standardizedFileURL { return candidate }
+            }
+        }
+        return directories[0].appendingPathComponent("TailRove.app", isDirectory: true)
+    }
+
     static let installed: URL = {
-        let app = "TailRemote Client.app"
+        let system = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        var directories = [system]
         #if PUBLIC_RELEASE
-        let userCopy = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Applications", isDirectory: true).appendingPathComponent(app, isDirectory: true)
-        if Bundle.main.bundleURL.standardizedFileURL == userCopy { return userCopy }
+        directories.append(FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Applications", isDirectory: true))
         #endif
-        return URL(fileURLWithPath: "/Applications", isDirectory: true).appendingPathComponent(app, isDirectory: true)
+        return installation(running: Bundle.main.bundleURL, directories: directories)
     }()
+
+    private static func executable(_ info: [String: Any]?) -> String? {
+        guard let name = info?["CFBundleExecutable"] as? String,
+              name == "TailRove" || name == "TailRemoteClient" else { return nil }
+        return name
+    }
 
     static let checkArgument = "--check-viewer-build"
     static let build = Bundle.main.object(forInfoDictionaryKey: "ViewerBuildTime") as? Int ?? 0
@@ -34,8 +53,8 @@ enum ViewerUpdate {
         let data = try Data(contentsOf: url.appendingPathComponent("Contents/Info.plist"))
         let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
         guard info?["CFBundleIdentifier"] as? String == identifier,
-              info?["CFBundleExecutable"] as? String == "TailRemoteClient" else {
-            throw ViewerError("Choose a signed TailRemote Client app.")
+              executable(info) != nil else {
+            throw ViewerError("Choose a signed TailRove app.")
         }
         if let minimum = info?["LSMinimumSystemVersion"] as? String {
             let parts = minimum.split(separator: ".").compactMap { Int($0) } + [0, 0]
@@ -74,7 +93,10 @@ enum ViewerUpdate {
 
     static func checkLaunch(_ url: URL, _ build: Int) -> Bool {
         let probe = Process()
-        probe.executableURL = url.appendingPathComponent("Contents/MacOS/TailRemoteClient")
+        guard let data = try? Data(contentsOf: url.appendingPathComponent("Contents/Info.plist")),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let name = executable(info) else { return false }
+        probe.executableURL = url.appendingPathComponent("Contents/MacOS").appendingPathComponent(name)
         probe.arguments = [checkArgument, String(build)]
         let finished = DispatchSemaphore(value: 0)
         probe.terminationHandler = { _ in finished.signal() }
@@ -121,7 +143,7 @@ enum ViewerUpdate {
         let exists = files.fileExists(atPath: destination.path)
         let current = exists ? try verify(destination, using: rule) : 0
         let newer = try verify(candidate, using: rule)
-        guard newer > current else { throw ViewerError("Select a newer build of TailRemote Client.") }
+        guard newer > current else { throw ViewerError("Select a newer build of TailRove.") }
         let folder = recovery(destination, build: newer)
         try files.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let copy = folder.appendingPathComponent(destination.lastPathComponent)
