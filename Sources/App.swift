@@ -500,7 +500,7 @@ struct ViewerWindow: View {
                 Button {
                     if let text = NSPasteboard.general.string(forType: .string) { address = text }
                 } label: { Image(systemName: "doc.on.clipboard") }
-                    .buttonStyle(.borderless).help("Paste address")
+                    .buttonStyle(.borderless).help("Paste address").accessibilityLabel("Paste address")
             }.padding(12)
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(focused ? Color.accentColor : .gray.opacity(0.4)))

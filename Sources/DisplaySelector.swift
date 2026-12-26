@@ -252,6 +252,8 @@ struct DisplayStrip: View {
                             .lineLimit(1).minimumScaleFactor(0.75)
                     }.frame(maxWidth: .infinity).contentShape(Rectangle())
                 }.help("Show display options")
+                .accessibilityLabel("Display options")
+                .accessibilityValue(readout.preparing ? "Connecting" : "\(readout.streamCount) displays")
             } else if rows.count < 2 {
                 Button { open = true } label: {
                     HStack(spacing: 5) {
@@ -646,8 +648,8 @@ struct DisplaySelector: View {
                         Toggle("Remember display layout", isOn: preference(\.rememberLayout))
                             .help("Reopen the last multi-display layout on the next connection.")
                         Toggle("Restore window positions on reconnect", isOn: preference(\.restoreWindows))
-                            .help("Requires the updated client on the remote Mac, Window Management and approval in Audio.")
-                        Text("Window positions require Window Management on the remote Mac.")
+                            .help("On the remote Mac, open TailRove → Settings → Access. Enable Move windows on this Mac and allow workspace restore for this viewer.")
+                        Text("On the remote Mac, enable window management and workspace restore in TailRove → Settings → Access.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }.padding(.top, 6).disabled(readout.preparing)
                 }

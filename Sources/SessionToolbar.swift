@@ -20,11 +20,13 @@ struct SessionToolbar: View {
     @ObservedObject var readout: VideoReadout
     @ToolState private var showStats = false
     private var media: Route? { readout.value.mediaRoute.flatMap(Route.init(rawValue:)) }
-    private var routeHelp: String {
+    var routeHelp: String {
         let path = media?.description ?? "Checking route"
         let server = readout.serverVersion.map { " · Server " + $0 } ?? ""
         let color = readout.color.map { " · " + $0.rawValue } ?? ""
-        return "\(name) · Setup via \(route.description) · Media: \(path)" + server + color
+        let reason = readout.switching ? "switching displays" : readout.rendererBlocked ? "restoring video" : "waiting for video"
+        let input = readout.inputBlocked ? " · Input paused while " + reason : ""
+        return "\(name) · Setup via \(route.description) · Media: \(path)" + server + color + input
     }
     @ObservedObject var playback: Playback
     @Environment(\.controlSize) private var controlSize
@@ -73,7 +75,10 @@ struct SessionToolbar: View {
         HStack(spacing: spacing) {
             HStack(spacing: compact ? 4 : 7) {
                 if !narrow {
-                    Circle().fill(readout.inputBlocked ? Color.orange : Color.green).frame(width: 7, height: 7).accessibilityHidden(true)
+                    Image(systemName: readout.inputBlocked ? "pause.fill" : "circle.fill")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(readout.inputBlocked ? Color.orange : Color.green)
+                        .frame(width: 7, height: 7).accessibilityHidden(true)
                     Text(verbatim: name).font(.system(size: 13, weight: .semibold))
                         .lineLimit(1).truncationMode(.middle).frame(maxWidth: compact ? 40 : 82, alignment: .leading)
                 }
@@ -128,7 +133,9 @@ struct SessionToolbar: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(help)
             .accessibilityValue(label)
-            .accessibilityAction(named: "Connection details") { showStats.toggle() }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Opens connection details")
+            .accessibilityAction { showStats = true }
     }
 
     private var speakerLabel: String {
@@ -204,6 +211,7 @@ private struct ToolbarIcon: View {
         .onHover { hovered = $0 }
         .help(label)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

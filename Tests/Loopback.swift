@@ -301,6 +301,19 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
         let originalAspect = window.contentAspectRatio
         let size = CGSize(width: 3456, height: 2234)
         let readout = VideoReadout()
+        let toolbar = SessionToolbar(name: "Studio", dimensions: size, kind: .physical,
+                                     fullScreen: false, capture: .off, readout: readout, playback: Playback(),
+                                     shortcuts: {}, toggle: {}, disconnect: {})
+        guard !toolbar.routeHelp.contains("Input paused") else { throw ViewerError("False input warning") }
+        for (flag, reason) in [(\VideoReadout.switching, "switching displays"),
+                               (\VideoReadout.rendererBlocked, "restoring video"),
+                               (\VideoReadout.stalled, "waiting for video")] {
+            readout[keyPath: flag] = true
+            guard toolbar.routeHelp.contains("Input paused while " + reason) else {
+                throw ViewerError("Missing input state in the accessible toolbar label")
+            }
+            readout[keyPath: flag] = false
+        }
         let stage = StageView { fullScreen, capture in
             AnyView(SessionToolbar(name: "Studio", dimensions: size, kind: .physical,
                                    fullScreen: fullScreen, capture: capture,
