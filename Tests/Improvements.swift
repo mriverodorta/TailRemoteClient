@@ -819,6 +819,36 @@ private func checkSpaceSwipes() throws {
     guard (try? item.validate()) == nil, try Data(contentsOf: payload) == Data("aaaa".utf8) else {
         throw ViewerError("Same-size replacement accepted")
     }
+    let destination = root.appendingPathComponent("delivered")
+    let canceled = Task {
+        try await SignalingClient.deliver(to: destination, size: 4) { staged in
+            try Data("test".utf8).write(to: staged)
+            guard !FileManager.default.fileExists(atPath: destination.path) else {
+                throw ViewerError("Partial file exposed")
+            }
+            withUnsafeCurrentTask { $0?.cancel() }
+        }
+    }
+    do {
+        try await canceled.value
+        throw ViewerError("Canceled copy published")
+    } catch is CancellationError {}
+    do {
+        try await SignalingClient.deliver(to: destination, size: 4) { try Data([1]).write(to: $0) }
+        throw CancellationError()
+    } catch is ViewerError {}
+    let fm = FileManager.default
+    guard !fm.fileExists(atPath: destination.path) else { throw ViewerError("Truncated download published") }
+    try fm.createSymbolicLink(at: destination, withDestinationURL: root.appendingPathComponent("missing"))
+    do {
+        try await SignalingClient.deliver(to: destination, size: 4) { try Data("test".utf8).write(to: $0) }
+        throw CancellationError()
+    } catch is ViewerError {}
+    guard try fm.destinationOfSymbolicLink(atPath: destination.path).hasSuffix("missing"),
+          try !fm.contentsOfDirectory(atPath: root.path).contains(where: { $0.hasPrefix(".tailrove-") }) else {
+        throw ViewerError("Replaced a link or left a partial download")
+    }
+    print("Download staging, late cancellation, truncated copy and dangling link protection passed")
     try TransferSpace.check(folder: root, total: 32, largest: 16)
     guard TransferSpace.fits(total: 32, largest: 16, destination: 32, temporary: 16, shared: false),
           !TransferSpace.fits(total: 32, largest: 16, destination: 32, temporary: 16, shared: true),

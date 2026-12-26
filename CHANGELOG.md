@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep incomplete and canceled downloads out of the destination list. Verify the saved copy and refuse to replace existing files or links.
 - Release Grab Audio with the correct display group on disconnect so the remote Mac can restore sound immediately.
 - Request fresh host and clipboard data on every connection. Keep authentication cookies isolated to each LAN pairing and reject invalid session identifiers.
 

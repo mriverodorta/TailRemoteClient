@@ -36,7 +36,7 @@ Keep file permissions and session authorization valid through the transfer. On i
 
 1. Call `SendItem.collect(_:)` off the main actor. Show the batch and destination for confirmation. Use `TransferCheckpoint` to recheck the session before sending each item.
 2. Use `SignalingClient.upload(_:to:progress:beforeSending:)` with `TransferProgress(limit: item.size) { bytes in ... }`. The callback may run off the main actor. The client snapshots regular files privately before invoking the final authorization check. Use `.clipboard` for application drops. Keep returned paths for `dropFiles(_:at:)`.
-3. Accept remote file offers through `RemoteFile.decode(_:)` only after explicit copy intent. Confirm the destination and call `TransferSpace.check(folder:total:largest:)` before a batch. Call `download(_:into:progress:)` with a limit equal to each file's size. Existing files stay intact. macOS adds its quarantine marker before delivery.
+3. Accept remote file offers through `RemoteFile.decode(_:)` only after explicit copy intent. Confirm the destination and call `TransferSpace.check(folder:total:largest:)` before a batch. Call `download(_:into:progress:)` with a limit equal to each file's size. The destination must support a private staging directory and an exclusive rename. Existing files stay intact. macOS adds its quarantine marker on the destination volume before delivery.
 
 ## Testing
 

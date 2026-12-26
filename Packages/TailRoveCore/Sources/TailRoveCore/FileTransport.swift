@@ -247,16 +247,42 @@ extension SignalingClient {
               try temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize == Int(file.size) else {
             throw ViewerError("The remote file changed or is unavailable. Copy it again.")
         }
-        let destination = folder.appendingPathComponent(file.name)
+        try await Self.deliver(to: folder.appendingPathComponent(file.name), size: file.size) { staged in
+            try await Task.detached(priority: .utility) {
+                try FileManager.default.copyItem(at: temporary, to: staged)
+            }.value
+        }
+    }
+
+    // Stage on the destination volume. A slow cross-volume copy can finish
+    // after cancellation, but must never expose a partial or canceled file.
+    static func deliver(to destination: URL, size: Int64, copy: (URL) async throws -> Void) async throws {
+        try Task.checkCancellation()
+        let folder = destination.deletingLastPathComponent()
+            .appendingPathComponent(".tailrove-" + UUID().uuidString, isDirectory: true)
+        let files = FileManager.default
+        try files.createDirectory(at: folder, withIntermediateDirectories: false,
+                                  attributes: [.posixPermissions: 0o700])
+        defer { try? files.removeItem(at: folder) }
+        let staged = folder.appendingPathComponent("download")
+        try await copy(staged)
+        try Task.checkCancellation()
+        let result = try TransferIdentity(staged)
+        guard !result.directory, result.size == size else {
+            throw ViewerError("The download was incomplete. Try again.")
+        }
         #if os(macOS)
         let marker = "0083;" + String(Int(Date().timeIntervalSince1970), radix: 16) + ";TailRove;" + UUID().uuidString
-        guard marker.withCString({ setxattr(temporary.path, "com.apple.quarantine", $0, strlen($0), 0, 0) }) == 0 else {
+        guard marker.withCString({ setxattr(staged.path, "com.apple.quarantine", $0, strlen($0), 0, 0) }) == 0 else {
             throw ViewerError("Could not mark the file as a download.")
         }
         #endif
-        // Copy without replacing existing files, including links.
-        try await Task.detached(priority: .utility) {
-            try FileManager.default.copyItem(at: temporary, to: destination)
-        }.value
+        try Task.checkCancellation()
+        // A check followed by an ordinary rename could replace a file created
+        // during the copy. Refuse publication if exclusive rename is unavailable.
+        guard renamex_np(staged.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+            if errno == EEXIST { throw ViewerError("A file with this name already exists.") }
+            throw ViewerError("Could not safely save the download. Choose a different folder.")
+        }
     }
 }
