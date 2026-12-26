@@ -325,9 +325,9 @@ Settings → General shows the running build number. The current installer start
 
 ## Scope and verification
 
-The client supports the primary display, full-screen virtual display matching, optional window management, text clipboard sync, keyboard, pointer, drag, and scrolling. Both codecs request 60 FPS. The client supports receive-only audio. File transfer is outside this build.
+The client supports physical and virtual displays, optional window management, keyboard and pointer control, and receive-only audio. Clipboard sharing supports text and links by default. [File and image transfers](#files-and-images) require opt-in and confirmation.
 
-Live Mac-to-Mac verification included 3456 × 2234 video, opening a menu with the pointer, dismissing it with Escape, toggling full screen and disconnecting. The tests do not cover every keyboard layout or network condition.
+Live Mac-to-Mac tests over LAN and Tailscale covered 3456 × 2234 video, display switching, resolution restoration, session takeover and hidden viewers. Both connections accepted 30, 60, 90 and 120 FPS targets. Neither sustained 120 FPS in these tests. The tests do not cover every keyboard layout or network condition.
 
 The viewer uses advertised capabilities and explicit replies instead of relying on a version number. See the TailRemote 2.5.0 [stream controls](https://github.com/LewisOrton/tailremote/blob/v2.5.0/macos/Sources/TailRemote/HostControllerRoutes.swift), [display color handling](https://github.com/LewisOrton/tailremote/blob/v2.5.0/macos/Sources/TailRemote/Media/MediaColor.swift) and [audio and video identifiers](https://github.com/LewisOrton/tailremote/blob/v2.5.0/tailrtc/src/sdp_answer.c).
 

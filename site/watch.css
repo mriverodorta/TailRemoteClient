@@ -33,6 +33,7 @@ h1 { margin:10px auto 26px; width:93%; font-size:clamp(32px, 4vw, 56px) }
   display:grid; grid-template-columns:minmax(0, 1fr) 30%; gap:8%; align-items:start;
 }
 .description { font-size:clamp(19px,1.6vw,23px); letter-spacing:-.02em; line-height:1.42 }
+.guide + p { margin:0 0 22px }
 .guide { display:inline-flex; align-items:center; gap:4px; min-height:44px; margin:8px 0 18px }
 details { border-top:1px solid var(--rule); padding-bottom:0 }
 details[open] { padding-bottom:14px }

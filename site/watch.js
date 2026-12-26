@@ -45,3 +45,14 @@ player.addEventListener('ended', () => {
     localStorage.setItem(key, JSON.stringify([...watched]));
   } catch { /* Private browsing can disable storage. */ }
 });
+
+// Keep the original narration and captions intact, and explain the new opt-in setting.
+if (player.dataset.film === 'clipboard') {
+  const note = document.createElement('p');
+  note.textContent = 'This video shows the default text-only setup. ';
+  const link = document.createElement('a');
+  link.href = '/#file-transfers';
+  link.textContent = 'Learn how to enable file and image transfers';
+  note.append(link, '.');
+  document.querySelector('.guide').after(note);
+}
