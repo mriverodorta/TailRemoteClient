@@ -1,6 +1,23 @@
 @testable import TailRoveCore
 import SwiftUI
 
+func checkSignalingPrivacy() throws {
+    let tail = SignalingClient.configuration(lan: false)
+    let lan = SignalingClient.configuration(lan: true)
+    guard tail.httpCookieStorage == nil, !tail.httpShouldSetCookies,
+          let jar = lan.httpCookieStorage, jar !== SignalingClient.configuration(lan: true).httpCookieStorage,
+          lan.urlCredentialStorage == nil, tail.urlCredentialStorage == nil,
+          lan.urlCache == nil, tail.urlCache == nil,
+          tail.requestCachePolicy == .reloadIgnoringLocalCacheData, lan.requestCachePolicy == .reloadIgnoringLocalCacheData,
+          try SignalingClient.checkedID("ABC-xyz_123") == "ABC-xyz_123" else {
+        throw ViewerError("Unexpected signaling storage policy")
+    }
+    for id in ["", "a/b", ".", "..", "a\n", "a b", "a?b", "Ø", String(repeating: "a", count: 129)] {
+        guard (try? SignalingClient.checkedID(id)) == nil else { throw ViewerError("Invalid identifier accepted") }
+    }
+    print("Fresh signaling, isolated LAN cookies and strict session identifiers passed")
+}
+
 private actor ProbeCount {
     var active = 0
     var peak = 0
@@ -326,6 +343,15 @@ private func checkReleaseFeed() throws {
             }
         }
     }
+    for invalid in ["", "14..0", "14.-1", "a.14", "14.0.0.1", "0.1", "14.0.", "14.1-beta"] {
+        guard ViewerUpdate.minimumSystem(invalid) == nil else { throw ViewerError("Invalid macOS requirement accepted") }
+    }
+    guard ViewerUpdate.minimumSystem("14")?.minorVersion == 0,
+          ViewerUpdate.minimumSystem("14.1")?.minorVersion == 1,
+          ViewerUpdate.minimumSystem("14.1.2")?.patchVersion == 2 else {
+        throw ViewerError("Valid macOS requirement rejected")
+    }
+    print("Minimum macOS version validation passed")
     let other = URL(fileURLWithPath: "/tmp/TailRove.app", isDirectory: true)
     guard ViewerUpdate.installation(running: other, directories: [base,user]) != other,
           GitHubRelease.repository == "mriverodorta/TailRove",
@@ -802,6 +828,36 @@ private func checkSpaceSwipes() throws {
     guard (try? item.validate()) == nil, try Data(contentsOf: payload) == Data("aaaa".utf8) else {
         throw ViewerError("Same-size replacement accepted")
     }
+    let destination = root.appendingPathComponent("delivered")
+    let canceled = Task {
+        try await SignalingClient.deliver(to: destination, size: 4) { staged in
+            try Data("test".utf8).write(to: staged)
+            guard !FileManager.default.fileExists(atPath: destination.path) else {
+                throw ViewerError("Partial file exposed")
+            }
+            withUnsafeCurrentTask { $0?.cancel() }
+        }
+    }
+    do {
+        try await canceled.value
+        throw ViewerError("Canceled copy published")
+    } catch is CancellationError {}
+    do {
+        try await SignalingClient.deliver(to: destination, size: 4) { try Data([1]).write(to: $0) }
+        throw CancellationError()
+    } catch is ViewerError {}
+    let fm = FileManager.default
+    guard !fm.fileExists(atPath: destination.path) else { throw ViewerError("Truncated download published") }
+    try fm.createSymbolicLink(at: destination, withDestinationURL: root.appendingPathComponent("missing"))
+    do {
+        try await SignalingClient.deliver(to: destination, size: 4) { try Data("test".utf8).write(to: $0) }
+        throw CancellationError()
+    } catch is ViewerError {}
+    guard try fm.destinationOfSymbolicLink(atPath: destination.path).hasSuffix("missing"),
+          try !fm.contentsOfDirectory(atPath: root.path).contains(where: { $0.hasPrefix(".tailrove-") }) else {
+        throw ViewerError("Replaced a link or left a partial download")
+    }
+    print("Download staging, late cancellation, truncated copy and dangling link protection passed")
     try TransferSpace.check(folder: root, total: 32, largest: 16)
     guard TransferSpace.fits(total: 32, largest: 16, destination: 32, temporary: 16, shared: false),
           !TransferSpace.fits(total: 32, largest: 16, destination: 32, temporary: 16, shared: true),
