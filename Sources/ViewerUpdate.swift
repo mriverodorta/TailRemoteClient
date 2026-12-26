@@ -42,6 +42,19 @@ enum ViewerUpdate {
     static let checkArgument = "--check-viewer-build"
     static let build = Bundle.main.object(forInfoDictionaryKey: "ViewerBuildTime") as? Int ?? 0
 
+    static func minimumSystem(_ text: String) -> OperatingSystemVersion? {
+        let fields = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...3).contains(fields.count) else { return nil }
+        var values = [Int]()
+        for field in fields {
+            guard let value = Int(field), value >= 0, String(value) == field else { return nil }
+            values.append(value)
+        }
+        guard values[0] > 0 else { return nil }
+        values += [0, 0]
+        return .init(majorVersion: values[0], minorVersion: values[1], patchVersion: values[2])
+    }
+
     static func verify(_ url: URL, using requirement: SecRequirement) throws -> Int {
         var code: SecStaticCode?
         let flags = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckNestedCode | kSecCSCheckAllArchitectures)
@@ -56,10 +69,11 @@ enum ViewerUpdate {
               executable(info) != nil else {
             throw ViewerError("Choose a signed TailRove app.")
         }
-        if let minimum = info?["LSMinimumSystemVersion"] as? String {
-            let parts = minimum.split(separator: ".").compactMap { Int($0) } + [0, 0]
-            guard parts.count >= 3, ProcessInfo.processInfo.isOperatingSystemAtLeast(
-                .init(majorVersion: parts[0], minorVersion: parts[1], patchVersion: parts[2])) else {
+        if let raw = info?["LSMinimumSystemVersion"] {
+            guard let minimum = raw as? String, let required = minimumSystem(minimum) else {
+                throw ViewerError("This build has an invalid macOS requirement.")
+            }
+            guard ProcessInfo.processInfo.isOperatingSystemAtLeast(required) else {
                 throw ViewerError("This build needs macOS " + minimum + " or later.")
             }
         }
@@ -145,16 +159,27 @@ enum ViewerUpdate {
         let newer = try verify(candidate, using: rule)
         guard newer > current else { throw ViewerError("Select a newer build of TailRove.") }
         let folder = recovery(destination, build: newer)
-        try files.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        guard mkdir(folder.path, 0o700) == 0 else {
+            throw ViewerError("Cannot create the recovery folder. Check " + folder.path)
+        }
         let copy = folder.appendingPathComponent(destination.lastPathComponent)
         var keep = false
-        defer { if !keep { try? files.removeItem(at: folder) } }
+        var removeCandidate = true
+        defer {
+            if !keep {
+                // Never recursively delete the recovery directory. Other files
+                // can arrive during the launch check, including a failed launch.
+                if removeCandidate { try? files.removeItem(at: copy) }
+                _ = rmdir(folder.path)
+            }
+        }
         try files.copyItem(at: candidate, to: copy)
         guard try verify(copy, using: rule) == newer,
               try !exists || verify(destination, using: rule) == current,
               renamex_np(copy.path, destination.path, UInt32(exists ? RENAME_SWAP : RENAME_EXCL)) == 0 else {
             throw ViewerError("Cannot replace the installed viewer. Check Applications permissions.")
         }
+        removeCandidate = false
         keep = exists
         guard launch(destination, newer) else {
             guard (try? verify(destination, using: rule)) == newer,
@@ -162,6 +187,7 @@ enum ViewerUpdate {
                   renamex_np(destination.path, copy.path, UInt32(exists ? RENAME_SWAP : RENAME_EXCL)) == 0 else {
                 throw ViewerError("Cannot undo update. Check " + folder.path)
             }
+            removeCandidate = true
             keep = false
             throw ViewerError("The launch check failed. The update was undone.")
         }

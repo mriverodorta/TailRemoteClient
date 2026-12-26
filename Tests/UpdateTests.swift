@@ -39,10 +39,13 @@ import Security
             try files.copyItem(at: previous, to: sandbox)
             let baseline = try ViewerUpdate.verify(sandbox, using: expected)
             guard baseline < build else { throw ViewerError("Expected an older fixture") }
+            let recovery = ViewerUpdate.recovery(sandbox, build: build)
+            let extra = recovery.appendingPathComponent("unrelated")
             var launched = false
             do {
                 try ViewerUpdate.replace(copy, at: sandbox, using: expected) { _, _ in
                     launched = true
+                    try? Data([7]).write(to: extra, options: .withoutOverwriting)
                     return false
                 }
                 throw ViewerError("Failed launch accepted")
@@ -50,6 +53,12 @@ import Security
             guard launched, try ViewerUpdate.verify(sandbox, using: expected) == baseline else {
                 throw ViewerError("Rollback did not restore the original build")
             }
+            guard (try? Data(contentsOf: extra)) == Data([7]),
+                  !files.fileExists(atPath: recovery.appendingPathComponent(sandbox.lastPathComponent).path) else {
+                throw ViewerError("Rollback removed unrelated files or left the failed candidate behind")
+            }
+            try files.removeItem(at: extra)
+            try files.removeItem(at: recovery)
             try ViewerUpdate.replace(copy, at: sandbox, using: expected, launch: ViewerUpdate.checkLaunch)
             let backup = ViewerUpdate.recovery(sandbox, build: build)
             guard try ViewerUpdate.verify(backup.appendingPathComponent(sandbox.lastPathComponent), using: expected) == baseline,

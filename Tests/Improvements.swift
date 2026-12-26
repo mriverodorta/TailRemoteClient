@@ -343,6 +343,15 @@ private func checkReleaseFeed() throws {
             }
         }
     }
+    for invalid in ["", "14..0", "14.-1", "a.14", "14.0.0.1", "0.1", "14.0.", "14.1-beta"] {
+        guard ViewerUpdate.minimumSystem(invalid) == nil else { throw ViewerError("Invalid macOS requirement accepted") }
+    }
+    guard ViewerUpdate.minimumSystem("14")?.minorVersion == 0,
+          ViewerUpdate.minimumSystem("14.1")?.minorVersion == 1,
+          ViewerUpdate.minimumSystem("14.1.2")?.patchVersion == 2 else {
+        throw ViewerError("Valid macOS requirement rejected")
+    }
+    print("Minimum macOS version validation passed")
     let other = URL(fileURLWithPath: "/tmp/TailRove.app", isDirectory: true)
     guard ViewerUpdate.installation(running: other, directories: [base,user]) != other,
           GitHubRelease.repository == "mriverodorta/TailRove",

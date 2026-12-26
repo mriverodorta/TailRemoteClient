@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Preserve unrelated files during update rollback and reject malformed macOS requirements before installing.
 - Explain paused input in the toolbar, expose connection details to assistive controls and point workspace help to Settings → Access.
 - Keep incomplete and canceled downloads out of the destination list. Verify the saved copy and refuse to replace existing files or links.
 - Release Grab Audio with the correct display group on disconnect so the remote Mac can restore sound immediately.
