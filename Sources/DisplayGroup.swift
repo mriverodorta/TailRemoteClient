@@ -123,7 +123,7 @@ struct DisplayCanvas {
     private var recovering = Set<String>()
     private var reduced = Set<String>()
     private var adjusting: Task<Void, Never>?
-    private var quality = StreamQuality()
+    private var quality = [String: StreamQuality]()
     private var lastChange = ContinuousClock.now
 
     func destination(_ id: String) -> NSScreen? {
@@ -145,16 +145,23 @@ struct DisplayCanvas {
               owner.options.screens.nativeStreams != true, recovering.isEmpty,
               let root = owner.surface, !root.busy, !owner.readout.inputBlocked,
               !owner.playback.settings.grab, !owner.playback.checking,
-              panes.allSatisfy({ !$0.desktop.busy && !$0.session.readout.inputBlocked }),
-              let pane = panes.first(where: {
-                  owner.options.screens.detailDisplay != $0.id &&
-                  (reduced.contains($0.id) || max($0.session.dimensions.width, $0.session.dimensions.height) > 1600)
-              }) else { quality = StreamQuality(); return }
-        let samples = [owner.readout.value] + panes.map { $0.session.readout.value }
+              panes.allSatisfy({ !$0.desktop.busy && !$0.session.readout.inputBlocked }) else {
+            quality.removeAll()
+            return
+        }
+        // Count each child's measurements once. A hidden or slow sibling
+        // cannot cause a different monitor to lose detail.
+        guard let pane = panes.first(where: { pane in
+            guard pane.desktop.visibleForPlayback, !NSApp.isHidden,
+                  owner.options.screens.detailDisplay != pane.id,
+                  reduced.contains(pane.id) || max(pane.session.dimensions.width, pane.session.dimensions.height) > 1600
+            else { quality[pane.id] = nil; return false }
+            return quality[pane.id, default: StreamQuality()].change(
+                [pane.session.readout.value], reduced: reduced.contains(pane.id))
+        }), ContinuousClock.now - lastChange >= .seconds(45) else { return }
         let low = reduced.contains(pane.id)
-        guard quality.change(samples, reduced: low), ContinuousClock.now - lastChange >= .seconds(45) else { return }
         lastChange = .now
-        quality = StreamQuality()
+        quality[pane.id] = nil
         if low { reduced.remove(pane.id) } else { reduced.insert(pane.id) }
         let limit = limit(for: pane.id, initial: nil)
         let stream = pane.session.streamID
@@ -491,6 +498,7 @@ struct DisplayCanvas {
             return
         }
         for pane in panes {
+            pane.session.readout.displays = rows
             if !rows.contains(where: { $0.id == pane.id && $0.kind == pane.session.displayKind }) {
                 remove(pane, failed: true)
                 guard open else { return }

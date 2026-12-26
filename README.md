@@ -1,17 +1,17 @@
 # TailRemote Client
 
-[Download for Mac](https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.6.0/TailRemoteClient-1.6.0-arm64.dmg) · [What’s new in 1.6.0](CHANGELOG.md) · [Feature tour](https://tailremoteclient.com/) · [Installation guide](https://tailremoteclient.com/#install)
+[Download for Mac](https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.7.0/TailRemoteClient-1.7.0-arm64.dmg) · [What’s new in 1.7.0](CHANGELOG.md) · [Feature tour](https://tailremoteclient.com/) · [Installation guide](https://tailremoteclient.com/#install)
 
-**New in 1.6.0** · View HDR10 on compatible displays, resize live streams and let WebRTC synchronize playback with TailRemote Server 2.5.0. The viewer keeps its existing behavior for older servers. [See all changes](https://tailremoteclient.com/#whats-new).
+**New in 1.7.0** · Switch streaming profiles during a session, request up to 120 FPS and transfer files with confirmation. Choose physical resolutions, match virtual refresh rates and see what affects each stream. [See all changes](https://tailremoteclient.com/#whats-new).
 
 Independent native SwiftUI viewer for Apple Silicon Macs running macOS 14 or later. The viewer supports Tailscale HTTPS and trusted LAN connections, WebRTC for hardware HEVC or H.264 video and input, and AVFoundation for rendering with a Metal fallback. The remote session runs without a browser or WebView. The viewer does not serve a desktop. First-party app code uses Swift with SwiftUI, AppKit and system frameworks. The embedded native WebRTC library includes Objective-C and C++. The release build checks that both Mach-O binaries contain only arm64 code.
 
 ## Install the stable release
 
-**Updating from 1.0.0 through 1.5.2?** Choose **TailRemote Client → Check for Updates…**. Select **Install Now** to quit and reopen the viewer, or **Install on Restart** to apply the update when you next quit. Stable builds receive only stable updates. From RC1 or RC2, update to 1.0.0 first, then check again for 1.6.0.
+**Updating from 1.0.0 through 1.6.0?** Choose **TailRemote Client → Check for Updates…**. Select **Install Now** to quit and reopen the viewer, or **Install on Restart** to apply the update when you next quit. Stable builds receive only stable updates. From RC1 or RC2, update to 1.0.0 first, then check again for 1.7.0.
 
 1. Download the Apple silicon DMG and matching SHA-256 file from the [latest stable release](https://github.com/mriverodorta/TailRemoteClient/releases/latest). Run the separate [TailRemote](https://github.com/LewisOrton/tailremote) host on the remote computer.
-2. Compare the DMG with the published digest before opening it. From the download directory, run `shasum -a 256 -c TailRemoteClient-1.6.0-arm64.dmg.sha256`, substituting the version you downloaded. The release certificate SHA-256 fingerprint is `0E:B8:98:80:4B:FB:A9:86:2D:94:59:4B:2F:69:EC:35:DB:BC:D6:92:92:AB:6A:49:C2:4C:93:7E:71:B2:9C:F1`.
+2. Compare the DMG with the published digest before opening it. From the download directory, run `shasum -a 256 -c TailRemoteClient-1.7.0-arm64.dmg.sha256`, substituting the version you downloaded. The release certificate SHA-256 fingerprint is `0E:B8:98:80:4B:FB:A9:86:2D:94:59:4B:2F:69:EC:35:DB:BC:D6:92:92:AB:6A:49:C2:4C:93:7E:71:B2:9C:F1`.
 3. Copy **TailRemote Client** into Applications. If you already have a local development build, keep it and install the public copy in your personal `~/Applications` folder. Public builds use their own settings, pairing records and macOS permission identity. Eject the disk image.
 4. The app is self-signed and has no Apple notarization. macOS may block launch. Review [Apple's instructions](https://support.apple.com/en-us/102445) and proceed only if you trust the verified download. Never disable Gatekeeper. Do not open a damaged or malware-flagged download.
 
@@ -44,7 +44,9 @@ Unknown playback values do not erase connection or clipboard settings. If privac
 
 **Settings** controls defaults for new sessions. Select a saved computer and click **Settings** to override them. **Use Defaults** removes its overrides. New edits override only the fields you change. The live playback selector changes only playback. Computer Settings lists previously saved overrides. Older full snapshots retain all their values until you reset them. To inherit newer defaults on such computers, select **Use Defaults** and reapply any intentional differences. Entries with the same endpoint share playback, pairing and connection preferences. **Input** offers alternative capture and full-screen shortcuts. Turning off automatic pointer entry still permits click-to-resume. **Privacy** controls text and link transfers in each direction independently. **Manage Trusted Networks** lists encrypted pairings and lets you forget a single pairing.
 
-For **Wake on LAN**, learn the host adapter address while the computer is awake on your network. For a LAN-only computer, enter the hardware address manually. Use **Options → Wake on LAN** from the saved computer. The viewer sends a magic packet to the original local network only. The host, adapter and network must support wake requests. Sending a packet cannot confirm wake-up.
+For **Wake on LAN**, learn the host adapter address while the computer is awake on your network. For a LAN-only computer, enter the hardware address manually. Use **Options → Wake on LAN** from the saved computer. This command sends a magic packet on the original local network. The host, adapter and network must support wake requests. Sending a packet cannot confirm wake-up.
+
+While connected, open **Connection details → Wake a computer on the remote network**. This menu appears only if the remote TailRemote host advertises eligible offline computers over Tailscale. Select a computer to ask that host to send the packet. The viewer rechecks eligibility before sending.
 
 ### Local network preference
 
@@ -56,7 +58,7 @@ Select a saved computer to see both addresses. The viewer learns the local addre
 
 On a trusted LAN, a saved computer can connect without contacting Tailscale first. The viewer checks the current subnet, gateway-scoped local pairing, TailRemote listener and local neighbor table. The network interface and a fingerprint of the host hardware address must match the saved destination. If those checks fail, the viewer checks the current addresses over Tailscale HTTPS. The viewer updates automatically learned addresses when the host changes IP. These checks help prevent reuse after a DHCP address change. They do not protect against a hostile network.
 
-**Only pair on a trusted LAN.** TailRemote Direct Network uses plain HTTP for the passcode, session setup and clipboard. Anyone monitoring that traffic could read them. Choose **Use Tailscale** on the pairing screen or **Use Tailscale Only** in connection options for encrypted signaling. Without a recognizable gateway, the passcode lasts for one session. A gateway fingerprint helps prevent accidental reuse, but cannot authenticate a hostile LAN.
+**Only pair on a trusted LAN.** TailRemote Direct Network uses plain HTTP for the passcode, session setup, clipboard and file transfers. Anyone monitoring that traffic could read them. Choose **Use Tailscale** on the pairing screen or **Use Tailscale Only** in connection options for encrypted signaling. Without a recognizable gateway, the passcode lasts for one session. A gateway fingerprint helps prevent accidental reuse, but cannot authenticate a hostile LAN.
 
 In the pairing window, enter the passcode or paste the full Direct Network link copied from TailRemote on the other Mac. The link must match the displayed IP address and port. The client extracts the passcode locally without opening the link or saving the URL. Treat the link like a password.
 
@@ -75,6 +77,8 @@ The viewer tries the paired LAN connection first. If WebRTC is still checking ne
 For computers with a Tailscale address, **HTTPS setup · Direct media allowed** uses HTTPS for signaling and clipboard transfers while allowing a direct media route. **Tailscale only** also filters WebRTC candidate addresses in the offer and answer. This requires Tailscale on both Macs. LAN-only entries always require a trusted local network.
 
 ### Multiple monitors
+
+In **Single** view, open **Displays → Physical resolution** to choose a mode reported by the remote Mac. Confirm the change only if everyone using that Mac can tolerate a temporary resolution change. The host may move windows. Use **Restore original resolution** when available. The viewer checks that it has the only active session. Automatic matching continues to use a virtual screen.
 
 The title bar and full-screen toolbar show numbered monitors when the host has multiple displays. Click a number to switch directly. The resolution moves to the selected monitor. This includes an iPad extending a remote Mac through Sidecar when the host lists it as a display. Reduce Motion disables that animation. Narrow windows use a compact layout. Click the selected monitor or the down arrow to see the full list, including display names and the main display.
 
@@ -97,11 +101,13 @@ The client uses one WebRTC stream per screen on the same authenticated host conn
 
 **Optimize multiple displays for motion** is on by default. For large desktops totaling over eight megapixels, the viewer requests smaller streams to reduce encoder load. For two screens, the maximum video dimensions are 2304 × 2304 per screen. The host chooses an aspect-preserving size within those bounds. This does not change the display settings or move windows. The viewer asks the server to change the video size in place. Entering or leaving simultaneous viewing can briefly reconnect the main stream if the server does not confirm the change. Single view restores full resolution. For sharper text, choose **Single** and turn off motion optimization in the display menu before opening both screens again. The choice is saved per computer.
 
-Each additional screen has its own WebRTC network and processing threads. Opening another screen can take a few seconds. The first screen can keep receiving frames during setup. The client requests 60 FPS per display. The host may encode fewer frames when multiple displays are active. Compare the host, decoded and displayed frame rates in diagnostics while both displays are moving. Try **Smooth** for video with recurring network pauses, or select one screen to reduce the load on the host.
+Each additional screen has its own WebRTC network and processing threads. Opening another screen can take a few seconds. The first screen can keep receiving frames during setup. Automatic requests up to 60 FPS per display during simultaneous viewing. The host may encode fewer frames when multiple displays are active. Compare the host, decoded and displayed frame rates in diagnostics while both displays are moving. Try **Smooth** for video with recurring network pauses, or select one screen to reduce the load on the host.
 
 Multiple streams use more network bandwidth and decoding power. Both layouts pause automatic virtual display matching. Switching layouts suspends handoff during negotiation and preserves the saved playback choice. Multi-display Grab Audio requires separate approval. The optional remote client manages windows during an approved extended desktop session. Standard playback uses one audio stream across the windows and leaves the remote speakers unchanged. No changes to TailRemote Server are required.
 
 ### Add, resize or remove a virtual display
+
+**Settings → Display → Virtual display refresh rate** applies when creating or resizing a virtual screen. Choose monitor matching, 60 Hz or 120 Hz. The host determines the actual refresh rate. Check Connection details after the change.
 
 Open **Displays** with the arrow beside the resolution.
 
@@ -148,10 +154,25 @@ During display changes the client releases input and waits for a new frame after
 
 ### Video performance
 
+Choose **Settings → Display → Streaming** for new connections or set a per-computer override. On compatible hosts, **Connection details → This stream** changes one active stream for the session. Targets are upper limits. Screen activity, capture, encoding, the network and local presentation determine the delivered rate.
+
+| Profile | Requested FPS | Bitrate cap per stream |
+|---|---:|---:|
+| Automatic | Up to 120 on a single screen | Up to 40 Mbps |
+| Data Saver | 30 | 5 Mbps |
+| Balanced | 60 | 15 Mbps |
+| High Quality | 60 | 25 Mbps |
+| Ultra | 120 | 50 Mbps |
+| Custom | 30, 60, 90 or 120 | 1–50 Mbps |
+
+Automatic considers both screens’ refresh rates. It reduces limits during sustained loss, jitter, increased round-trip time or processing pressure and raises them gradually after recovery. Hosts without refresh data start at 60 FPS. A rejected custom offer can retry with the previous 60 FPS settings. Playback buffering remains a separate choice.
+
+With **Reduce bandwidth when viewers are hidden** enabled, hiding the app or minimizing a viewer lowers the requested rate to 30 FPS and at most 3 Mbps after two samples. Restoring the viewer requests a fresh picture and restores its normal target. The connection and audio settings stay in place.
+
 Both toolbars update the following readings approximately once per second. For example, **3456 × 2234 | 3.7 ms | 60 FPS | 6 ms RTT | 11.2 Mbps**.
 
 - **ms** shows average decoding time per frame on the viewing Mac. It excludes network delay.
-- **FPS** counts frames decoded per second. The viewer requests 60 FPS. The host may send fewer frames, especially for a still desktop.
+- **FPS** counts frames decoded per second. The host may send fewer frames, especially for a still desktop.
 - **ms RTT** shows the latest round-trip time on the selected WebRTC media path. The same measurement can appear across several updates.
 - **Mbps** shows the combined receive and send rate on that path, including active audio and control traffic. This measures actual WebRTC traffic, excluding link overhead and separate HTTP requests. It does not measure network capacity.
 
@@ -159,11 +180,13 @@ A dash means a measurement is unavailable. Until WebRTC identifies the media rou
 
 In **Single**, enable **Adapt secondary streams under sustained load** to try automatic quality changes with motion optimization. It starts off. **Preserve detail** can exempt one secondary display. The client looks for sustained differences between decoding and presentation. It waits at least 45 seconds between changes. The viewer uses live stream resizing when the server confirms support. Otherwise it briefly reconnects only the affected secondary stream. Dragging, held keys, pending paste and Grab Audio suspend this adjustment.
 
-Click any measurement for the last 60 samples of latency, decoded frame rate or throughput. The panel also shows the server version when available, stream color, codec, host average, jitter, loss, freezes, decoder and presentation statistics, and audio status. The graph uses elapsed time. Delivery gap reports the 95th percentile and longest interval between WebRTC frame callbacks in milliseconds. Scheduled gap measures the intervals the viewer requests from AVFoundation after buffering. It cannot measure physical screen refreshes. The raw gaps include idle periods. Diagnostics mark confirmed idle screens and the first sample after idle. Select a display to compare native and delivered pixels, host, decoded and displayed FPS, and per-stream bandwidth. The main panel also shows the combined throughput. The WebRTC freeze counter measures interruptions before the presentation buffer. The renderer identifies AVFoundation or the Metal fallback. Displayed FPS requires macOS 14.4 or newer and the native display renderer. Missing data appears as a dash. The host average and current one-second samples use different measurement intervals.
+Click any measurement for the last 60 samples of latency, decoded frame rate or throughput. The panel shows the requested limits, remote refresh rate, encoder, average encoding time, host HDR and direct or relayed Tailscale path when reported. It also shows the server version when available, stream color, codec, host average, jitter, loss, freezes, decoder and presentation statistics, and audio status. The graph uses elapsed time. Delivery gap reports the 95th percentile and longest interval between WebRTC frame callbacks in milliseconds. Scheduled gap measures the intervals the viewer requests from AVFoundation after buffering. It cannot measure physical screen refreshes. The raw gaps include idle periods. Diagnostics mark confirmed idle screens and the first sample after idle. Select a display to compare native and delivered pixels, host, decoded and displayed FPS, and per-stream bandwidth. The main panel also shows the combined throughput. The WebRTC freeze counter measures interruptions before the presentation buffer. The renderer identifies AVFoundation or the Metal fallback. Displayed FPS requires macOS 14.4 or newer and the native display renderer. Missing data appears as a dash. The host average and current one-second samples use different measurement intervals.
 
 **Use HDR on compatible displays** is on by default. The viewer requests HEVC Main10 when the host advertises HDR on the selected display and the target monitor supports extended dynamic range at connection time. Disable it globally or per computer, then reconnect to apply. H.264 always uses SDR. The HDR badge reflects actual 10-bit PQ video with BT.2020 primaries. A virtual display can stay SDR while another stream uses HDR10. AVFoundation handles presentation when you move a window between monitors. Reconnect on an HDR screen to upgrade an SDR connection.
 
 **Automatic** prefers hardware HEVC when the host advertises H.265 and the Mac supports it. A failed HEVC startup can retry H.264. Select **H.264** to skip HEVC. The **HEVC** preference also permits fallback. **Interactive** presents frames as soon as possible. **Balanced** can buffer up to 50 ms. **Smooth** allows up to 115 ms for video playback. The viewer compares frame arrival times with the source timestamps, holds a reserve across recurring bursts and reduces it as delivery stabilizes. These limits cover the viewer’s added delay. Switching from Smooth drains the existing queue gradually. While audible tracks share a WebRTC stream, the viewer lets WebRTC synchronize playback and drains its extra video queue. The selected mode resumes after you mute or stop playback. On hosts with separate streams, extra buffering can put video behind audio. The diagnostics picker saves the selected mode for this destination. No profile can supply frames that the host does not send.
+
+The client acknowledges the first decoded picture and requests keyframes before escalating a stall. A takeover, direction change or lock notification stops automatic reconnection. Choose **Try Again** to reconnect manually.
 
 When the video goes quiet, the viewer checks whether the server is still encoding frames. A stationary desktop can remain idle. If encoding continues without incoming video, or the session disappears from successive status checks, the viewer suspends input and releases keyboard capture before recovery. Playback changes grow or drain the presentation buffer gradually. Missing status replies alone do not force a reconnect. When a visible AVFoundation renderer stops presenting advancing video, the viewer pauses input and flushes the renderer before attempting a reconnect.
 
@@ -193,7 +216,16 @@ Use **Command-C** and **Command-V** to copy plain text and links between Macs in
 
 All panes for the same computer share the last copy operation. After copying a remote file, pasting in another pane keeps the remote copy intact instead of inserting old local text.
 
-The viewer accepts remote text after Command-C or Command-X. It reads and sends local text only on a remote Command-V. Copying and pasting within the remote Mac keeps the original remote clipboard formats. Overlapping copy notifications trigger one fresh text read after a short delay. Clipboard updates expire three seconds after the shortcut. The cross-Mac limit is 2 MiB of UTF-8 text. Files, images and pasteboard items marked concealed or transient are excluded.
+The viewer accepts remote text after Command-C or Command-X. It reads and sends local text only on a remote Command-V. Copying and pasting within the remote Mac keeps the original remote clipboard formats. Overlapping copy notifications trigger one fresh text read after a short delay. Clipboard updates expire three seconds after the shortcut. The cross-Mac limit is 2 MiB of UTF-8 text. The client excludes concealed and transient local pasteboard items. Enable **Include formatting when pasting text** under **Settings → Privacy** to send HTML alongside the text when both fit. Plain text remains the fallback. TailRemote Server 2.5.0 returns plain text for remote text copies.
+
+#### Files and images
+
+Enable **Allow file and image transfers with confirmation** in Privacy or Computer Settings, then reconnect. Each transfer requires confirmation. LAN setup uses unencrypted HTTP for file contents and names. Choose Tailscale for encrypted transfers.
+
+- Drag files or folders from Finder onto the desired remote display. Review the detected Finder folder, Desktop or Downloads destination. The viewer skips hidden items and rejects links and packages. Compress packages first.
+- With local paste enabled, copy files or a screenshot locally and press **Command-V** in the viewer. Confirm the transfer. Press **Command-V** again in the destination app after the remote clipboard is ready. This prevents delayed input from reaching a different app.
+- With remote copy enabled, select files in remote Finder and press **Command-C**. Choose a local folder when prompted. The server supplies up to 16 nonempty files per copy. Save remote screenshots as files first. Compress remote folders before copying.
+- Cancel in the progress sheet to stop the remaining transfer. Completed files stay in place. Downloads never replace existing files or open automatically.
 
 ### Hide and restore all remote windows
 
@@ -218,6 +250,8 @@ Press **Control-Option-Shift-G** again or click the highlighted keyboard icon in
 TailRemote refuses connections from a computer to itself. For a connection error, check that the remote host is awake, its address is current, and its screen and input permissions are enabled.
 
 ### Remote Spaces and trackpad gestures
+
+The viewer follows cursor shapes reported by the host. Pinch over a remote application that supports magnification. Back and forward mouse buttons use the native remote input channel. Disable them under **Settings → Input → Mouse** if your mouse driver assigns its own actions.
 
 In a window or full screen, enable keyboard capture with the keyboard button or **Control-Option-Shift-G**. Point at the remote desktop you want to control. In Combined, the pointer selects the pane. In Separate Windows, capture follows explicit numbered display selections. Switching to another app or window normally pauses capture.
 
@@ -255,6 +289,8 @@ The build signs WebRTC and the viewer with the same Keychain identity. Before in
 
 ### Software updates
 
+Development builds accept signed local updates and skip public release checks. The following GitHub update instructions apply to public builds.
+
 **TailRemote Client → Check for Updates…** checks the [latest stable GitHub release](https://github.com/mriverodorta/TailRemoteClient/releases/latest). With automatic checks enabled, the viewer checks after a version change and refreshes offers daily. If GitHub is unreachable, the viewer retries on its next hourly check. Staged updates stay in place until you cancel or quit. Turn off **Settings → General → Check GitHub for updates daily** to use manual checks only. These requests contact GitHub with a generic app user agent, without credentials, saved computer names, addresses, passcodes or clipboard data. GitHub can see the public IP address of the request. The viewer downloads an image only after you choose an install option.
 
 A new eligible release adds **Update** to the sidebar. The dialog shows both versions, a short summary, a link to GitHub and the download size. Close the dialog during a check or choose **Cancel** to stop a download. Closing the dialog alone leaves the operation running.
@@ -271,13 +307,13 @@ The updater needs write access to the installed app in `/Applications` or, for p
 Use the dedicated **TailRemote Client Release Signing** identity in the login Keychain. Keep an encrypted, tested backup of the release identity. Store its password separately. Keep all private keys, credentials and export files outside the repository. A replacement certificate requires a manual installation. Ordinary development builds use a separate local signing identity.
 
 ```sh
-scripts/build.sh --release 1.6.0
-scripts/release-image.sh --release 1.6.0
+scripts/build.sh --release 1.7.0
+scripts/release-image.sh --release 1.7.0
 ```
 
 Both scripts require the same version. They use `.build/releases/<version>/` and leave the development installation alone. The packaging script verifies the disk image, includes license notices, checks tamper rejection and installs into a disposable test copy. It produces the DMG and checksum. Neither script creates a tag or publishes files. Include the matching source tag and mark each candidate as a prerelease. Attach only the intended DMG and its checksum. The original `scripts/release-image.sh` command without arguments still tests a local development build.
 
-After publication, run `scripts/test-hosted-upgrade.sh 1.5.2 1.6.0` on the signing Mac. It downloads the first image, verifies the release signature and uses the viewer’s GitHub updater to install and launch the expected next version in a temporary directory. The test leaves installed viewers alone. Run this while the target version is the newest eligible offer.
+After publication, run `scripts/test-hosted-upgrade.sh 1.6.0 1.7.0` on the signing Mac. It downloads the first image, verifies the release signature and uses the viewer’s GitHub updater to install and launch the expected next version in a temporary directory. The test leaves installed viewers alone. Run this while the target version is the newest eligible offer.
 
 ### Private updates
 

@@ -63,8 +63,10 @@ final class DesktopView: NSView {
     private var deferredKeys = [CapturedKeyboard.Stroke]()
     private var notice: NSView?
     private var dismissNotice: Task<Void, Never>?
+    private weak var pinchTarget: DesktopView?
+    private var pinchPoint = Point(x: 0, y: 0)
     private var buttons = Set<UInt8>()
-    var busy: Bool { paste != nil || !buttons.isEmpty || crossing || !keys.isEmpty }
+    var busy: Bool { pinchTarget != nil || receiver?.clipboard?.transfers?.busy == true || paste != nil || !buttons.isEmpty || crossing || !keys.isEmpty }
     private var pointerArea: NSTrackingArea?
     private var last = Point(x: 0, y: 0)
     private var sequence: UInt32 = 0
@@ -97,6 +99,16 @@ final class DesktopView: NSView {
 
     func attach(_ rtc: Receiver?) {
         receiver = rtc
+        if rtc?.clipboard?.transfers != nil { registerForDraggedTypes([.fileURL]) }
+        rtc?.onCursor = { [weak self] in
+            guard let self else { return }
+            let root = self.superview as? DesktopView ?? self
+            guard let window = root.window, window.isKeyWindow else { return }
+            let point = window.mouseLocationOutsideOfEventStream
+            guard (root.superview as? OverlaySurface)?.covers(point) != true,
+                  root.target(at: root.convert(point, from: nil)) === self else { return }
+            self.applyCursor()
+        }
         if rtc?.linked != true {
             rtc?.clipboard?.onError = { [weak self] in self?.showNotice($0) }
         }
@@ -131,6 +143,8 @@ final class DesktopView: NSView {
     }
 
     func detach() {
+        unregisterDraggedTypes()
+        receiver?.onCursor = nil
         if let pointerArea { removeTrackingArea(pointerArea); self.pointerArea = nil }
         stage?.stopCapture(notify: false)
         releaseInput()
@@ -221,6 +235,7 @@ final class DesktopView: NSView {
     }
 
     @objc func releaseInput() {
+        endPinch()
         releaseKeys()
         for button in buttons {
             let target = dragTarget ?? self
@@ -247,10 +262,11 @@ final class DesktopView: NSView {
         if stroke.down, stroke.mods & 15 == 8, let clipboard = receiver?.clipboard {
             switch stroke.code {
             case 7, 8: // Command-X / Command-C
-                if !stroke.repeated { clipboard.expectCopy() }
+                if !stroke.repeated { clipboard.expectCopy(source: self) }
             case 9: // Command-V
                 guard !stroke.repeated else { return }
                 if let change = clipboard.localChange {
+                    if clipboard.offerTransfer(change: change, from: self) { return }
                     paste = Task { [weak self] in
                         do {
                             try await clipboard.upload(change: change)
@@ -336,9 +352,24 @@ final class DesktopView: NSView {
         return true
     }
 
+    // AppKit can commit a whole grapheme, including via the Character Viewer.
+    // Keep physical shortcut chords and the existing capture path intact.
+    override func insertText(_ insertString: Any) {
+        let value = (insertString as? NSAttributedString)?.string ?? (insertString as? String)
+        guard inputReady, window?.isKeyWindow == true, window?.firstResponder === self,
+              paste == nil, let value, let data = Wire.text(value) else { return }
+        receiver?.send(data)
+    }
+
     override func keyDown(with event: NSEvent) {
         if handleCaptureShortcut(event) { return }
         if Keyboard.systemVolume(event.keyCode) { super.keyDown(with: event); return }
+        if event.modifierFlags.intersection([.command, .control, .option, .function]).isEmpty,
+           let value = event.characters, value.unicodeScalars.contains(where: { !$0.isASCII }),
+           value.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && !(0xf700...0xf8ff).contains($0.value) }) {
+            insertText(value)
+            return
+        }
         key(event, down: true)
     }
     override func keyUp(with event: NSEvent) {
@@ -424,6 +455,7 @@ final class DesktopView: NSView {
         guard inputReady else { return }
         if buttons.isEmpty, (superview as? OverlaySurface)?.covers(event.locationInWindow) == true { return }
         let location = convert(event.locationInWindow, from: nil)
+        if event.type == .mouseMoved, target(at: location) == nil { NSCursor.arrow.set(); return }
         guard let target = target(at: location), target.inputReady || down == false,
               let p = Geometry.point(target.convert(location, from: self), target.video.frame, clamp: !buttons.isEmpty)
         else { return }
@@ -435,10 +467,10 @@ final class DesktopView: NSView {
         if crossing, buttons == [0], event.type == .leftMouseDragged || event.type == .leftMouseUp {
             if forwardDrag(event, from: target), down == nil { return }
         }
+        if event.type == .mouseMoved { target.applyCursor() }
         var button: UInt8?
         if let down {
-            guard (0...2).contains(event.buttonNumber) else { return }
-            let b: UInt8 = [0,2,1][event.buttonNumber]
+            guard let b = Self.mouseButton(event.buttonNumber, extended: !down || stage?.session?.options.extraButtons == true) else { return }
             if down {
                 // A delayed paste must not follow focus into another remote app.
                 if paste != nil { releaseKeys() }
@@ -469,6 +501,72 @@ final class DesktopView: NSView {
     override func rightMouseUp(with event: NSEvent) { pointer(event, down: false) }
     override func otherMouseDown(with event: NSEvent) { pointer(event, down: true) }
     override func otherMouseUp(with event: NSEvent) { pointer(event, down: false) }
+    private func destination(_ sender: NSDraggingInfo) -> (FileTransfers, DropPoint)? {
+        let location = sender.draggingLocation
+        guard inputReady, sender.draggingSourceOperationMask.contains(.copy),
+              (superview as? OverlaySurface)?.covers(location) != true,
+              let tile = target(at: convert(location, from: nil)), tile.inputReady,
+              let transfers = tile.receiver?.clipboard?.transfers, !transfers.busy,
+              let id = tile.readout?.activeDisplay,
+              let point = Geometry.point(tile.convert(location, from: nil), tile.video.frame) else { return nil }
+        return (transfers, DropPoint(point, display: id))
+    }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        destination(sender) == nil ? [] : .copy
+    }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { draggingEntered(sender) }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let (transfers, point) = destination(sender),
+              let files = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+                options: [.urlReadingFileURLsOnly: true]) as? [URL], !files.isEmpty else { return false }
+        transfers.send(files, from: self, drop: point)
+        return true
+    }
+
+    static func mouseButton(_ number: Int, extended: Bool) -> UInt8? {
+        guard (0...(extended ? 4 : 2)).contains(number) else { return nil }
+        return [0, 2, 1, 3, 4][number]
+    }
+
+    private func applyCursor() {
+        let shape: NSCursor = switch receiver?.cursorShape {
+        case "text": .iBeam
+        case "pointer": .pointingHand
+        case "grab": .openHand
+        case "grabbing": .closedHand
+        case "crosshair": .crosshair
+        case "not-allowed": .operationNotAllowed
+        case "ew-resize": .resizeLeftRight
+        case "ns-resize": .resizeUpDown
+        default: .arrow
+        }
+        if NSCursor.current !== shape { shape.set() }
+    }
+
+    private func endPinch() {
+        pinchTarget?.receiver?.send(Wire.magnify(pinchPoint, phase: 2, amount: 0))
+        pinchTarget = nil
+    }
+
+    override func magnify(with event: NSEvent) {
+        if event.phase.contains(.began) { endPinch() }
+        if event.phase.contains(.cancelled) || event.phase.contains(.ended) { endPinch(); return }
+        guard inputReady, window?.isKeyWindow == true, event.magnification.isFinite,
+              (superview as? OverlaySurface)?.covers(event.locationInWindow) != true,
+              let tile = target(at: convert(event.locationInWindow, from: nil)), tile.inputReady,
+              let point = Geometry.point(tile.convert(event.locationInWindow, from: nil), tile.video.frame)
+        else { endPinch(); return }
+        if pinchTarget == nil {
+            guard event.phase.contains(.began) || event.phase.isEmpty else { return }
+            pinchTarget = tile
+            tile.receiver?.send(Wire.magnify(point, phase: 0, amount: 0))
+        }
+        guard pinchTarget === tile else { endPinch(); return }
+        pinchPoint = point
+        tile.receiver?.send(Wire.magnify(point, phase: 1, amount: Float(event.magnification)))
+        if event.phase.isEmpty { endPinch() }
+    }
+
     override func scrollWheel(with event: NSEvent) {
         guard inputReady, window?.isKeyWindow == true,
               (superview as? OverlaySurface)?.covers(event.locationInWindow) != true,

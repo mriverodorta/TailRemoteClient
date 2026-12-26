@@ -25,6 +25,26 @@ private struct RoutingOptions: View {
 private struct VideoOptions: View {
     @Binding var options: ViewerOptions
     var body: some View {
+        Picker("Streaming", selection: $options.videoProfile) {
+            ForEach(VideoProfile.allCases, id: \.self) { Text($0.rawValue) }
+        }
+        if options.videoProfile == .custom {
+            Picker("Target FPS", selection: $options.customFPS) {
+                ForEach(StreamTarget.rates, id: \.self) { Text("\($0) FPS") }
+            }
+            Stepper("Bitrate cap · \(options.bitrateCap) Mbps", value: $options.bitrateCap, in: 1...50)
+        } else {
+            Text(options.videoProfile == .automatic ?
+                 "Match the monitor up to 120 FPS. Adapt to network and decoder load. Multiple displays start at up to 60 FPS each." :
+                 options.target(local: 60, remote: nil, multiple: false).label + " per stream")
+                .foregroundStyle(.secondary)
+        }
+        Toggle("Reduce bandwidth when viewers are hidden", isOn: $options.backgroundVideo)
+        Picker("Virtual display refresh rate", selection: $options.virtualHz) {
+            Text("Match local monitor").tag(0)
+            Text("60 Hz").tag(60)
+            Text("120 Hz").tag(120)
+        }
         Picker("Codec", selection: $options.codec) {
             ForEach(VideoCodec.allCases, id: \.self) { Text($0.rawValue) }
         }
@@ -44,8 +64,15 @@ private struct VideoOptions: View {
 private struct ClipboardOptions: View {
     @Binding var options: ViewerOptions
     var body: some View {
-        Toggle("Paste local text on the remote Mac", isOn: $options.clipboardToRemote)
-        Toggle("Copy remote text to this Mac", isOn: $options.clipboardFromRemote)
+        Toggle("Paste local clipboard on the remote Mac", isOn: $options.clipboardToRemote)
+        Toggle("Copy remote clipboard to this Mac", isOn: $options.clipboardFromRemote)
+        Toggle("Include formatting when pasting text", isOn: $options.richPaste)
+            .disabled(!options.clipboardToRemote)
+        Toggle("Allow file and image transfers with confirmation", isOn: $options.fileTransfers)
+        if options.fileTransfers {
+            Text("Drop files and folders onto the viewer. Use ⌘C in remote Finder to download files. For images or files, press ⌘V to send and again to paste. LAN transfers use unencrypted HTTP.")
+                .foregroundStyle(.secondary)
+        }
         Text("Disable both directions to keep clipboards separate. Remote copy and paste shortcuts still work.")
             .foregroundStyle(.secondary)
     }
@@ -198,11 +225,17 @@ struct ViewerSettings: View {
                 if ReleaseVersion(GitHubRelease.installed)?.candidate != nil {
                     LabeledContent("Update channel", value: "Release candidate")
                 }
+                #if PUBLIC_RELEASE
                 Toggle("Check GitHub for updates daily", isOn: $automaticUpdates)
                     .onChange(of: automaticUpdates) { _, enabled in if enabled { updates.checkIfDue() } }
+                #else
+                LabeledContent("Update channel", value: "Development · Signed local builds")
+                #endif
                 HStack {
-                    Button(updates.available ? "View Update…" : "Check for Updates…") {
-                        updates.present(manual: !updates.available)
+                    if UpdateCenter.publicChannel || updates.available {
+                        Button(updates.available ? "View Update…" : "Check for Updates…") {
+                            updates.present(manual: !updates.available)
+                        }
                     }
                     Button("Install Signed Update…", action: installUpdate)
                         .disabled(updates.busy || updates.pending)
@@ -275,6 +308,9 @@ struct ViewerSettings: View {
                 Toggle("Resume capture on pointer entry", isOn: $options.resumeCapture)
                 Text("Start capture with the keyboard button in the title bar or full-screen toolbar. Release capture before using the local full-screen shortcut.")
                     .foregroundStyle(.secondary)
+            }
+            Section("Mouse") {
+                Toggle("Forward back and forward buttons", isOn: $options.extraButtons)
             }
             Section("Trackpad") {
                 Toggle("Capture desktop swipes with keyboard shortcuts",
@@ -350,6 +386,7 @@ struct ComputerSettings: View {
                     }
                     Section("Display") { VideoOptions(options: $options) }
                     Section("Input and privacy") {
+                        Toggle("Forward mouse back and forward buttons", isOn: $options.extraButtons)
                         Toggle("Resume capture on pointer entry", isOn: $options.resumeCapture)
                         ClipboardOptions(options: $options)
                     }

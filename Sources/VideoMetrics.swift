@@ -166,13 +166,21 @@ struct VideoPerformance: Equatable {
 // desktop or a single large delivery gap is not evidence of overload.
 struct StreamQuality {
     private var streak = 0
+    private var lastTime = 0.0
 
     mutating func change(_ samples: [VideoPerformance], reduced: Bool) -> Bool {
-        let active = samples.filter { !$0.idle && !$0.resumed && ($0.fps ?? 0) >= 24 && $0.displayedFPS != nil }
+        if samples.count == 1, let time = samples.first?.sampledAt, time > 0 {
+            guard time > lastTime else { return false }
+            if time - lastTime > 3 { streak = 0 }
+            lastTime = time
+        }
+        let active = samples.filter { !$0.idle && !$0.resumed && ($0.fps ?? 0) >= 24 && ($0.displayedFPS ?? 0) > 0 }
         let pressure = active.contains {
             ($0.displayedFPS ?? 0) < 0.86 * ($0.fps ?? 0) && ($0.p95Gap ?? 0) < 60
         }
-        let steady = !active.isEmpty && active.allSatisfy { ($0.displayedFPS ?? 0) >= 0.97 * ($0.fps ?? 0) }
+        let steady = !active.isEmpty && active.allSatisfy {
+            ($0.displayedFPS ?? 0) >= 0.97 * ($0.fps ?? 0) && ($0.loss ?? 0) < 1 && ($0.jitterMS ?? 0) < 20
+        }
         streak = (reduced ? steady : pressure) ? streak + 1 : 0
         return streak >= (reduced ? 25 : 8)
     }

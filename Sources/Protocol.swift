@@ -50,6 +50,17 @@ struct Host: Decodable {
             current = try? Info(from: decoder).current
         }
     }
+    struct WakePeer: Decodable, Identifiable {
+        let id, name, mac, broadcast: String
+    }
+    // Unsupported optional metadata must not invalidate a usable host.
+    struct WakeList: Decodable {
+        let peers: [WakePeer]
+        init(from decoder: Decoder) throws {
+            peers = (try? [WakePeer](from: decoder)) ?? []
+        }
+    }
+    var wakeablePeers: WakeList?
     var update: Update?
     var codecs: [String]?
     var lan: [LAN]?
@@ -60,6 +71,17 @@ struct Host: Decodable {
         let primary, isVirtual, canRestore: Bool?
         var name: String?
         var hdr: Bool?
+        var refreshRate: Double?
+        var modes: [[Int]]?
+        var physicalModes: [ScreenMode] {
+            guard kind == .physical else { return [] }
+            var result = [ScreenMode]()
+            for row in (modes ?? []).prefix(200) where row.count == 3 && (1...2).contains(row[2]) {
+                if let mode = try? ScreenMode(size: CGSize(width: row[0], height: row[1]), scale: CGFloat(row[2])),
+                   !result.contains(mode) { result.append(mode) }
+            }
+            return result
+        }
         var removableVirtual: Bool {
             id == "virtual" && isVirtual == true && primary != true && canRestore != true
         }
@@ -96,6 +118,27 @@ struct Host: Decodable {
             throw ViewerError("The remote computer has no available display.")
         }
         return display.id
+    }
+}
+
+extension Host.Display {
+    private enum Key: CodingKey {
+        case id, name, primary, isVirtual, canRestore, hdr, width, height, pixelWidth, pixelHeight, refreshRate, modes
+    }
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Key.self)
+        id = try fields.decode(String.self, forKey: .id)
+        primary = try fields.decodeIfPresent(Bool.self, forKey: .primary)
+        isVirtual = try fields.decodeIfPresent(Bool.self, forKey: .isVirtual)
+        canRestore = try fields.decodeIfPresent(Bool.self, forKey: .canRestore)
+        name = try? fields.decode(String.self, forKey: .name)
+        hdr = try? fields.decode(Bool.self, forKey: .hdr)
+        refreshRate = try? fields.decode(Double.self, forKey: .refreshRate)
+        modes = try? fields.decode([[Int]].self, forKey: .modes)
+        width = try fields.decodeIfPresent(Int.self, forKey: .width)
+        height = try fields.decodeIfPresent(Int.self, forKey: .height)
+        pixelWidth = try fields.decodeIfPresent(Int.self, forKey: .pixelWidth)
+        pixelHeight = try fields.decodeIfPresent(Int.self, forKey: .pixelHeight)
     }
 }
 
@@ -139,7 +182,8 @@ struct ScreenMode: Codable, Equatable {
 
 struct Offer: Encodable {
     let sdp, displayID, clientId: String
-    let fps = 60
+    var fps = 60
+    var maxBitrateMbps: Int?
     let audio = false
     let showCursor = false
     var codec = "H264"
@@ -178,6 +222,14 @@ private extension Data {
 }
 
 enum Wire {
+    static func text(_ text: String) -> Data? {
+        guard !text.isEmpty, text.utf8.count <= Int(UInt16.max) else { return nil }
+        var data = Data([7])
+        data.little(UInt16(text.utf8.count))
+        data.append(contentsOf: text.utf8)
+        return data
+    }
+
     static func key(_ code: String, down: Bool, mods: UInt8, repeated: Bool = false) -> Data {
         let bytes = code.utf8.prefix(255)
         return Data([down ? 5 : 6, mods, repeated ? 1 : 0, UInt8(bytes.count)]) + Data(bytes)
@@ -189,6 +241,14 @@ enum Wire {
         data.little(p.x)
         data.little(p.y)
         data.little(sequence)
+        return data
+    }
+
+    static func magnify(_ point: Point, phase: UInt8, amount: Float) -> Data {
+        var data = Data([8, phase, 1])
+        data.little(point.x)
+        data.little(point.y)
+        data.little(amount.bitPattern)
         return data
     }
 

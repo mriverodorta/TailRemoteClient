@@ -17,6 +17,9 @@ import WebRTC
     }
     private var pendingCopy: CopyIntent?
     private var fetch: Task<Void, Never>?
+    var transfers: FileTransfers?
+    var writeFormatted: ((String, String) async throws -> Void)?
+    private weak var copySource: DesktopView?
     var allowUpload = true
     var allowDownload = true { didSet { if !allowDownload { cancelCopy() } } }
     var onError: ((String) -> Void)?
@@ -28,7 +31,7 @@ import WebRTC
         self.write = write
     }
 
-    func expectCopy(timeout: Duration = .seconds(3)) {
+    func expectCopy(timeout: Duration = .seconds(3), source: DesktopView? = nil) {
         let overlap = pendingCopy.map { .now < $0.deadline } ?? false
         cancelCopy()
         let count = board.changeCount
@@ -36,6 +39,7 @@ import WebRTC
         // before the host's next notification or for a non-text selection.
         remoteChange = count
         guard allowDownload else { return }
+        copySource = source
         pendingCopy = CopyIntent(count: count, deadline: .now + timeout, overlap: overlap)
     }
 
@@ -55,6 +59,33 @@ import WebRTC
         return count == remoteChange ? nil : count
     }
 
+    // File and image staging opens a confirmation sheet. It never generates
+    // a delayed paste into a different app after focus has moved.
+    func offerTransfer(change: Int, from desktop: DesktopView) -> Bool {
+        guard allowUpload, let transfers, board.changeCount == change else { return false }
+        let types = board.types ?? []
+        guard !types.contains(.init("org.nspasteboard.ConcealedType")),
+              !types.contains(.init("org.nspasteboard.TransientType")) else { return false }
+        var sources = [URL]()
+        var image: Data?
+        if types.contains(.fileURL) {
+            sources = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+            guard !sources.isEmpty else { return false }
+        } else if !types.contains(.string), !types.contains(.URL), types.contains(.png) || types.contains(.tiff) {
+            if let png = board.data(forType: .png) { image = png }
+            else if let tiff = board.data(forType: .tiff) {
+                image = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+            }
+            guard image != nil else { return false }
+        } else { return false }
+        guard board.changeCount == change else { return false }
+        cancelCopy()
+        transfers.send(sources, image: image, from: desktop) { [weak self] in
+            if self?.board.changeCount == change { self?.remoteChange = change }
+        }
+        return true
+    }
+
     func upload(change: Int) async throws {
         guard allowUpload else { throw ViewerError("Clipboard upload disabled") }
         try Task.checkCancellation()
@@ -69,7 +100,13 @@ import WebRTC
               !text.isEmpty else { throw ViewerError("Copy text or a link to paste it remotely.") }
         guard text.utf8.count <= Self.limit else { throw ViewerError("Clipboard text exceeds 2 MB.") }
         guard board.changeCount == change else { throw ViewerError("Clipboard changed. Paste again.") }
-        try await write(text)
+        if let writeFormatted, let html = board.string(forType: .html), !html.isEmpty,
+           html.utf8.count + text.utf8.count <= Self.limit {
+            guard board.changeCount == change else { throw ViewerError("Clipboard changed. Paste again.") }
+            try await writeFormatted(text, html)
+        } else {
+            try await write(text)
+        }
         try Task.checkCancellation()
         remoteChange = change
     }
@@ -77,7 +114,13 @@ import WebRTC
     func receive(_ data: Data) {
         guard allowDownload, let pendingCopy, ContinuousClock.now < pendingCopy.deadline,
               board.changeCount == pendingCopy.count else { return }
-        if data.first == 0x13 { cancelCopy(); return } // File references stay on the remote Mac.
+        if data.first == 0x13 {
+            cancelCopy()
+            if !pendingCopy.overlap, let copySource, let files = RemoteFile.decode(data) {
+                transfers?.receive(files, on: copySource)
+            }
+            return
+        }
         if data.first == 0x15 || data == Data([0x12, 1, 0, 0, 0, 0]) {
             fetchLatest(pendingCopy)
             return
@@ -131,13 +174,30 @@ import WebRTC
 // cannot complete a subsequent copy in another window.
 @MainActor final class ClipboardChannel: NSObject, RTCDataChannelDelegate {
     weak var sync: ClipboardSync?
+    var onEnd: ((String) -> Void)?
+    var onCursor: (() -> Void)?
+    var cursor = "default" {
+        didSet { if oldValue != cursor { onCursor?() } }
+    }
+    func receive(_ data: Data, binary: Bool) {
+        if !binary {
+            switch String(data: data, encoding: .utf8) {
+            case "session-replaced": onEnd?("Another viewer took control.")
+            case "direction-switched": onEnd?("The direction of control changed.")
+            case "session-locked": onEnd?("The remote computer locked the session.")
+            default: break
+            }
+        } else if data.first == 0x11, data.count > 2, Int(data[data.startIndex + 1]) == data.count - 2 {
+            cursor = String(data: data.dropFirst(2), encoding: .utf8) ?? "default"
+        } else { sync?.receive(data) }
+    }
     init(_ sync: ClipboardSync?) { self.sync = sync }
 
     nonisolated func dataChannelDidChangeState(_ dataChannel: RTCDataChannel) {}
 
     nonisolated func dataChannel(_ dataChannel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
-        guard buffer.isBinary, let type = buffer.data.first, [0x12, 0x13, 0x15].contains(type) else { return }
-        let data = buffer.data
-        Task { @MainActor [weak self] in self?.sync?.receive(data) }
+        let data = buffer.data, binary = buffer.isBinary
+        guard !data.isEmpty, binary ? data.count <= 1_048_576 : data.count <= 64 else { return }
+        Task { @MainActor [weak self] in self?.receive(data, binary: binary) }
     }
 }

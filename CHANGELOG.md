@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## [1.7.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.7.0) · Adaptive streaming, display controls and file transfers
+
+### Video and connection reliability
+
+- Choose Automatic, Data Saver, Balanced, High Quality, Ultra or Custom per computer. Request 30, 60, 90 or 120 FPS and set a 1–50 Mbps cap. Switch profiles live in Connection details on compatible hosts.
+- Adapt to sustained network, decoder and presentation pressure independently on each display. Ignore idle video and duplicate samples. Optionally reduce hidden streams to 30 FPS and up to 3 Mbps.
+- Acknowledge the first picture and request fresh keyframes during recovery. Stop automatic reconnection when another viewer takes over, reverses control or locks the session.
+- Inspect the remote refresh rate, requested limits, encoder, encoding time, HDR and reported Tailscale route in Connection details.
+- Ignore unfamiliar optional display metadata. Development builds use local signed updates. Public builds continue to check GitHub.
+
+### Displays, input and transfers
+
+- Choose a host-provided physical resolution in Single view and restore the original mode. Request 60 Hz, 120 Hz or monitor matching when creating or resizing a virtual display.
+- Follow remote cursor shapes, pinch to zoom and forward mouse back and forward buttons. Send committed Unicode text through the native input channel.
+- Optionally send formatted text, files, folders and clipboard images. Drop items from Finder into the viewer or copy files in remote Finder to download them. Each file transfer requires confirmation and supports cancellation. Enable file transfers in **Settings → Privacy** and reconnect. LAN transfers use unencrypted HTTP. Choose Tailscale for encrypted transfers.
+- Wake an eligible computer through a connected Tailscale host in Connection details. Local Wake on LAN remains available.
+
 ## [1.6.0](https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.6.0) · HDR10, live stream resizing and audio sync
 
 ### TailRemote Server 2.5.0 compatibility

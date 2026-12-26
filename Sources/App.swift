@@ -62,7 +62,9 @@ struct TailRemoteClient: App {
                 ViewerVisibilityCommand()
             }
             CommandGroup(after: .appInfo) {
+                #if PUBLIC_RELEASE
                 Button("Check for Updates…") { UpdateCenter.shared.present(manual: true) }
+                #endif
                 Divider()
                 Link("Source Code", destination: GitHubRelease.source)
                 if let license = Bundle.main.url(forResource: "LICENSE", withExtension: "txt") {

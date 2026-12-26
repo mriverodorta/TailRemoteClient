@@ -23,6 +23,11 @@ enum VirtualDisplayAction {
     @Published var serverVersion: String?
     @Published var color: StreamColor?
     @Published var syncedAudio = false
+    @Published var profile = VideoProfile.automatic
+    var setProfile: ((VideoProfile) -> Void)?
+    @Published var streamTarget: StreamTarget?
+    @Published var encoderStats: EncoderStats?
+    @Published var rateNote: String?
     @Published var serverFPS: Double?
     @Published var stalled = false
     @Published var switching = false
@@ -40,6 +45,9 @@ enum VirtualDisplayAction {
     var isAdditional = false
     @Published var companionNote: String?
     var reconnectDisplay: (() -> Void)?
+    var managePhysical: ((Host.Display, ScreenMode?) -> Void)?
+    @Published var wakePeers = [Host.WakePeer]()
+    var wake: ((Host.WakePeer) -> Void)?
     var manageVirtual: ((VirtualDisplayAction) -> Void)?
     var createdVirtual: (() -> Bool)?
     var extensionTarget: (() -> ExtensionTarget?)?
@@ -75,6 +83,11 @@ enum VirtualDisplayAction {
         color = nil
         syncedAudio = false
         serverFPS = nil
+        profile = .automatic
+        setProfile = nil
+        streamTarget = nil
+        rateNote = nil
+        encoderStats = nil
         stalled = false
         switching = false
         rendererBlocked = false
@@ -89,6 +102,9 @@ enum VirtualDisplayAction {
         isAdditional = false
         companionNote = nil
         reconnectDisplay = nil
+        managePhysical = nil
+        wakePeers = []
+        wake = nil
         manageVirtual = nil
         createdVirtual = nil
         extensionTarget = nil
@@ -168,10 +184,26 @@ private struct StreamDetails: View {
                                                     startPoint: .top, endPoint: .bottom))
             }
             .chartXAxis(.hidden).chartXScale(domain: min(-59.0, history.first?.time ?? 0)...0.0).frame(height: 86)
+            if readout.setProfile != nil {
+                Picker("This stream", selection: Binding(get: { readout.profile }, set: { readout.setProfile?($0) })) {
+                    ForEach(VideoProfile.allCases, id: \.self) { Text($0.rawValue) }
+                }.help("For this session only. Edit custom caps and future defaults in Settings.")
+            }
             VStack(spacing: 6) {
                 row("TailRemote Server", readout.serverVersion)
                 row("Session setup", setup)
                 row("Media route", data.mediaRoute)
+                if let path = readout.encoderStats?.route, data.mediaRoute == "Tail" { row("Tailscale path", path) }
+                if let hz = readout.displays.first(where: { $0.id == readout.activeDisplay })?.refreshRate, hz > 0 {
+                    row("Remote refresh", String(format: "%.0f Hz", hz))
+                }
+                if let target = readout.streamTarget { row("Requested", target.label) }
+                if let note = readout.rateNote { Text(note).font(.caption).foregroundStyle(.secondary) }
+                if let stats = readout.encoderStats {
+                    if let name = stats.encoderImplementation { row("Encoder", name) }
+                    if let ms = stats.avgEncodeMs { row("Encoding", String(format: "%.2f ms", ms)) }
+                    if let hdr = stats.hdr { row("Host HDR", hdr ? "On" : "Off") }
+                }
                 row("Native pixels", readout.displays.first { $0.id == readout.activeDisplay }?.pixelSize)
                 row("Delivered pixels", readout.raster == .zero ? nil : "\(Int(readout.raster.width)) × \(Int(readout.raster.height))")
                 if readout.stalled { row("Video", "Waiting for frames") }
@@ -187,7 +219,7 @@ private struct StreamDetails: View {
                 row("Scheduled gap · p95 / max", data.scheduledP95.flatMap { p95 in
                     data.scheduledMax.map { String(format: "%.1f / %.1f ms", p95, $0) }
                 })
-                row("Host average", readout.serverFPS.map { String(format: "%.1f FPS", $0) })
+                row("Host average", (readout.encoderStats?.framesPerSecond ?? readout.serverFPS).map { String(format: "%.1f FPS", $0) })
                 row("Decoded", data.fpsLabel)
                 row("Displayed", data.displayedFPS.map { String(format: "%.0f FPS", $0) })
                 row("Decoding", data.decodeLabel)
@@ -201,6 +233,13 @@ private struct StreamDetails: View {
                 row("Audio", playback.status.isEmpty ? "Off" : playback.status)
             }.font(.callout)
             Divider()
+            if !readout.wakePeers.isEmpty {
+                Menu("Wake a computer on the remote network") {
+                    ForEach(readout.wakePeers) { peer in
+                        Button("Wake " + peer.name) { readout.wake?(peer) }
+                    }
+                }
+            }
             Picker("Playback", selection: Binding(get: { readout.mode }, set: { readout.changeMode?($0) })) {
                 ForEach(PlaybackMode.allCases, id: \.self) { Text($0.rawValue) }
             }

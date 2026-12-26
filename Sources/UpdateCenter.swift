@@ -21,7 +21,16 @@ import SwiftUI
     var pending: Bool { staged != nil }
     var available: Bool { offer != nil || pending || defaults.string(forKey: failure) != nil }
 
+    static var publicChannel: Bool {
+        #if PUBLIC_RELEASE
+        true
+        #else
+        false
+        #endif
+    }
+
     func start() {
+        guard Self.publicChannel else { return }
         defaults.register(defaults: [Self.automaticKey: true])
         timer = Task { [weak self] in
             while !Task.isCancelled {
@@ -32,7 +41,7 @@ import SwiftUI
     }
 
     func checkIfDue() {
-        guard defaults.bool(forKey: Self.automaticKey), !pending, panel == nil,
+        guard Self.publicChannel, defaults.bool(forKey: Self.automaticKey), !pending, panel == nil,
               defaults.string(forKey: failure) == nil,
               ReleaseSchedule.due(current: GitHubRelease.installed, checked: defaults.string(forKey: checkedVersion),
                                   last: defaults.double(forKey: lastCheck), now: Date().timeIntervalSince1970) else { return }
@@ -40,7 +49,7 @@ import SwiftUI
     }
 
     func check() {
-        guard !busy, !pending else { return }
+        guard Self.publicChannel, !busy, !pending else { return }
         busy = true
         message = "Checking GitHub…"
         operation = Task {
@@ -105,7 +114,7 @@ import SwiftUI
     }
 
     func choose(now: Bool) {
-        guard !busy, pending || offer != nil else { return }
+        guard !busy, pending || (Self.publicChannel && offer != nil) else { return }
         if now && ViewerSessions.shared.inUse {
             message = "Disconnect active sessions before restarting, or install on restart."
             return
@@ -274,7 +283,7 @@ private struct UpdateDialog: View {
                     Button(center.pending ? "Quit and Reopen" : "Install Now") { center.choose(now: true) }
                         .buttonStyle(.borderedProminent)
                 } else if !center.busy {
-                    Button("Check Again") { center.check() }
+                    if UpdateCenter.publicChannel { Button("Check Again") { center.check() } }
                 }
             }.controlSize(.large)
         }.padding(24).frame(width: 494)

@@ -108,6 +108,25 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
         }
         return !audio.isDisjoint(with: video)
     }
+    var onCursor: (() -> Void)? {
+        get { clipboardChannel.onCursor }
+        set { clipboardChannel.onCursor = newValue }
+    }
+    var cursorShape: String { clipboardChannel.cursor }
+    var onEnd: ((String) -> Void)? {
+        get { clipboardChannel.onEnd }
+        set { clipboardChannel.onEnd = newValue }
+    }
+    private var picture = PictureRecovery()
+    private func sendControl(_ text: String) -> Bool {
+        !closed && controlsReady && input.sendData(RTCDataBuffer(data: Data(text.utf8), isBinary: false))
+    }
+    func acknowledgeVideo() {
+        if !picture.acknowledged, meter.snapshot.count > 0 { picture.acknowledged = sendControl("video-ready") }
+    }
+    func requestPicture() {
+        if controlsReady, picture.request(at: .now) { _ = sendControl("request-keyframe") }
+    }
     let meter = FrameMeter()
     let renderMeter = RenderMeter()
     let clipboard: ClipboardSync?
@@ -325,8 +344,9 @@ final class FrameMeter: NSObject, RTCVideoRenderer {
         receivingAudio = false
         closed = true
         input.delegate = nil
+        clipboardChannel.onEnd = nil
         clipboardChannel.sync = nil
-        if !linked { clipboard?.cancelCopy() }
+        if !linked { clipboard?.cancelCopy(); clipboard?.transfers?.cancel() }
         track.remove(meter)
         mouse?.close()
         input.close()

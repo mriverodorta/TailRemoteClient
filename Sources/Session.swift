@@ -42,6 +42,12 @@ struct StreamStartup {
     private var virtualFitAfter: ContinuousClock.Instant?
     private(set) var cleanup: Task<Void, Never>?
     private var generation = 0
+    private var governor = StreamGovernor()
+    private var tuning: Task<Void, Never>?
+    private var tuningFailures = 0
+    private var rateFallback = false
+    private var wasHidden = false
+    private var intentionalEnd = false
     weak var surface: DesktopView? {
         didSet { readout.desktop = surface }
     }
@@ -123,6 +129,7 @@ struct StreamStartup {
         }
         learnedProfile = nil
         target = computer
+        intentionalEnd = false
         if !recovering { recoveryCount = 0 }
         if !recovering && start == nil { downgrade = false }
         triedHEVC = false
@@ -296,6 +303,9 @@ struct StreamStartup {
 
     private func open(_ api: Signaling, host: Host, token: Int, retryStart: ContinuousClock.Instant? = nil) async throws {
         guard generation == token else { throw CancellationError() }
+        if recoveryCount > 0, let sessions = host.sessions, !sessions.isEmpty {
+            throw ViewerError("The remote Mac has an active viewer. Reconnect manually to take control.")
+        }
         let display = try host.selectedDisplay(preferred: displayStart?.display ?? options.screens.preferred)
         if displayStart == nil, host.platform == "macos", options.screens.lastExtended != true,
            let layout = options.screens.resume(for: host.displays) {
@@ -379,6 +389,10 @@ struct StreamStartup {
                 guard let self, generation == token, let target else { return }
                 connect(target, tailscaleOnly: secureOnly, start: DisplayStart(display: readout.activeDisplay, layout: .single))
             }
+            readout.managePhysical = { [weak self] row, mode in
+                guard let self, generation == token else { return }
+                setPhysical(row, mode: mode)
+            }
             readout.manageVirtual = { [weak self] action in
                 guard let self, generation == token else { return }
                 self.manageVirtual(action)
@@ -427,6 +441,7 @@ struct StreamStartup {
                     readout.switching = true
                     barrier = nil
                 case .confirmed(let display):
+                    rtc.requestPicture()
                     barrier = DisplayBarrier(count: rtc.meter.snapshot.count, display: display, limit: self.videoLimit)
                 }
             }
@@ -448,10 +463,24 @@ struct StreamStartup {
     private func negotiate(_ api: Signaling, display: String, row: Host.Display?, screen: NSScreen?,
                            hevc: Bool, token: Int) async throws -> (Receiver, Answer, ContinuousClock.Instant) {
         let destination = screen ?? NSApp.keyWindow?.screen ?? NSScreen.main
+        let initial = options.target(local: destination?.maximumFramesPerSecond ?? 60,
+                                     remote: row?.refreshRate, multiple: linked != nil || group != nil || displayStart.map { $0.layout != .single } == true)
+        readout.streamTarget = initial
         let policy = StreamPolicy(display: row, hevc: hevc, options: options,
                                   headroom: destination?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1)
         do {
-            return try await offer(api, display: display, policy: policy, token: token)
+            do {
+                return try await offer(api, display: display, policy: policy, token: token)
+            } catch is Signaling.UnsupportedOffer where initial != .legacy {
+                guard generation == token, !Task.isCancelled else { throw CancellationError() }
+                receiver?.close()
+                pending = nil
+                pendingAPI = nil
+                rateFallback = true
+                readout.streamTarget = .legacy
+                readout.rateNote = "Host declined stream settings. Using 60 FPS and the host bitrate."
+                return try await offer(api, display: display, policy: policy, token: token)
+            }
         } catch {
             // A rejected Main10 offer must not force a route change or an
             // H.264 downgrade. Drain only this pane before retrying SDR.
@@ -475,14 +504,27 @@ struct StreamStartup {
         // A display stream has its own input channel but shares the host pasteboard.
         let clipboard = linked?.owner?.receiver?.clipboard ??
             ClipboardSync(read: api.clipboardText, write: api.setClipboardText)
+        if linked == nil {
+            if options.richPaste { clipboard.writeFormatted = api.formattedPaste }
+            if options.fileTransfers { clipboard.transfers = FileTransfers(api: api, computer: target?.name ?? "remote computer") }
+        }
         clipboard.allowUpload = options.clipboardToRemote
         clipboard.allowDownload = options.clipboardFromRemote
         let rtc = try Receiver(clipboard: clipboard, hevc: policy.hevc, hdr: policy.hdr, restrictMedia: secureOnly, linked: linked != nil)
         rtc.renderMeter.configure(mode: options.mode, jitter: 0)
         receiver = rtc
+        rtc.onEnd = { [weak self, weak rtc] reason in
+            guard let self, let rtc, generation == token, receiver === rtc else { return }
+            (linked?.owner ?? self).endedByHost(reason)
+        }
         let sdp = try await rtc.offer()
         guard generation == token else { throw CancellationError() }
-        let offer = policy.offer(sdp, display: display, client: clientID, limit: videoLimit)
+        var offer = policy.offer(sdp, display: display, client: clientID, limit: videoLimit)
+        if let rate = readout.streamTarget {
+            offer.fps = rate.fps
+            if rate != .legacy { offer.maxBitrateMbps = rate.maxBitrateMbps }
+            rtc.renderMeter.setRate(rate.fps)
+        }
         // Finish in-flight offers even after cancellation to close the exact session created.
         let pending = Task { try await api.exchange(offer) }
         self.pending = pending
@@ -503,7 +545,7 @@ struct StreamStartup {
                 guard generation == token else { throw CancellationError() }
                 if rtc.controlsReady {
                     if let connected, ContinuousClock.now - connected > .seconds(3) { throw DecodeStall() }
-                    if connected == nil { connected = .now }
+                    if connected == nil { connected = .now; rtc.requestPicture() }
                 }
                 if rtc.peer.connectionState == .failed { break }
                 try await Task.sleep(for: .milliseconds(30))
@@ -523,6 +565,7 @@ struct StreamStartup {
             playback.setMultiple(false)
             return
         }
+        remote?.0.virtualRefresh = options.virtualRate(local: target.screen.maximumFramesPerSecond)
         showDisplays(layout, extending: target)
     }
 
@@ -599,6 +642,8 @@ struct StreamStartup {
         }
         if !automatic { virtualFitAfter = nil }
         let visible = active == "virtual" ? self : secondary
+        let screen = visible?.surface?.window?.screen ?? readout.extensionTarget?()?.screen
+        remote?.0.virtualRefresh = options.virtualRate(local: screen?.maximumFramesPerSecond ?? 60)
         let token = generation
         let stream = secondary?.streamID
         let previous = draining
@@ -623,6 +668,7 @@ struct StreamStartup {
                 let applied = try await matcher.resizeVirtual(row, to: mode, active: active, additionalSession: stream, automatic: automatic)
                 guard generation == token else { return }
                 if changing, let visible, let rtc = visible.receiver {
+                    rtc.requestPicture()
                     visible.barrier = DisplayBarrier(count: rtc.meter.snapshot.count, display: applied,
                                                      limit: visible.videoLimit)
                 }
@@ -634,6 +680,33 @@ struct StreamStartup {
                 guard generation == token else { return }
                 visible?.readout.switching = false
                 (visible?.surface ?? surface)?.showNotice(error.localizedDescription)
+            }
+        }
+    }
+
+    private func setPhysical(_ row: Host.Display, mode: ScreenMode?) {
+        guard phase == .live, group == nil, linked == nil, !readout.preparing, !readout.inputBlocked,
+              readout.activeDisplay == row.id, let (api, id) = remote, let rtc = receiver else { return }
+        let token = generation
+        let previous = draining
+        readout.preparing = true
+        surface?.suspendInput(forDisplayChange: true)
+        readout.switching = true
+        draining = Task { [weak self] in
+            await previous?.value
+            guard let self, generation == token else { return }
+            defer { if generation == token { readout.preparing = false } }
+            do {
+                let applied = try await api.setPhysical(row, to: mode, session: id)
+                guard generation == token else { return }
+                readout.displays = readout.displays.map { $0.id == applied.id ? applied : $0 }
+                barrier = DisplayBarrier(count: rtc.meter.snapshot.count, display: applied, limit: videoLimit)
+                rtc.requestPicture()
+                surface?.showNotice(mode == nil ? "Original display mode restored." : "Display mode changed.")
+            } catch {
+                guard generation == token else { return }
+                readout.switching = false
+                surface?.showNotice(error.localizedDescription)
             }
         }
     }
@@ -671,6 +744,7 @@ struct StreamStartup {
                 case .resize: return
                 case .add(let choice):
                     guard let mode = choice.resolve(readout.displays, local: readout.extensionTarget?()?.mode) else { throw ViewerError("This monitor’s size is unsupported.") }
+                    remote?.0.virtualRefresh = options.virtualRate(local: readout.extensionTarget?()?.screen.maximumFramesPerSecond ?? 60)
                     try await matcher.addVirtual(mode, beside: active)
                     guard generation == token else { return }
                     rememberResolution(choice)
@@ -742,6 +816,7 @@ struct StreamStartup {
         clientID = owner.clientID
         let token = generation
         readout.activeDisplay = display
+        readout.displays = owner.readout.displays
         readout.routeNote = owner.readout.routeNote
         readout.isAdditional = true
         phase = .connecting("Opening display…")
@@ -869,7 +944,12 @@ struct StreamStartup {
                     throw SessionLoss()
                 }
             } else { unavailable = nil }
+            if rtc.controlsReady && !rtc.ready && now - start > .milliseconds(900) { rtc.requestPicture() }
             if rtc.ready {
+                if wasHidden && !NSApp.isHidden && surface?.window?.isMiniaturized != true {
+                    nextSample = now
+                }
+                rtc.acknowledgeVideo()
                 let (size, count) = rtc.meter.snapshot
                 if count != frameCount {
                     let color = rtc.meter.streamColor
@@ -911,6 +991,16 @@ struct StreamStartup {
                     phase = .live
                     if let target, let (api, id) = remote {
                         readout.mode = options.mode
+                        readout.profile = options.videoProfile
+                        if !rateFallback {
+                            readout.setProfile = { [weak self, weak rtc] profile in
+                                guard let self, let rtc, generation == token, receiver === rtc else { return }
+                                options.videoProfile = profile
+                                readout.profile = profile
+                                governor = StreamGovernor()
+                                tune(rtc, sample: VideoPerformance())
+                            }
+                        }
                         readout.changeMode = { [weak self] mode in
                             guard let self, generation == token else { return }
                             if let linked { linked.owner?.readout.changeMode?(mode); return }
@@ -918,11 +1008,33 @@ struct StreamStartup {
                             setLinkedMode(mode)
                             group?.setMode(mode)
                         }
+                        let relay = api.isLAN ? target.tail.map { Signaling(endpoint: $0) } : api
+                        if let relay {
+                            readout.wake = { [weak self] peer in
+                                guard let self, generation == token else { return }
+                                Task {
+                                    do {
+                                        try await relay.wake(peer)
+                                        if self.generation == token { self.surface?.showNotice("Wake request sent.") }
+                                    } catch {
+                                        if self.generation == token { self.surface?.showNotice("Could not send a wake request.") }
+                                    }
+                                }
+                            }
+                        }
                         readout.refreshHost = { [weak self] in
                             guard let receiver = self?.receiver else { return }
                             let status = try? await api.liveStatus()
                             guard let self, generation == token, self.receiver === receiver else { return }
                             if let status { refreshDisplays(status) }
+                            if readout.diagnosticsVisible {
+                                let details = try? await api.encoderStats(id)
+                                guard generation == token, self.receiver === receiver, !Task.isCancelled else { return }
+                                readout.encoderStats = details
+                                let source = api.isLAN ? try? await relay?.status(timeout: 3) : status
+                                guard generation == token, !Task.isCancelled else { return }
+                                readout.wakePeers = source?.wakeablePeers?.peers ?? []
+                            }
                             readout.serverFPS = status?.sessions?.first { $0.id == id }?.fps
                         }
                         if let linked {
@@ -974,6 +1086,7 @@ struct StreamStartup {
                     let visible = surface?.visibleForPlayback == true && !readout.switching
                     switch presentation.check(sample, since: previous, visible: visible) {
                     case .flush:
+                        rtc.requestPicture()
                         readout.rendererBlocked = true
                         surface?.suspendInput()
                         surface?.resetPresentation()
@@ -1003,6 +1116,7 @@ struct StreamStartup {
                         silentLoss = health.check(status, session: id) && rtc.meter.snapshot.count == frameCount
                     }
                     if now - lastFrame > .seconds(3), receiving || unavailable != nil || readout.stalled || silentLoss {
+                        rtc.requestPicture()
                         if !readout.stalled {
                             readout.stalled = true
                             surface?.suspendInput()
@@ -1022,6 +1136,7 @@ struct StreamStartup {
                         group.evaluateQuality()
                     }
                     readout.record(performance)
+                    tune(rtc, sample: performance)
                     previous = sample
                     nextSample = now + .seconds(1)
                 }
@@ -1042,6 +1157,48 @@ struct StreamStartup {
         }
     }
 
+    private func tune(_ rtc: Receiver, sample: VideoPerformance) {
+        guard let (api, id) = remote, !readout.switching, !readout.preparing, !Task.isCancelled else { return }
+        let hidden = NSApp.isHidden || surface?.window?.isMiniaturized == true
+        if wasHidden && !hidden { rtc.requestPicture() }
+        wasHidden = hidden
+        guard tuning == nil, tuningFailures < 3, !rateFallback else { return }
+        let row = readout.displays.first { $0.id == readout.activeDisplay }
+        let base = options.target(local: surface?.window?.screen?.maximumFramesPerSecond ?? 60,
+                                  remote: row?.refreshRate, multiple: linked != nil || group != nil)
+        let wanted = governor.next(base: base, sample: sample, visible: !hidden,
+                                   background: options.backgroundVideo, automatic: options.videoProfile == .automatic,
+                                   presenting: surface?.visibleForPlayback == true && !readout.inputBlocked)
+        guard wanted != readout.streamTarget else { return }
+        tuning = Task { [weak self, weak rtc] in
+            do {
+                try await api.updateStream(wanted, session: id)
+                guard let self, let rtc, receiver === rtc, !Task.isCancelled else { return }
+                readout.streamTarget = wanted
+                readout.rateNote = wanted == base ? nil : hidden ? "Background bandwidth limit" : governor.reason
+                rtc.renderMeter.setRate(wanted.fps)
+                if !hidden { rtc.requestPicture() }
+                tuningFailures = 0
+                tuning = nil
+            } catch {
+                guard let self, let rtc, receiver === rtc, !Task.isCancelled else { return }
+                tuningFailures += 1
+                if tuningFailures >= 3 {
+                    readout.rateNote = "Live rate changes unavailable. Keeping the current stream."
+                    readout.setProfile = nil
+                }
+                tuning = nil
+            }
+        }
+    }
+
+    private func endedByHost(_ reason: String) {
+        guard !intentionalEnd else { return }
+        intentionalEnd = true
+        disconnect()
+        phase = .failed(reason + " Reconnect manually to resume.")
+    }
+
     func matchFullScreen(_ screen: NSScreen?) {
         if let linked, displayKind == .virtual, let owner = linked.owner, owner.group === linked {
             if screen != nil { owner.virtualFitAfter = .now }
@@ -1050,6 +1207,7 @@ struct StreamStartup {
         guard let matcher else { return }
         guard let screen, options.matchDisplay else { matcher.update(nil); return }
         do {
+            remote?.0.virtualRefresh = options.virtualRate(local: screen.maximumFramesPerSecond)
             matcher.update(try ScreenMode(size: screen.frame.size, scale: screen.backingScaleFactor))
         } catch {
             matcher.update(nil)
@@ -1070,6 +1228,13 @@ struct StreamStartup {
     }
 
     private func closeTransport() {
+        tuning?.cancel()
+        tuning = nil
+        governor = StreamGovernor()
+        tuningFailures = 0
+        wasHidden = false
+        rateFallback = false
+        if linked == nil { receiver?.clipboard?.transfers?.cancel() }
         stopGroup(closing: true)
         playback.stop()
         surface?.detach()

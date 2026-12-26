@@ -96,6 +96,10 @@ final class Signaling: DisplayAPI {
     deinit { if isLAN { http.invalidateAndCancel() } }
 
     struct InvalidPasscode: Error {}
+    private struct UnsupportedOption: Error {}
+    struct UnsupportedOffer: LocalizedError {
+        var errorDescription: String? { "The host rejected the requested video configuration." }
+    }
     func authenticate(_ passcode: String) async throws {
         guard isLAN else { throw ViewerError("Select a LAN computer first.") }
         let payload = try JSONEncoder().encode(["token": passcode])
@@ -125,6 +129,10 @@ final class Signaling: DisplayAPI {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             switch status {
+            case 400 where path == "api/offer", 422 where path == "api/offer": throw UnsupportedOffer()
+            case 400 where path == "api/displays" || path == "api/displays/virtual/mode" || path == "api/clipboard",
+                 422 where path == "api/displays" || path == "api/displays/virtual/mode" || path == "api/clipboard":
+                throw UnsupportedOption()
             case 401 where path == "api/auth": throw InvalidPasscode()
             case 401 where isLAN, 403 where isLAN: throw ViewerError("TailRemote denied LAN access. Check Direct Network on the host.")
             case 401, 403: throw ViewerError("Access denied. Check Tailscale access to this computer.")
@@ -143,9 +151,45 @@ final class Signaling: DisplayAPI {
         try JSONDecoder().decode(Host.self, from: await request("api/status", timeout: timeout))
     }
 
+    @MainActor var virtualRefresh = 60
+
+    func setPhysical(_ display: Host.Display, to mode: ScreenMode?, session: String) async throws -> Host.Display {
+        let current = try await status()
+        guard current.sessions?.map(\.id) == [session],
+              let row = current.displays.first(where: { $0.id == display.id }),
+              row.id.range(of: #"^[a-zA-Z0-9_-]{1,128}$"#, options: .regularExpression) != nil,
+              row.isVirtual == false, row.kind == .physical, ScreenMode(row) == ScreenMode(display),
+              mode.map({ row.physicalModes.contains($0) }) ?? (row.canRestore == true) else {
+            throw ViewerError("The display changed or another viewer is connected.")
+        }
+        let body = try mode.map { try JSONEncoder().encode($0) } ?? JSONEncoder().encode(["restore": true])
+        let data = try await request("api/displays/" + row.id + "/mode", method: "POST", body: body)
+        let applied = try JSONDecoder().decode(Host.Display.self, from: data)
+        guard applied.id == row.id else { throw ViewerError("The display changed.") }
+        return applied
+    }
+
+    func wake(_ peer: Host.WakePeer) async throws {
+        guard !isLAN, try await status(timeout: 4).wakeablePeers?.peers.contains(where: {
+            $0.id == peer.id && $0.mac == peer.mac && $0.broadcast == peer.broadcast && $0.name == peer.name
+        }) == true else { throw ViewerError("The computer is no longer available to wake.") }
+        let body = try JSONEncoder().encode(["mac": peer.mac, "broadcast": peer.broadcast])
+        _ = try await request("api/wake", method: "POST", body: body, timeout: 5)
+    }
+
     func configureVirtual(_ mode: ScreenMode, create: Bool) async throws -> Host.Display {
         let path = create ? "api/displays" : "api/displays/virtual/mode"
-        let data = try await request(path, method: "POST", body: JSONEncoder().encode(mode))
+        let body = try JSONSerialization.data(withJSONObject: [
+            "width": mode.width, "height": mode.height, "hiDPI": mode.hiDPI, "refreshRate": virtualRefresh
+        ] as [String: Any])
+        let data: Data
+        do { data = try await request(path, method: "POST", body: body) }
+        catch is UnsupportedOption {
+            // Only retry a rejected payload. A timeout may already have created a display.
+            try Task.checkCancellation()
+            do { data = try await request(path, method: "POST", body: JSONEncoder().encode(mode)) }
+            catch is UnsupportedOption { throw ViewerError("The host rejected this virtual display mode.") }
+        }
         return try JSONDecoder().decode(Host.Display.self, from: data)
     }
 
@@ -156,6 +200,16 @@ final class Signaling: DisplayAPI {
             _ = try await request("api/displays/virtual/mode", method: "POST",
                                   body: JSONEncoder().encode(["restore": true]))
         }
+    }
+
+    func updateStream(_ target: StreamTarget, session: String) async throws {
+        _ = try await request("api/sessions/" + session + "/stream", method: "POST",
+                              body: JSONEncoder().encode(target), timeout: 3)
+    }
+
+    func encoderStats(_ session: String) async throws -> EncoderStats {
+        let data = try await request("api/sessions/" + session + "/stats", timeout: 2)
+        return try JSONDecoder().decode(EncoderStats.self, from: data)
     }
 
     func updateCaptureLimit(_ limit: Int?, session: String) async throws -> Bool {
@@ -198,5 +252,79 @@ final class Signaling: DisplayAPI {
 
     func close(_ id: String) async {
         _ = try? await request("api/sessions/" + id, method: "DELETE")
+    }
+}
+
+extension Signaling {
+    func formattedPaste(_ text: String, html: String) async throws {
+        let content = try JSONEncoder().encode(["text": text, "html": html])
+        do { _ = try await request("api/clipboard", method: "POST", body: content, timeout: 5) }
+        catch is UnsupportedOption {
+            try Task.checkCancellation()
+            try await setClipboardText(text)
+        }
+    }
+
+    func dropTarget(_ point: DropPoint) async -> TransferDestination {
+        guard let data = try? await request("api/drop-target", method: "POST", body: JSONEncoder().encode(point), timeout: 2),
+              let place = try? JSONDecoder().decode(TransferDestination.self, from: data),
+              place.kind == "desktop" || (place.kind == "folder" && place.path?.hasPrefix("/") == true)
+        else { return .downloads }
+        return place
+    }
+
+    func setFiles(_ paths: [String]) async throws {
+        _ = try await request("api/clipboard", method: "POST", body: JSONEncoder().encode(["files": paths]))
+    }
+
+    private func transferRequest(_ action: String) async throws -> URLRequest {
+        try Task.checkCancellation()
+        guard await validNetwork() else { throw ViewerError("The network changed. Reconnect first.") }
+        var req = URLRequest(url: base.appendingPathComponent("api/files/" + action), timeoutInterval: 45)
+        req.setValue(base.absoluteString, forHTTPHeaderField: "Origin")
+        return req
+    }
+
+    func upload(_ item: SendItem, to place: TransferDestination, progress: TransferProgress) async throws -> String {
+        struct Result: Decodable { let path: String; let size: Int64 }
+        var req = try await transferRequest("upload")
+        try item.validate()
+        req.httpMethod = "POST"
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.setValue(place.kind, forHTTPHeaderField: "X-Destination")
+        req.setValue(item.identifier, forHTTPHeaderField: "X-Transfer-Id")
+        if item.directory { req.setValue("directory", forHTTPHeaderField: "X-Entry-Type") }
+        func header(_ text: String, _ name: String) {
+            req.setValue(text.addingPercentEncoding(withAllowedCharacters: .alphanumerics), forHTTPHeaderField: name)
+        }
+        header(item.url.lastPathComponent, "X-Filename")
+        header(item.relative, "X-Relative-Path")
+        if let path = place.path { header(path, "X-Destination-Path") }
+        let result = item.directory ? try await http.upload(for: req, from: Data(), delegate: progress)
+                                    : try await http.upload(for: req, fromFile: item.url, delegate: progress)
+        guard (result.1 as? HTTPURLResponse)?.statusCode == 200,
+              let reply = try? JSONDecoder().decode(Result.self, from: result.0), reply.size == item.size,
+              !reply.path.isEmpty else { throw ViewerError("The host could not save the item. Check transfer support and permissions.") }
+        return reply.path
+    }
+
+    func download(_ file: RemoteFile, into folder: URL, progress: TransferProgress) async throws {
+        var req = try await transferRequest("download")
+        req.url?.append(queryItems: [.init(name: "token", value: file.token)])
+        req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        let (temporary, response) = try await http.download(for: req, delegate: progress)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        try Task.checkCancellation()
+        guard (response as? HTTPURLResponse)?.statusCode == 200, RemoteFile.safe(file.name),
+              try temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize == Int(file.size) else {
+            throw ViewerError("The remote file changed or is unavailable. Copy it again.")
+        }
+        let destination = folder.appendingPathComponent(file.name)
+        let marker = "0083;" + String(Int(Date().timeIntervalSince1970), radix: 16) + ";TailRemote Client;" + UUID().uuidString
+        guard marker.withCString({ setxattr(temporary.path, "com.apple.quarantine", $0, strlen($0), 0, 0) }) == 0 else {
+            throw ViewerError("Could not mark the file as a download.")
+        }
+        // Copy without replacing existing files, including links.
+        try FileManager.default.copyItem(at: temporary, to: destination)
     }
 }

@@ -13,6 +13,7 @@ private actor ProbeCount {
 }
 
 @MainActor func checkImprovements() async throws {
+    try await checkNativeFeatures()
     try checkSpaceSwipes()
     try checkReleaseFeed()
     let suite = "test.viewer." + UUID().uuidString
@@ -389,4 +390,148 @@ private func checkSpaceSwipes() throws {
         throw ViewerError("Missing Space action icon: " + action.symbol)
     }
     print("Space swipes, Mission Control, App Exposé, mouse shortcuts, cancellation and expiry passed")
+}
+
+@MainActor private func checkNativeFeatures() async throws {
+    let future = Data(#"""
+    {"platform":"macos","update":[],"wakeablePeers":false,"displays":[
+      {"id":"main","primary":true,"hdr":{"format":"future"},"refreshRate":"auto","modes":{}},
+      {"id":"other","isVirtual":false,"hdr":true,"refreshRate":120,"modes":[[1440,900,2],[1440,900,2],[10,12,1],[1280,800,3]]}
+    ]}
+    """#.utf8)
+    let host = try JSONDecoder().decode(Host.self, from: future)
+    guard try host.selectedDisplay() == "main", host.displays[0].hdr == nil, host.displays[0].refreshRate == nil,
+          host.displays[0].physicalModes.isEmpty, host.displays[1].physicalModes.count == 1,
+          host.wakeablePeers?.peers.isEmpty == true else { throw ViewerError("Optional host capability decoding") }
+    let known = try JSONDecoder().decode(Host.self, from: Data(#"{"displays":[],"wakeablePeers":[{"name":"Office","id":"id","mac":"fixture","broadcast":"fixture"}]}"#.utf8))
+    guard known.wakeablePeers?.peers.first?.name == "Office" else { throw ViewerError("Missing wake target") }
+    let decoder = JSONDecoder()
+    for (path, label) in [("direct","Direct"), ("peer-relay","Peer relay"), ("relay:abc","DERP relay"), ("","")] {
+        let stats = try decoder.decode(EncoderStats.self, from: JSONEncoder().encode(["networkPath": path]))
+        guard stats.route ?? "" == label else { throw ViewerError("Incorrect network path") }
+    }
+    var options = ViewerOptions()
+    let suite = "test.native." + UUID().uuidString
+    let store = UserDefaults(suiteName: suite)!
+    defer { store.removePersistentDomain(forName: suite) }
+    guard !options.fileTransfers, !options.richPaste,
+          options.target(local: 120, remote: nil, multiple: false) == .legacy,
+          options.target(local: 120, remote: 120, multiple: true) == .legacy,
+          options.virtualRate(local: 120) == 120, options.virtualRate(local: 60) == 60 else {
+        throw ViewerError("Default profiles and transfer privacy")
+    }
+    for fps in StreamTarget.rates {
+        guard options.target(local: fps, remote: 120, multiple: false).fps == fps else { throw ViewerError("Unsupported automatic FPS") }
+        var pacing = FramePacing()
+        pacing.rate(fps)
+        var last = -1.0
+        for i in 0..<240 {
+            let source = Double(i) / Double(fps)
+            let now = max(source, (i >= 50 && i < 80) ? 50 / Double(fps) + 0.09 : source)
+            if i == 40 { pacing.rendererFull() }
+            let due = pacing.schedule(source: source, now: now, mode: .smooth, jitter: 0.08)
+            guard due >= now, due > last, due <= now + FramePacing.maxDelay + 0.00001 else {
+                throw ViewerError("Frame scheduling outside bounds at \(fps) FPS")
+            }
+            last = due
+        }
+    }
+    for (profile, fps, cap) in [(VideoProfile.saver,30,5), (.balanced,60,15), (.high,60,25), (.ultra,120,50), (.custom,90,37)] {
+        options.videoProfile = profile
+        options.customFPS = 90
+        options.bitrateCap = 37
+        options.richPaste = true
+        options.fileTransfers = true
+        options.extraButtons = false
+        options.virtualHz = 120
+        options.backgroundVideo = false
+        options.save("office", store: store)
+        let read = ViewerOptions.read("office", store: store)
+        guard read == options, !ViewerOptions.read(store: store).fileTransfers,
+              read.target(local: 60, remote: 60, multiple: false) == StreamTarget(fps: fps, maxBitrateMbps: cap)
+        else { throw ViewerError("Profile or privacy override lost") }
+    }
+    let base = StreamTarget(fps: 120, maxBitrateMbps: 40)
+    let clear = VideoPerformance(fps: 60, displayedFPS: 60)
+    for sample in [VideoPerformance(fps: 60, loss: 8), VideoPerformance(fps: 60, jitterMS: 60),
+                   VideoPerformance(decodeMS: 15, fps: 60), VideoPerformance(fps: 60, displayedFPS: 30),
+                   VideoPerformance(fps: 60, rttMS: 200)] {
+        var governor = StreamGovernor()
+        func advance(_ value: VideoPerformance, visible: Bool = true) -> StreamTarget {
+            governor.next(base: base, sample: value, visible: visible, background: true, automatic: true)
+        }
+        _ = advance(VideoPerformance(fps: 60, rttMS: 5))
+        for _ in 0..<4 where advance(sample) != base { throw ViewerError("Transient pressure changed stream") }
+        guard advance(sample).maxBitrateMbps < 40 else { throw ViewerError("Sustained pressure ignored") }
+        for _ in 0..<20 { _ = advance(clear) }
+        guard advance(clear) == base, advance(clear, visible: false) == base,
+              advance(clear, visible: false) == StreamTarget(fps: 30, maxBitrateMbps: 3),
+              advance(clear) == base else { throw ViewerError("Rate recovery or background restoration") }
+    }
+    var quality = StreamQuality()
+    for n in 1...30 {
+        guard !quality.change([VideoPerformance(sampledAt: Double(n), fps: 60, displayedFPS: 0)], reduced: false),
+              !quality.change([VideoPerformance(sampledAt: Double(n), fps: 60, displayedFPS: 10)], reduced: false)
+        else { throw ViewerError("Hidden, blocked or stale measurements reduced quality") }
+    }
+    let channel = ClipboardChannel(nil)
+    var ends = 0
+    channel.onEnd = { _ in ends += 1 }
+    for message in ["session-replaced", "direction-switched", "session-locked", "unrelated"] {
+        channel.receive(Data(message.utf8), binary: false)
+    }
+    channel.receive(Data([0x11, 4]) + Data("text".utf8), binary: true)
+    channel.receive(Data([0x11, 9, 0]), binary: true)
+    let accent = "e\u{301}"
+    guard Wire.text(accent) == Data([7,3,0,101,204,129]),
+          Wire.text("") == nil, Wire.text(String(repeating: "x", count: 65536)) == nil,
+          ends == 3, channel.cursor == "text",
+          DesktopView.mouseButton(3, extended: true) == 3, DesktopView.mouseButton(4, extended: true) == 4,
+          DesktopView.mouseButton(3, extended: false) == nil, DesktopView.mouseButton(5, extended: true) == nil,
+          Wire.magnify(Point(x: 256, y: 10), phase: 1, amount: 0.5) == Data([8,1,1,0,1,10,0,0,0,0,63])
+    else { throw ViewerError("Remote control frame interpretation") }
+    #if PUBLIC_RELEASE
+    guard UpdateCenter.publicChannel else { throw ViewerError("Public update checks unavailable") }
+    #else
+    guard !UpdateCenter.publicChannel else { throw ViewerError("Development viewer is checking public releases") }
+    #endif
+    print("Host capability isolation, modes, Wake peers, routes, video profiles, pacing, independent adaptation, takeover, input and update channels passed")
+    try await checkFileTransfers()
+}
+
+@MainActor private func checkFileTransfers() async throws {
+    let token = UUID().uuidString
+    let packet = Data([19,1,0,9,0,0,0,0,0,0,0,36,0]) + Data(token.utf8) + Data([5,0]) + Data("a.txt".utf8)
+    guard RemoteFile.decode(packet) == [RemoteFile(name: "a.txt", token: token, size: 9)],
+          RemoteFile.decode(packet.dropLast()) == nil, RemoteFile.decode(packet + Data([0])) == nil,
+          RemoteFile.decode(packet.dropLast(5) + Data("../ab".utf8)) == nil,
+          !RemoteFile.safe("foo:bar"), !RemoteFile.safe(".hidden"), !RemoteFile.safe("a\nb")
+    else { throw ViewerError("Download metadata validation") }
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("TailRemoteClient-test-" + UUID().uuidString)
+    defer { try? fm.removeItem(at: root) }
+    let nested = root.appendingPathComponent("A folder")
+    try fm.createDirectory(at: nested, withIntermediateDirectories: true)
+    let file = nested.appendingPathComponent("a %.txt")
+    try packet.write(to: file)
+    try packet.write(to: nested.appendingPathComponent(".hidden"))
+    let batch = try SendItem.collect([root])
+    guard batch.count == 3, batch.last?.size == Int64(packet.count),
+          Set(batch.map(\.identifier)).count == 1, batch.last?.relative.hasSuffix("A folder/a %.txt") == true else {
+        throw ViewerError("Folder transfer planning")
+    }
+    try fm.createSymbolicLink(at: nested.appendingPathComponent("link"), withDestinationURL: file)
+    guard (try? SendItem.collect([root])) == nil else { throw ViewerError("Followed a symbolic link") }
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    var formatted = false
+    let sync = ClipboardSync(board: board, read: { "" }, write: { _ in throw ViewerError("Unexpected upload") })
+    sync.writeFormatted = { text, html in formatted = text == "café" && html == "<b>café</b>" }
+    board.setString("café", forType: .string)
+    board.setString("<b>café</b>", forType: .html)
+    try await sync.upload(change: board.changeCount)
+    guard formatted else { throw ViewerError("Missing formatted paste") }
+    board.setString("protected", forType: .init("org.nspasteboard.ConcealedType"))
+    guard (try? await sync.upload(change: board.changeCount)) == nil else { throw ViewerError("Protected formatting exposed") }
+    print("Transfer tokens, truncated frames, unsafe names, nested folders, links and formatted clipboard privacy passed")
 }

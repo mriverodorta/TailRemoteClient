@@ -1126,6 +1126,18 @@ final class TestHost: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegat
                     throw ViewerError("Native H.264 presentation failed: \(display.sampleBufferRenderer.status.rawValue)")
                 }
                 print("Native H.264 presentation, decoding time, FPS, selected path RTT, bidirectional bytes and binary input verified")
+                let before = server.received.count
+                viewer.acknowledgeVideo()
+                viewer.acknowledgeVideo()
+                viewer.requestPicture()
+                viewer.requestPicture()
+                try server.send(Data([17, 4]) + Data("grab".utf8))
+                for _ in 0..<50 where server.received.count < before + 2 || viewer.cursorShape != "grab" {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                guard Array(server.received.dropFirst(before)) == [Data("video-ready".utf8), Data("request-keyframe".utf8)],
+                      viewer.cursorShape == "grab" else { throw ViewerError("Picture control or cursor delivery") }
+                print("One video acknowledgment, keyframe throttling and cursor updates passed over WebRTC")
                 try await checkOptionalAudio(viewer, peer: peer)
                 try await checkCapture(viewer: viewer, server: server)
                 try await clipboard.check(viewer: viewer, server: server)

@@ -27,6 +27,14 @@ enum ConnectionPolicy: String, CaseIterable, Codable {
 struct ViewerOptions: Codable, Equatable {
     var policy = ConnectionPolicy.automatic
     var codec = VideoCodec.auto
+    var videoProfile = VideoProfile.automatic
+    var customFPS = 60
+    var bitrateCap = 25
+    var virtualHz = 0
+    var backgroundVideo = true
+    var fileTransfers = false
+    var richPaste = false
+    var extraButtons = true
     var allowHDR = true
     var mode = PlaybackMode.balanced
     var clipboardToRemote = true
@@ -45,6 +53,14 @@ struct ViewerOptions: Codable, Equatable {
     private struct Overrides: Codable {
         var policy: ConnectionPolicy?
         var codec: VideoCodec?
+        var videoProfile: VideoProfile?
+        var customFPS: Int?
+        var bitrateCap: Int?
+        var virtualHz: Int?
+        var backgroundVideo: Bool?
+        var fileTransfers: Bool?
+        var richPaste: Bool?
+        var extraButtons: Bool?
         var allowHDR: Bool?
         var mode: PlaybackMode?
         var clipboardToRemote: Bool?
@@ -58,6 +74,14 @@ struct ViewerOptions: Codable, Equatable {
             var result = [String]()
             if policy != nil { result.append("Connection") }
             if codec != nil { result.append("Codec") }
+            if videoProfile != nil { result.append("Video profile") }
+            if customFPS != nil { result.append("Frame rate") }
+            if bitrateCap != nil { result.append("Bitrate cap") }
+            if virtualHz != nil { result.append("Virtual refresh rate") }
+            if backgroundVideo != nil { result.append("Background video") }
+            if fileTransfers != nil { result.append("File transfers") }
+            if richPaste != nil { result.append("Formatted paste") }
+            if extraButtons != nil { result.append("Mouse side buttons") }
             if allowHDR != nil { result.append("HDR") }
             if mode != nil { result.append("Playback") }
             if clipboardToRemote != nil { result.append("Paste on remote Mac") }
@@ -117,6 +141,14 @@ struct ViewerOptions: Codable, Equatable {
             }
             fields.policy = field("policy")
             fields.codec = field("codec")
+            fields.videoProfile = field("videoProfile")
+            fields.customFPS = field("customFPS")
+            fields.bitrateCap = field("bitrateCap")
+            fields.virtualHz = field("virtualHz")
+            fields.backgroundVideo = field("backgroundVideo")
+            fields.fileTransfers = field("fileTransfers")
+            fields.richPaste = field("richPaste")
+            fields.extraButtons = field("extraButtons")
             fields.allowHDR = field("allowHDR")
             fields.mode = field("mode")
             fields.clipboardToRemote = field("clipboardToRemote")
@@ -133,6 +165,8 @@ struct ViewerOptions: Codable, Equatable {
             unsafe = (required("policy") && fields.policy == nil)
                 || (required("clipboardToRemote") && fields.clipboardToRemote == nil)
                 || (required("clipboardFromRemote") && fields.clipboardFromRemote == nil)
+                || (dictionary["richPaste"] != nil && fields.richPaste == nil)
+                || (dictionary["fileTransfers"] != nil && fields.fileTransfers == nil)
         }
     }
 
@@ -153,6 +187,14 @@ struct ViewerOptions: Codable, Equatable {
             let local = record.fields
             if let field = local.policy { value.policy = field }
             if let field = local.codec { value.codec = field }
+            if let field = local.videoProfile { value.videoProfile = field }
+            if let field = local.customFPS { value.customFPS = field }
+            if let field = local.bitrateCap { value.bitrateCap = field }
+            if let field = local.virtualHz { value.virtualHz = field }
+            if let field = local.backgroundVideo { value.backgroundVideo = field }
+            if let field = local.fileTransfers { value.fileTransfers = field }
+            if let field = local.richPaste { value.richPaste = field }
+            if let field = local.extraButtons { value.extraButtons = field }
             if let field = local.allowHDR { value.allowHDR = field }
             if let field = local.mode { value.mode = field }
             if let field = local.clipboardToRemote { value.clipboardToRemote = field }
@@ -166,6 +208,8 @@ struct ViewerOptions: Codable, Equatable {
             value.policy = .tail
             value.clipboardToRemote = false
             value.clipboardFromRemote = false
+            value.fileTransfers = false
+            value.richPaste = false
             value.resumeCapture = false
         }
         return value
@@ -181,6 +225,8 @@ struct ViewerOptions: Codable, Equatable {
         raw["policy"] = ConnectionPolicy.tail.rawValue
         raw["clipboardToRemote"] = false
         raw["clipboardFromRemote"] = false
+        raw["fileTransfers"] = false
+        raw["richPaste"] = false
         raw["resumeCapture"] = false
         if let data = try? JSONSerialization.data(withJSONObject: raw) { store.set(data, forKey: name) }
     }
@@ -201,6 +247,14 @@ struct ViewerOptions: Codable, Equatable {
         update("policy", \.policy) { $0.rawValue }
         update("mode", \.mode) { $0.rawValue }
         update("codec", \.codec) { $0.rawValue }
+        update("videoProfile", \.videoProfile) { $0.rawValue }
+        update("customFPS", \.customFPS)
+        update("bitrateCap", \.bitrateCap)
+        update("virtualHz", \.virtualHz)
+        update("backgroundVideo", \.backgroundVideo)
+        update("fileTransfers", \.fileTransfers)
+        update("richPaste", \.richPaste)
+        update("extraButtons", \.extraButtons)
         update("allowHDR", \.allowHDR)
         update("clipboardToRemote", \.clipboardToRemote)
         update("clipboardFromRemote", \.clipboardFromRemote)

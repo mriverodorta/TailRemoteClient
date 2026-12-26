@@ -13,8 +13,9 @@ struct FramePacing {
     private var drainingUntil: Double?
     private var lateness = 0.0
     private var peak = 0.0
-    private static let tick = 1.0 / 60
-    private var cadence = Self.tick
+    private var tick = 1.0 / 60
+    mutating func rate(_ fps: Int) { tick = 1 / Double(max(30, fps)) }
+    private var cadence = 1.0 / 60
     private var holdUntil = 0.0
     private var pressureUntil = 0.0
 
@@ -43,7 +44,7 @@ struct FramePacing {
         } else {
             // Idle desktop, timestamp reset or a new stream.
             pressureUntil = 0
-            cadence = Self.tick
+            cadence = tick
             lateness = 0
             peak = 0
             drainingUntil = nil
@@ -59,7 +60,7 @@ struct FramePacing {
             limit = 0.050
             reserve = max(min(0.020, jitter - 0.005), peak - 0.003)
         case .smooth:
-            limit = now < pressureUntil ? 5 * Self.tick : Self.maxDelay
+            limit = now < pressureUntil ? min(Self.maxDelay, 5 * tick) : Self.maxDelay
             reserve = max(min(0.100, max(0.033, jitter * 2.5)), peak + 0.006)
         }
         let target = max(0, min(limit, reserve) - lateness)
@@ -69,9 +70,9 @@ struct FramePacing {
                 // A pause longer than the buffer can leave several frames
                 // arriving together, with very uneven source intervals. Spend
                 // at most half the remaining reserve on each, allowing one
-                // 60 Hz period wherever the latency budget permits it.
+                // frame period wherever the latency budget permits it.
                 let remaining = limit - (lastDue - lastArrival)
-                let spacing = max(Self.tick, min(cadence, 2 * Self.tick, elapsed + remaining / 2))
+                let spacing = max(tick, min(cadence, 2 * tick, elapsed + remaining / 2))
                 due = max(now, min(now + limit, lastDue + spacing))
             } else if limit > 0 {
                 let ideal = lastDue + interval
@@ -115,6 +116,7 @@ final class RenderMeter: @unchecked Sendable {
     func configure(mode: PlaybackMode, jitter: Double) {
         lock.withLock { self.mode = mode; self.jitter = jitter }
     }
+    func setRate(_ fps: Int) { lock.withLock { pacing.rate(fps) } }
     func setSynchronizedAudio(_ value: Bool) {
         lock.withLock { synchronizedAudio = value }
     }

@@ -334,6 +334,35 @@ struct DisplaySelector: View {
             rows.filter { $0.kind == .physical }.count == 1
     }
 
+    @ScreenState private var physicalChoice: ScreenMode?
+    @ScreenState private var confirmPhysical = false
+    @ViewBuilder private var physicalDisplay: some View {
+        if readout.layout == .single, readout.managePhysical != nil, !readout.preparing, !readout.inputBlocked,
+           let row = rows.first(where: { $0.id == readout.activeDisplay }), row.isVirtual == false,
+           !row.physicalModes.isEmpty || row.canRestore == true {
+            Menu("Physical resolution · " + (ScreenMode(row)?.label ?? "Current")) {
+                if row.canRestore == true {
+                    Button("Restore original resolution") { physicalChoice = nil; confirmPhysical = true }
+                    Divider()
+                }
+                ForEach(row.physicalModes, id: \.label) { mode in
+                    Button(mode.label) { physicalChoice = mode; confirmPhysical = true }
+                        .disabled(mode.matches(row))
+                }
+            }
+            .alert("Change the remote Mac’s physical display?", isPresented: $confirmPhysical) {
+                Button(physicalChoice.map { "Apply " + $0.label } ?? "Restore original") {
+                    let apply = readout.managePhysical, choice = physicalChoice
+                    dismiss()
+                    DispatchQueue.main.async { apply?(row, choice) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This changes the screen for anyone at the remote Mac. Its windows may move.")
+            }
+        }
+    }
+
     @ScreenState private var pendingRemoval: Host.Display?
 
     private func manage(_ action: VirtualDisplayAction) {
@@ -493,7 +522,7 @@ struct DisplaySelector: View {
             if let note = readout.companionNote {
                 Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            if !editing { virtualDisplay }
+            if !editing { physicalDisplay; virtualDisplay }
             if readout.selectLayout != nil && (extending || readout.layout != .single || rows.filter({ $0.kind == .physical }).count > 1) {
                 HStack(spacing: 4) {
                     ForEach(DisplayLayout.allCases, id: \.self) { mode in
