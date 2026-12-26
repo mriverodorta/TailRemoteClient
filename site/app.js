@@ -144,7 +144,7 @@ function transport(player, host) {
     else player.pause();
   };
   toggle.addEventListener('click', playPause);
-  player.addEventListener('click', playPause);
+  player.addEventListener('click', () => { if (!player.controls) playPause(); });
   function sync() {
     const duration = Number.isFinite(player.duration) ? player.duration : player === video ? pitch.duration : tutorials[player.dataset.film]?.duration || 0;
     scrubber.max = duration;
@@ -159,10 +159,16 @@ function transport(player, host) {
     if (player.readyState) player.currentTime = Number(scrubber.value);
   });
   expand.hidden = !document.fullscreenEnabled && !player.webkitEnterFullscreen;
-  expand.addEventListener('click', () => {
-    if (document.fullscreenElement === host) document.exitFullscreen();
-    else if (document.fullscreenEnabled) host.requestFullscreen().catch(() => { player.controls = true; });
-    else player.webkitEnterFullscreen();
+  expand.addEventListener('click', async () => {
+    try {
+      if (document.fullscreenElement === host) await document.exitFullscreen();
+      else if (document.fullscreenEnabled) await host.requestFullscreen();
+      else player.webkitEnterFullscreen();
+      player.controls = false;
+    } catch {
+      // WebKit can throw synchronously. Standard fullscreen can reject its promise.
+      if (player.isConnected && !player.hidden) player.controls = true;
+    }
   });
   document.addEventListener('fullscreenchange', () => {
     expand.setAttribute('aria-label', document.fullscreenElement === host ? 'Exit full screen' : 'Full screen');
