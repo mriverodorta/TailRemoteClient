@@ -49,6 +49,13 @@ swiftc "${common[@]}" "${core_module[@]}" -swift-version 6 -warnings-as-errors -
     Packages/TailRoveCore/Tests/TailRoveCoreTests/CoreTests.swift -o "$work/core-tests"
 "$work/core-tests"
 if $test_only; then
+    media=()
+    while IFS= read -r file; do
+        media+=("$file")
+    done < scripts/apple-media-files.txt
+    swiftc "${common[@]}" "${core_module[@]}" "${rtc[@]}" -swift-version 6 -warnings-as-errors \
+        -parse-as-library -whole-module-optimization "${media[@]}" Tests/AppleMediaTests.swift -o "$work/apple-media"
+    "$work/apple-media" 2>"$work/apple-media.log" || { cat "$work/apple-media.log" >&2; exit 1; }
     swiftc "${common[@]}" -swift-version 6 -warnings-as-errors -F "$fw" -whole-module-optimization -I "$work" -emit-sil Sources/*.swift -o /dev/null
     swiftc "${common[@]}" -D PUBLIC_RELEASE -swift-version 6 -warnings-as-errors -F "$fw" -whole-module-optimization -I "$work" -emit-sil Sources/*.swift -o /dev/null
     swiftc "${common[@]}" -D PUBLIC_RELEASE -swift-version 6 -warnings-as-errors \

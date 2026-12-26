@@ -122,12 +122,9 @@ struct StreamGovernor {
     }
 }
 
-struct PictureRecovery {
-    var acknowledged = false
-    private var lastRequest: ContinuousClock.Instant?
-    mutating func request(at now: ContinuousClock.Instant) -> Bool {
-        guard lastRequest.map({ now - $0 >= .seconds(2) }) ?? true else { return false }
-        lastRequest = now
-        return true
+extension StreamPolicy {
+    init(display: Host.Display?, hevc: Bool, options: ViewerOptions, headroom: CGFloat) {
+        self.init(display: display, hevc: hevc && options.codec != .h264,
+                  allowHDR: options.allowHDR, automatic: options.codec == .auto, headroom: headroom)
     }
 }

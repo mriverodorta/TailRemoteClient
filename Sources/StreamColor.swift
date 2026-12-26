@@ -1,5 +1,7 @@
 import TailRoveCore
-import AppKit
+import CoreGraphics
+import CoreVideo
+import Foundation
 import CoreImage
 import WebRTC
 
@@ -64,10 +66,10 @@ struct StreamPolicy: Equatable {
     let hdr: Bool
     let automatic: Bool
 
-    init(display: Host.Display?, hevc: Bool, options: ViewerOptions, headroom: CGFloat) {
-        self.hevc = hevc && options.codec != .h264
-        hdr = self.hevc && options.allowHDR && display?.hdr == true && headroom > 1
-        automatic = self.hevc && options.codec == .auto && display?.hdr != nil
+    init(display: RemoteHost.Display?, hevc: Bool, allowHDR: Bool, automatic: Bool, headroom: CGFloat) {
+        self.hevc = hevc
+        hdr = hevc && allowHDR && display?.hdr == true && headroom > 1
+        self.automatic = hevc && automatic && display?.hdr != nil
     }
 
     func offer(_ sdp: String, display: String, client: String, limit: Int?) -> Offer {

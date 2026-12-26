@@ -6,7 +6,7 @@ import VideoToolbox
 
 // The default WebRTC profiles target small video calls. Apple Silicon can
 // receive desktop-size H.264 through VideoToolbox at level 5.2.
-private final class MacDecoder: NSObject, RTCVideoDecoderFactory {
+private final class AppleVideoDecoderFactory: NSObject, RTCVideoDecoderFactory {
     private let decoder = RTCDefaultVideoDecoderFactory()
     func createDecoder(_ info: RTCVideoCodecInfo) -> RTCVideoDecoder? {
         if info.name.uppercased() == "H265" { return HEVCDecoder() }
@@ -80,7 +80,7 @@ struct WheelSample {
     private static func makeFactory() -> RTCPeerConnectionFactory {
         _ = initializeWebRTC
         let factory = RTCPeerConnectionFactory(encoderFactory: RTCDefaultVideoEncoderFactory(),
-                                               decoderFactory: MacDecoder())
+                                               decoderFactory: AppleVideoDecoderFactory())
         let options = RTCPeerConnectionFactoryOptions()
         options.ignoreVPNNetworkAdapter = false
         options.ignoreLoopbackNetworkAdapter = false
@@ -153,7 +153,7 @@ struct WheelSample {
     }
     let meter = FrameMeter()
     let renderMeter = RenderMeter()
-    let clipboard: ClipboardSync?
+    let clipboardSink: (any ReceiverClipboard)?
     private let clipboardChannel: ClipboardChannel
     let linked: Bool
     private let input: RTCDataChannel
@@ -163,7 +163,7 @@ struct WheelSample {
     var controlsReady: Bool { input.readyState == .open }
     var ready: Bool { controlsReady && meter.snapshot.count > 0 }
 
-    init(clipboard: ClipboardSync? = nil, hevc: Bool = false, hdr: Bool = false, restrictMedia: Bool = false, linked: Bool = false) throws {
+    init(clipboard: (any ReceiverClipboard)? = nil, hevc: Bool = false, hdr: Bool = false, restrictMedia: Bool = false, linked: Bool = false) throws {
         self.restrictMedia = restrictMedia
         peerFactory = linked ? Self.makeFactory() : Self.factory
         let pc = try Self.makePeer(using: peerFactory)
@@ -179,7 +179,11 @@ struct WheelSample {
         }
         let selected = (hevc ? hevcCodecs : []) + codecs.filter { ["h264","rtx"].contains($0.name.lowercased()) }
         guard selected.contains(where: { $0.name.uppercased() == "H264" }) else {
+            #if os(macOS)
             throw ViewerError("H.264 decoding is unavailable on this Mac.")
+            #else
+            throw ViewerError("H.264 decoding is unavailable on this device.")
+            #endif
         }
         try video.setCodecPreferences(selected, error: ())
         let motion = RTCDataChannelConfiguration()
@@ -187,7 +191,7 @@ struct WheelSample {
         motion.maxRetransmits = 0
         mouse = pc.dataChannel(forLabel: "mouse", configuration: motion)
         input = reliable
-        self.clipboard = clipboard
+        self.clipboardSink = clipboard
         self.linked = linked
         clipboardChannel = ClipboardChannel(clipboard)
         reliable.delegate = clipboardChannel
@@ -431,10 +435,8 @@ struct WheelSample {
         receivingAudio = false
         closed = true
         input.delegate = nil
-        clipboardChannel.onEnd = nil
-        clipboardChannel.onUpdate = nil
-        clipboardChannel.sync = nil
-        if !linked { clipboard?.cancelCopy(); clipboard?.transfers?.cancel() }
+        clipboardChannel.invalidate()
+        if !linked { clipboardSink?.receiverDidClose() }
         track.remove(meter)
         mouse?.close()
         input.close()

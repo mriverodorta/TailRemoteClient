@@ -1,0 +1,7 @@
+Sources/Receiver.swift
+Sources/HEVC.swift
+Sources/StreamColor.swift
+Sources/FramePacing.swift
+Sources/VideoMetrics.swift
+Sources/PictureRecovery.swift
+Sources/ClipboardChannel.swift

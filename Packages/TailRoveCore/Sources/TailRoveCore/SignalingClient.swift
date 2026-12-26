@@ -20,9 +20,9 @@ public final class SignalingClient: Sendable {
         return try await task.value
     }
 
-    @_spi(FileTransfer) public let base: URL
+    let base: URL
     private let networkCheck: @Sendable () async -> Bool
-    @_spi(FileTransfer) public let http: URLSession
+    let http: URLSession
     public nonisolated var isLAN: Bool { base.scheme == "http" }
     private static let https = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
     nonisolated private static let discovery: URLSession = {
