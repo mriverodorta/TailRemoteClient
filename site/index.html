@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TailRemote Client — Remote desktop for Apple silicon Macs</title>
-  <meta name="description" content="Control another Mac over Tailscale or a trusted LAN with TailRemote Client. Download the native macOS viewer for dual displays, remote audio and keyboard shortcuts.">
+  <meta name="description" content="Control another Mac over Tailscale or a trusted LAN with TailRemote Client. Download the native macOS viewer for HDR10, dual displays and remote audio.">
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f9fbff">
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#090f1d">
   <link rel="canonical" href="https://tailremoteclient.com/">
@@ -17,14 +17,14 @@
   <meta property="og:site_name" content="TailRemote Client">
   <meta property="og:url" content="https://tailremoteclient.com/">
   <meta property="og:title" content="TailRemote Client — Your other Mac, right here.">
-  <meta property="og:description" content="Control your Mac over Tailscale or a trusted LAN. Version 1.5.2 lets you hide every viewer at once and remembers your virtual desktop’s resolution.">
+  <meta property="og:description" content="Control your Mac over Tailscale or a trusted LAN. TailRemote Client 1.6.0 adds HDR10, live stream resizing and audio sync on compatible Macs.">
   <meta property="og:image" content="https://tailremoteclient.com/assets/share.png">
   <meta property="og:image:alt" content="Two Mac displays showing Alpine field notes and a sunset above blue mountain ridges.">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="TailRemote Client — Your other Mac, right here.">
-  <meta name="twitter:description" content="Control your Mac over Tailscale or a trusted LAN. Version 1.5.2 lets you hide every viewer at once and remembers your virtual desktop’s resolution.">
+  <meta name="twitter:description" content="Control your Mac over Tailscale or a trusted LAN. TailRemote Client 1.6.0 adds HDR10, live stream resizing and audio sync on compatible Macs.">
   <meta name="twitter:image" content="https://tailremoteclient.com/assets/share.png">
   <meta name="twitter:image:alt" content="Two Mac displays showing Alpine field notes and a sunset above blue mountain ridges.">
   <link rel="icon" href="assets/icon.png">
@@ -64,11 +64,12 @@
         "image": "https://tailremoteclient.com/assets/icon.png",
         "sameAs": "https://github.com/mriverodorta/TailRemoteClient",
         "applicationCategory": "UtilitiesApplication",
+        "softwareVersion": "1.6.0",
         "operatingSystem": "macOS 14 or later",
         "processorRequirements": "Apple silicon (arm64)",
         "license": "https://github.com/mriverodorta/TailRemoteClient/blob/main/LICENSE",
         "installUrl": "https://tailremoteclient.com/#install",
-        "downloadUrl": "https://github.com/mriverodorta/TailRemoteClient/releases/latest",
+        "downloadUrl": "https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.6.0/TailRemoteClient-1.6.0-arm64.dmg",
         "releaseNotes": "https://github.com/mriverodorta/TailRemoteClient/blob/main/CHANGELOG.md",
         "isAccessibleForFree": true,
         "offers": {
@@ -124,7 +125,7 @@
     <a href="#whats-new">What’s new</a><a href="#tutorials">Tutorials</a><a href="#install">Setup</a><a href="#faq">FAQ</a>
     <a class="github" href="https://github.com/mriverodorta/TailRemoteClient">GitHub <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     <a class="support" href="https://ko-fi.com/maikeldorta" rel="noreferrer" aria-label="Support the developer on Ko-fi" title="Support the developer on Ko-fi"><svg aria-hidden="true"><use href="#kofi"/></svg></a>
-    <a class="nav-download" href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.5.2/TailRemoteClient-1.5.2-arm64.dmg" hidden>Download<span> for Mac</span></a>
+    <a class="nav-download" href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.6.0/TailRemoteClient-1.6.0-arm64.dmg" hidden>Download<span> for Mac</span></a>
   </nav>
 </header>
 <main id="main">
@@ -133,14 +134,14 @@
       <h1><span>Your other Mac,</span> right here.</h1>
       <p>Control a remote Mac over Tailscale or a trusted LAN.<br>Turn one screen into two.</p>
       <div class="hero-actions">
-        <a class="download" href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.5.2/TailRemoteClient-1.5.2-arm64.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a>
+        <a class="download" href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.6.0/TailRemoteClient-1.6.0-arm64.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a>
         <a id="playback" href="https://media.tailremoteclient.com/web/videos/pitch.mp4" aria-description="AI narration and optional English captions">
           <svg aria-hidden="true"><use href="#play"/></svg><span>Play the tour</span> <time>3:36</time>
           <span class="dismiss"><svg aria-hidden="true"><use href="#close"/></svg>Close tour</span>
         </a>
       </div>
       <div class="requirements">
-        <span>1.5.2 · Apple silicon · macOS 14+ · 8.1 MB</span>
+        <span>1.6.0 · Apple silicon · macOS 14+ · 8.2 MB</span>
         <a href="#install">Verify the self-signed app</a>
       </div>
       <p class="server-note">The other Mac needs <a href="#remote-setup">TailRemote Server</a>.</p>
@@ -162,7 +163,7 @@
   <section id="whats-new" aria-labelledby="release-title">
     <div class="section split">
       <div>
-        <h2 id="release-title">Back to your Mac.</h2>
+        <h2 id="release-title">Back in focus.</h2>
         <div class="keycaps" aria-label="Control, Option, Shift, Command, Escape" role="img">
           <kbd>⌃<small>control</small></kbd>
           <kbd>⌥<small>option</small></kbd>
@@ -170,16 +171,16 @@
           <kbd>⌘<small>command</small></kbd>
           <kbd>esc</kbd>
         </div>
-        <p>Press <b>Hyper–Escape</b> to hide every viewer without disconnecting. Press it again from any app to bring each window back to its monitor.</p>
-        <a href="https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.5.2">What’s new in 1.5.2 <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+        <p>Press <a href="#hide-viewers">Hyper–Escape</a> to hide every viewer without disconnecting. Press it again from a local app. Your windows return to their monitors, and the last viewer you used gets keyboard focus.</p>
+        <a href="https://github.com/mriverodorta/TailRemoteClient/releases/tag/v1.6.0">What’s new in 1.6.0 <svg aria-hidden="true"><use href="#arrow"/></svg></a>
       </div>
       <div class="highlights">
-        <h3><a href="#hide-viewers">Choose your shortcut <svg aria-hidden="true"><use href="#next-icon"/></svg></a></h3>
-        <p>Open Settings → Input to record a different shortcut, turn it off or restore the default.</p>
-        <h3><a href="#match-monitor">Move between monitors <svg aria-hidden="true"><use href="#next-icon"/></svg></a></h3>
-        <p>In Separate Windows, a virtual desktop can keep its full-screen resolution in a window. Drag it to another monitor and it adjusts when you let go.</p>
-        <h3><a href="#restore-resolution">Reconnect at the right size <svg aria-hidden="true"><use href="#next-icon"/></svg></a></h3>
-        <p>The viewer creates your virtual desktop at the matched resolution before your windows return, so they don’t resize twice.</p>
+        <h3><a href="#hdr">See your desktop in HDR10 <svg aria-hidden="true"><use href="#next-icon"/></svg></a></h3>
+        <p>With TailRemote Server 2.5.0 and compatible displays, look for the HDR badge in either toolbar.</p>
+        <h3><a href="#live-resize">Resize the stream as you work <svg aria-hidden="true"><use href="#next-icon"/></svg></a></h3>
+        <p>The viewer can adjust video resolution without reconnecting or changing the size of your remote desktop.</p>
+        <h3><a href="#audio-sync">Keep sound and picture in sync <svg aria-hidden="true"><use href="#next-icon"/></svg></a></h3>
+        <p>When the server groups audio and video, the viewer lets WebRTC keep them together while you listen.</p>
       </div>
     </div>
   </section>
@@ -266,7 +267,7 @@
           <p>Click the blue keyboard button or press Control-Option-Shift-G to release capture completely.</p>
           <h4 id="hide-viewers">Hide and restore all viewers</h4>
           <p>Press <b>Control-Option-Shift-Command-Escape</b> (Hyper–Escape) or choose <b>Window → Hide All Remote Windows</b>. The client hides all its windows, including Settings, and releases held keys and mouse buttons. Your sessions and virtual displays stay active. Hiding the viewer does not lock the remote Mac.</p>
-          <p>Press the shortcut again from any app or click the client in the Dock. Your windows return to their monitors with the same full-screen layout. The last active viewer can resume keyboard capture.</p>
+          <p>Press the shortcut again from any app or click the client in the Dock. Your windows return to their monitors with the same full-screen layout. The last active viewer regains keyboard focus and can resume keyboard capture.</p>
           <p>Under <b>Settings → Input → Hide or show all remote windows</b>, click the shortcut and press a new combination. Press Escape alone to cancel. Open the <b>…</b> menu to disable the shortcut or restore the default.</p>
           <p class="watch-link"><a href="/watch/pause-keyboard-capture/" aria-label="Watch with transcript — Pause and resume keyboard capture">Watch with transcript</a></p>
         </article>
@@ -319,7 +320,7 @@
         </article>
         <article id="companion" data-films="windows">
           <h3>Move and resize windows</h3>
-          <p>Run TailRemote Client 1.5.2 alongside the server on the remote Mac. In Settings → Access, choose an approved viewer. Changing the viewer resets its permissions. Keep both Macs on Tailscale, even with LAN video. The server stays unchanged.</p>
+          <p>Run TailRemote Client 1.6.0 alongside the server on the remote Mac. In Settings → Access, choose an approved viewer. Changing the viewer resets its permissions. Keep both Macs on Tailscale, even with LAN video. The server stays unchanged.</p>
           <p>On the remote Mac, open <b>Settings → Access → Window Management</b>. Enable <b>Move windows on this Mac</b> and grant the client Accessibility access.</p>
           <p>For cross-display dragging and window restoration, enable <b>Allow workspace restore and cross-display dragging</b>. Grab Audio can stay off.</p>
           <p>Maximized windows resize to fit. Apps, full-screen windows and Spaces can restrict movement.</p>
@@ -328,7 +329,7 @@
         <article id="workspace" data-films="workspace">
           <h3>Hide a desktop</h3>
           <p>In the main viewer, open the display menu and expand <b>Workspace for this Mac</b>. All three options start on. Change each one separately for each Mac.</p>
-          <p><b>Keep virtual display until disconnect.</b> Choose Single on the main screen or close the extra window. Its video stops, but its windows stay on the second desktop. Switch back to see them again. A normal disconnect removes the temporary display and brings its windows back to the main screen.</p>
+          <p><b>Keep virtual display until disconnect.</b> Choose Single on the main screen or close the extra window. Its video stops, but its windows stay on the second desktop. Switch back to see them again. A normal disconnect removes the temporary display this viewer created and brings its windows back to the main screen.</p>
           <p>To work on your local Mac while keeping every viewer connected, <a href="#hide-viewers">hide all viewers with Hyper–Escape</a>.</p>
           <p><a href="#restore">Restore windows when you reconnect</a></p>
           <p class="watch-link"><a href="/watch/keep-virtual-display/" aria-label="Watch with transcript — Keep a virtual desktop open">Watch with transcript</a></p>
@@ -338,7 +339,8 @@
           <p>In the main viewer, open the display menu and expand <b>Workspace for this Mac</b>. All three options start on. Change each one separately for each Mac.</p>
           <p><b>Remember display layout.</b> Reconnect to reopen Combined or Separate Windows, even after quitting the viewer. If the remote physical displays change, the viewer starts in Single. Separate Windows remembers local monitors, window positions and full-screen state.</p>
           <h4 id="restore-resolution">Reconnect at the matched resolution</h4>
-          <p>With display matching and <b>Remember display layout</b> on, the viewer remembers the matched resolution even if you leave full screen before disconnecting. It creates the virtual desktop at that size before starting the second stream or restoring windows.</p>
+          <p>If the remote Mac already has a virtual display, the viewer keeps its current size instead of applying the saved resolution. The server keeps control of temporary displays it manages.</p>
+          <p>If the display is missing, enable display matching and <b>Remember display layout</b> to recreate it at the last matched resolution. The viewer remembers that size even after you leave full screen. It restores the display before starting the second stream or moving windows.</p>
           <p>If you change monitors or Retina scaling, the viewer uses the current monitor’s size. If it can’t find the saved monitor or a replacement, it uses your configured resolution. Your manual preset stays separate.</p>
           <p><b>Restore window positions on reconnect.</b> The <a href="#companion">remote client</a> moves still-open windows back to the new desktop and fits them to its size. It retries saves, warns when a save goes unconfirmed and checks where windows actually landed. Positions stay in memory only. It never reads window titles or reopens closed apps.</p>
           <p>The viewer recovers individual workspace settings without resetting unrelated choices. If a connection drops during cleanup, check the remote Mac’s display controls for a leftover virtual display.</p>
@@ -348,31 +350,41 @@
         <article id="performance" data-films="playback">
           <h3>Choose a playback mode</h3>
           <p>The native WebRTC viewer prefers hardware HEVC and can fall back to H.264. It requests 60 FPS. Actual frame rate depends on the host, content and connection.</p>
-          <p>Use <b>Interactive</b> for immediate display. <b>Balanced</b> adds up to 50 ms of buffering to absorb uneven delivery. <b>Smooth</b> allows up to 115 ms for video. More buffering can delay input feedback and video relative to audio.</p>
+          <p>Use <b>Interactive</b> for immediate display. <b>Balanced</b> adds up to 50 ms of buffering to absorb uneven delivery. <b>Smooth</b> allows up to 115 ms for video. More buffering can delay input feedback. <a href="#audio-sync">See how audio changes buffering</a>.</p>
+          <h4 id="hdr">Use HDR10 on compatible displays</h4>
+          <p>Connect from an HDR monitor and choose a remote display that supports HDR. With <b>Use HDR on compatible displays</b> on, the viewer requests 10-bit HEVC (Main10) when the server reports HDR support. The <b>HDR</b> badge appears only when that stream delivers HDR10. A second display can still use SDR.</p>
+          <p>HDR is on by default. To use SDR, turn it off in <b>Settings → Display</b> or in <b>Computer Settings</b> for one Mac. Reconnect after changing the setting or moving an SDR session to an HDR monitor.</p>
+          <p>Older servers keep using SDR. If HEVC fails to start, the viewer can retry with H.264, which always uses SDR. <a href="#diagnostics">Check the format of each stream</a>.</p>
           <p class="watch-link"><a href="/watch/playback-modes/" aria-label="Watch with transcript — Choose a playback mode">Watch with transcript</a></p>
         </article>
         <article id="motion" data-films="motion">
           <h3>Balance motion and detail</h3>
           <p>The viewer enables <b>Optimize multiple displays for motion</b> by default to target 60 FPS per display. Above eight megapixels in total, the viewer requests smaller video streams without resizing the remote desktops. Actual frame rates depend on the host and network.</p>
-          <p>For sharper text, choose <b>Single</b> and turn off this option in the display menu before opening multiple screens. The viewer remembers your choice for each Mac. Entering or leaving a multi-display layout can briefly reconnect the first stream.</p>
-          <p>In <b>Single</b>, leave motion optimization on and enable <b>Adapt secondary streams under sustained load</b>. It starts off. Select <b>Preserve detail</b> to protect one secondary screen. Adjustments briefly reconnect the affected stream.</p>
+          <p>For sharper text, choose <b>Single</b> and turn off this option in the display menu before opening multiple screens. The viewer remembers your choice for each Mac.</p>
+          <h4 id="live-resize">Live stream resizing</h4>
+          <p>When the server confirms the change, motion optimization adjusts the video resolution without reconnecting. If the server cannot confirm it, the viewer briefly reconnects the affected stream.</p>
+          <p>In <b>Single</b>, leave motion optimization on and enable <b>Adapt secondary streams under sustained load</b>. It starts off. Select <b>Preserve detail</b> to protect one secondary screen. Adaptive changes use live resizing when available. On older servers, only the affected secondary stream reconnects.</p>
           <p>Combined and Separate Windows use one audio stream. Switching layouts keeps your playback preference. <a href="#grab">Multi-display Grab Audio</a> requires separate approval.</p>
           <p class="watch-link"><a href="/watch/motion-and-detail/" aria-label="Watch with transcript — Balance motion and detail">Watch with transcript</a></p>
         </article>
         <article id="diagnostics" data-films="diagnostics">
           <h3>Read the diagnostics</h3>
-          <p>Click the readings in either toolbar for a 60-sample history, packet loss, jitter and freezes. Decode time measures local work. RTT measures the network round trip. Mbps combines sent and received traffic. Select a display to compare native and delivered pixels, host, decoded and displayed FPS, idle periods and per-stream bandwidth. The main panel shows total throughput. Displayed FPS requires macOS 14.4 or later and the native renderer.</p>
+          <p>Click a measurement in either toolbar to open <b>Connection details</b>. Check the server version when available, then select a display to see its codec and color format.</p>
+          <p>The panel shows a 60-sample history, packet loss, jitter and freezes. Decode time measures local work. RTT measures the network round trip. Mbps combines sent and received traffic. Select a display to compare native and delivered pixels, host, decoded and displayed FPS, idle periods and per-stream bandwidth. The main panel shows total throughput. Displayed FPS requires macOS 14.4 or later and the native renderer.</p>
           <p class="watch-link"><a href="/watch/connection-details/" aria-label="Watch with transcript — Read connection details">Watch with transcript</a></p>
         </article>
         <article id="sound" data-films="audio">
           <h3>Play remote audio</h3>
           <p>With just the server on the remote Mac, use the speaker to start or stop the Opus audio stream. New computers start muted. The remote speakers keep playing. Your volume keys control local playback, even during keyboard capture. The viewer never sends microphone audio.</p>
           <p>To silence the remote speakers while you listen, set up <a href="#grab">Grab Audio</a>.</p>
+          <h4 id="audio-sync">Audio and video sync</h4>
+          <p>When the server groups audio and video in one WebRTC stream, the viewer drains its extra video buffer while sound plays. WebRTC handles synchronization. Mute or stop playback to return to your <a href="#performance">selected buffering mode</a>.</p>
+          <p>Older servers can send audio and video separately. If the picture falls behind the sound, try <b>Interactive</b> to reduce the delay.</p>
           <p class="watch-link"><a href="/watch/remote-audio/" aria-label="Watch with transcript — Listen to a remote Mac">Watch with transcript</a></p>
         </article>
         <article id="grab" data-films="grab">
           <h3>Grab Audio</h3>
-          <p>Run TailRemote Client 1.5.2 alongside the server on the remote Mac. In Settings → Access, choose an approved viewer. Changing the viewer resets its permissions. Keep both Macs on Tailscale, even with LAN video. The server stays unchanged.</p>
+          <p>Run TailRemote Client 1.6.0 alongside the server on the remote Mac. In Settings → Access, choose an approved viewer. Changing the viewer resets its permissions. Keep both Macs on Tailscale, even with LAN video. The server stays unchanged.</p>
           <p>Enable <b>Allow Grab Audio</b>. For Combined or Separate Windows, also enable <b>Allow Grab Audio across multiple displays</b>. This starts off. Both Macs need a local TailRemote address. The remote output must support mute.</p>
           <p>Click the headphones to silence that output for everyone and listen here. The speaker now mutes local playback. Click the headphones again to restore remote output at its previous volume and stop streaming audio.</p>
           <p class="watch-link"><a href="/watch/grab-audio/" aria-label="Watch with transcript — Play audio only on this Mac">Watch with transcript</a></p>
@@ -402,7 +414,7 @@
   <section class="setup" id="install">
     <div class="section split">
       <div><h2>Set up both Macs.</h2><p>Use TailRemote Client on this Mac and TailRemote Server on the Mac you want to control.</p>
-        <a class="download" href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.5.2/TailRemoteClient-1.5.2-arm64.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a>
+        <a class="download" href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.6.0/TailRemoteClient-1.6.0-arm64.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a>
         <div class="agent-install" id="agent-install">
           <h3>Install with an AI agent</h3>
           <p>Paste this prompt into an agent that can install apps on this Mac.</p>
@@ -412,8 +424,8 @@
       </div>
       <ol>
         <li><h3>Verify the download</h3><span class="device">This Mac</span>
-          <p>Save the 1.5.2 disk image and its <a href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.5.2/TailRemoteClient-1.5.2-arm64.dmg.sha256">SHA-256 file</a> in Downloads. Run this command in Terminal. Continue only if the result says <b>OK</b>.</p>
-          <div class="command"><code>cd ~/Downloads &amp;&amp; shasum -a 256 -c TailRemoteClient-1.5.2-arm64.dmg.sha256</code><button id="copy" aria-live="polite" hidden>Copy command</button></div>
+          <p>Save the 1.6.0 disk image and its <a href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.6.0/TailRemoteClient-1.6.0-arm64.dmg.sha256">SHA-256 file</a> in Downloads. Run this command in Terminal. Continue only if the result says <b>OK</b>.</p>
+          <div class="command"><code>cd ~/Downloads &amp;&amp; shasum -a 256 -c TailRemoteClient-1.6.0-arm64.dmg.sha256</code><button id="copy" aria-live="polite" hidden>Copy command</button></div>
         </li>
         <li><h3>Install the viewer</h3><span class="device">This Mac</span>
           <p>Open the disk image, drag TailRemote Client to Applications, eject the image and launch the app.</p>
@@ -433,19 +445,20 @@
     <h2>Common questions</h2>
     <div class="topics">
       <details><summary>Do I need the client on both Macs?</summary><p>You can add a virtual display and remember the layout with just the viewer and server. Run the client on both Macs for cross-display dragging, window restoration, automatic screen positions and Grab Audio. The separate TailRemote host provides the desktop, input, clipboard, supported display changes and standard audio. The viewer requires an Apple silicon Mac running macOS Sonoma 14 or later.</p></details>
+      <details><summary>Do I need TailRemote Server 2.5.0?</summary><p>You can keep using an older server. The viewer uses SDR and can reconnect a stream when its resolution changes. A compatible server adds <a href="#hdr">HDR10</a>, <a href="#live-resize">live resizing</a> and <a href="#audio-sync">audio sync</a>. Click a toolbar measurement to check which server version the remote Mac reports.</p></details>
       <details id="privacy"><summary>When should I use Tailscale only?</summary><p>Use Tailscale only on untrusted networks. LAN pairing encrypts the saved passcode on your Mac, but Direct Network uses HTTP in transit. Forget old pairings in <b>Manage Trusted Networks</b>. A Tailscale HTTPS setup can still use a direct media path. Select <b>Use Tailscale Only</b> to restrict both.</p></details>
       <details><summary>What if a computer disappears?</summary><p>Check that TailRemote is running and reachable. Refresh Discover or try Quick Connect. Confirm Local Network permission and the host’s HTTPS or Direct Network settings. Saved computers stay in the sidebar even when offline. After an unexpected interruption the viewer releases input and can retry up to three times.</p></details>
-      <details><summary>How do I update to 1.5.2?</summary><p>Disconnect before updating either client. From 1.0.0 through 1.5.1, select <b>TailRemote Client → Check for Updates…</b>. Choose <b>Install Now</b> to quit and reopen, or <b>Install on Restart</b> to update on the next normal quit. From RC1 or RC2, update to 1.0.0 first and check again. Since 1.4.0, you can also select a newer app signed by the same signer under <b>Settings → General → Install Signed Update…</b>. Quit normally to finish.</p></details>
-      <details><summary>Can I build it from source?</summary><p>Yes. This independent SwiftUI and AppKit client uses the public TailRemote protocol. Read the <a href="https://github.com/mriverodorta/TailRemoteClient/tree/v1.5.2#build-locally">build instructions</a> and <a href="https://github.com/mriverodorta/TailRemoteClient/blob/v1.5.2/LICENSE">AGPLv3 license</a>. The release includes the native WebRTC library and third-party notices.</p></details>
+      <details><summary>How do I update to 1.6.0?</summary><p>Disconnect before updating either client. From 1.0.0 through 1.5.2, select <b>TailRemote Client → Check for Updates…</b>. Choose <b>Install Now</b> to quit and reopen, or <b>Install on Restart</b> to update on the next normal quit. From RC1 or RC2, update to 1.0.0 first and check again. Since 1.4.0, you can also select a newer app signed by the same signer under <b>Settings → General → Install Signed Update…</b>. Quit normally to finish.</p></details>
+      <details><summary>Can I build it from source?</summary><p>Yes. This independent SwiftUI and AppKit client uses the public TailRemote protocol. Read the <a href="https://github.com/mriverodorta/TailRemoteClient/tree/v1.6.0#build-locally">build instructions</a> and <a href="https://github.com/mriverodorta/TailRemoteClient/blob/v1.6.0/LICENSE">AGPLv3 license</a>. The release includes the native WebRTC library and third-party notices.</p></details>
     </div>
   </section>
   <section class="get-client" aria-labelledby="get-title">
     <div class="section">
       <img src="assets/icon.png" width="76" height="76" alt="" loading="lazy">
       <div><h2 id="get-title">TailRemote Client for Mac</h2>
-        <p>1.5.2 · Apple silicon · macOS 14+ · 8.1 MB</p>
+        <p>1.6.0 · Apple silicon · macOS 14+ · 8.2 MB</p>
       </div>
-      <a class="download" href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.5.2/TailRemoteClient-1.5.2-arm64.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a>
+      <a class="download" href="https://github.com/mriverodorta/TailRemoteClient/releases/download/v1.6.0/TailRemoteClient-1.6.0-arm64.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a>
     </div>
   </section>
 </main>
